@@ -474,20 +474,31 @@ cd android && ./gradlew assembleDebug bundleRelease`;
         )}
 
         {/* ============================================================ */}
-        {/* TAB 3: OFFLINE NATIVE APK & AAB VIA CAPACITOR / BUBBLEWRAP   */}
+        {/* TAB 3: GITHUB CLOUD APK BUILDER & LOCAL CLI                  */}
         {/* ============================================================ */}
         {activeTab === 'native_cli' && (
           <div className="flex flex-col gap-4 text-xs">
             {/* GitHub Actions Ready Banner */}
-            <div className="bg-emerald-500/10 border border-emerald-500/30 p-4 rounded-2xl flex items-start gap-3">
-              <Globe className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-              <div className="leading-relaxed">
-                <span className="font-bold text-emerald-300 block">
-                  Bulut APK & Play Store AAB Otomasyonu Hazır (.github/workflows/build-apk.yml)
-                </span>
-                <p className="text-emerald-200/80 text-[11px] mt-1">
-                  Projeyi GitHub'a gönderdiğinizde <strong>GitHub Actions</strong> bulutta hem doğrudan kurulabilen <strong><code>app-debug.apk</code></strong> hem de Google Play Console'a yüklenebilen <strong><code>app-release.aab</code></strong> paketini otomatik derler.
-                </p>
+            <div className="bg-emerald-500/10 border border-emerald-500/30 p-4 rounded-2xl flex flex-col gap-3">
+              <div className="flex items-start gap-3">
+                <Globe className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <span className="font-bold text-emerald-300 block text-sm">
+                    GitHub ile Bilgisayarsız Doğrudan Telefona .APK Üretme Hazır!
+                  </span>
+                  <p className="text-emerald-200/80 text-[11px] mt-1">
+                    Projenizin içinde hazır <code>.github/workflows/build-apk.yml</code> otomasyonu tanımlıdır. GitHub'a aktardığınızda bulut sunucular 2 dakikada doğrudan telefona kurulabilen <strong><code>AuraSub-HiRes-Player.apk</code></strong> dosyasını derleyip deponuzun <strong>Releases (Sürümler)</strong> sayfasında yayınlar.
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-neutral-950/70 border border-emerald-500/20 rounded-xl p-3 text-[11px] text-neutral-300 space-y-1.5">
+                <div className="font-bold text-neutral-100">Telefondan GitHub APK Kurulum Adımları:</div>
+                <ol className="list-decimal list-inside space-y-1">
+                  <li>AI Studio sağ üst menüden projeyi <strong>GitHub'a Aktar (Export / Push to GitHub)</strong> veya ZIP olarak indirip GitHub deponuza yükleyin.</li>
+                  <li>GitHub'da <strong>Actions</strong> sekmesi otomatik başlar (yeşil tik olana kadar ~2 dk bekleyin).</li>
+                  <li>Deponuzun sağ menüsünden <strong>Releases &rarr; AuraSub Hi-Res Audio Player</strong> sayfasını telefonunuzda açıp <strong><code>AuraSub-HiRes-Player.apk</code></strong> dosyasına dokunun — zip açmadan doğrudan telefonunuza kurulur!</li>
+                </ol>
               </div>
             </div>
 
