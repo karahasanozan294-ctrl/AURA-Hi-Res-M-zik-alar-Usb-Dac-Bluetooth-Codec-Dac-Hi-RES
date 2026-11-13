@@ -1,0 +1,39 @@
+{
+  "packageId": "app.aurasub.hiresplayer",
+  "host": "ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app",
+  "name": "AuraSub Hi-Res Audio Player",
+  "launcherName": "AuraSub",
+  "display": "standalone",
+  "themeColor": "#111113",
+  "themeColorDark": "#111113",
+  "navigationColor": "#111113",
+  "navigationColorDark": "#111113",
+  "navigationDividerColor": "#111113",
+  "navigationDividerColorDark": "#111113",
+  "backgroundColor": "#111113",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "aurasub"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app/",
+  "minSdkVersion": 21,
+  "orientation": "portrait"
+}

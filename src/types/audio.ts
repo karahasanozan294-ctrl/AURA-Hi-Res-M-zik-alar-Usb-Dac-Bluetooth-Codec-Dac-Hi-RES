@@ -1,0 +1,133 @@
+export type AudioFormat = 'FLAC' | 'ALAC' | 'MP3' | 'MP4' | 'WAV' | 'AAC' | 'OGG';
+
+export type BitDepth = '16' | '24' | '32';
+
+export type TargetSampleRate = 44100 | 48000 | 88200 | 96000 | 192000 | 384000 | 748000;
+
+export type BluetoothCodec = 'LDAC' | 'LHDC' | 'APTX_LOSSLESS' | 'APTX_HD' | 'AAC' | 'DIRECT_BYPASS';
+
+export type DynamicBassMode = 'subtle' | 'punch' | 'club' | 'seismic';
+
+export interface UsbDacDevice {
+  id: string;
+  name: string;
+  vendorId?: string;
+  productId?: string;
+  supportedRates: TargetSampleRate[];
+  supportedBits: BitDepth[];
+  isConnected: boolean;
+  isExclusiveDirect: boolean; // Direct USB Audio Class 2.0 (AudioFlinger/WASAPI Bypass)
+  dsdSupport: boolean;
+  clockJitterPicoSec: number;
+}
+
+export interface LyricLine {
+  time: number; // in seconds
+  text: string;
+}
+
+export interface AudioTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number; // in seconds
+  format: AudioFormat;
+  sampleRate: number; // e.g. 48000, 96000, 192000
+  bitDepth: BitDepth;
+  bitrateKbps: number;
+  sourceType: 'demo' | 'file';
+  file?: File;
+  objectUrl?: string;
+  buffer?: AudioBuffer;
+  coverColor?: string;
+  coverUrl?: string; // Album cover image (base64 data URL, blob URL, or embedded ID3 art)
+  lyrics?: string; // Plain text or LRC format lyrics
+  syncedLyrics?: LyricLine[]; // Parsed synchronized lyrics
+  lrcFileName?: string; // Name of matched / embedded separate .lrc file
+  hasSeparateLrc?: boolean; // Flag indicating track has its own distinct lyric file
+}
+
+export interface EqualizerBand {
+  frequency: number;
+  gain: number; // -12dB to +12dB
+  label: string;
+}
+
+export interface SubwooferConfig {
+  enabled: boolean;
+  gainDb: number; // 0 to 24 dB
+  cutoffHz: number; // 20 to 160 Hz
+  dynamicBassEnabled: boolean;
+  dynamicBassPunch: number; // 0 to 100%
+  dynamicBassLevel: number; // 0 to 18 dB (Dinamik bas seviyesi)
+  dynamicBassMode: DynamicBassMode;
+  dynamicThresholdDb: number; // -30 to -6 dB
+  resonanceQ: number; // 0.707 to 2.5
+  phaseInvert: boolean;
+}
+
+export interface DacConfig {
+  bitDepth: BitDepth;
+  targetSampleRate: TargetSampleRate;
+  dither: 'none' | 'tpdf';
+  oversamplingFactor: number; // 1x, 2x, 4x, 8x, 16x
+  hardwareBypassEnabled: boolean; // Donanım mikseri bypass (Direct DAC)
+  usbDacMode: boolean; // USB DAC Direct Output Mode
+  selectedUsbDac?: UsbDacDevice;
+  bitPerfectTransfer: boolean;
+}
+
+export interface BluetoothCodecConfig {
+  codec: BluetoothCodec;
+  sampleRate: 48000 | 96000 | 192000;
+  bitDepth: BitDepth;
+  bitrateKbps: number;
+  isHardwareBypassed: boolean;
+  adaptiveBitrate: boolean;
+}
+
+export interface DynamicBassAnalysis {
+  subBassEnergy: number; // 20-60 Hz (0 to 100%)
+  midBassEnergy: number; // 60-120 Hz (0 to 100%)
+  upperBassEnergy: number; // 120-250 Hz (0 to 100%)
+  bassCrestFactorDb: number; // Tepe/RMS dinamik aralık oranı
+  dynamicCompressionDb: number; // Dinamik bas sıkıştırma / headroom
+  harmonicSaturation: number; // 2./3. harmonik doygunluk
+}
+
+export interface EqualizerPreset {
+  id: string;
+  name: string;
+  gains: number[]; // 10 bands
+}
+
+export interface PlaybackTransitionConfig {
+  crossfadeEnabled: boolean;
+  crossfadeDuration: number; // in seconds (0 to 12s)
+  bufferAheadEnabled: boolean;
+  gaplessEnabled: boolean;
+}
+
+export type ThemeId = 'amber' | 'emerald' | 'cyan' | 'purple' | 'crimson' | 'oled';
+
+export interface AppTheme {
+  id: ThemeId;
+  name: string;
+  primaryColor: string; // Hex for visualizer & meters
+  primaryClass: string; // Tailwind text color
+  bgClass: string; // Tailwind background button
+  borderClass: string;
+  glowClass: string;
+  accentHex: string;
+}
+
+export interface SleepTimerConfig {
+  isActive: boolean;
+  durationMinutes: number;
+  remainingSeconds: number;
+  totalSeconds: number;
+  stopOnTrackEnd: boolean;
+  fadeOut: boolean;
+  powerSaveOnComplete: boolean;
+}

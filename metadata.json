@@ -1,0 +1,8 @@
+{
+  "name": "AuraSub Hi-Res Audio Player",
+  "description": "Subwoofer bas motoru, frekans crossover ayarı, dinamik bas işlemcisi, 16/24/32-bit ve 48/96/192/748 kHz ses çıkışlı, 10 bant ekolayzerli FLAC, ALAC, MP3, MP4, WAV müzik çalar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

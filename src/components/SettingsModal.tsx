@@ -1,0 +1,1629 @@
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  X,
+  Settings,
+  Palette,
+  Maximize,
+  Minimize,
+  Sliders,
+  Waves,
+  Radio,
+  Usb,
+  ShieldCheck,
+  Sparkles,
+  CheckCircle2,
+  Share2,
+  Layers,
+  Headphones,
+  Speaker,
+  Flame,
+  Zap,
+  Activity,
+  Check,
+  Copy,
+  ExternalLink,
+  RotateCcw,
+  Moon,
+  Clock,
+  Disc3,
+} from 'lucide-react';
+import {
+  AppTheme,
+  BluetoothCodec,
+  BluetoothCodecConfig,
+  DacConfig,
+  EqualizerBand,
+  PlaybackTransitionConfig,
+  SleepTimerConfig,
+  SubwooferConfig,
+  TargetSampleRate,
+  ThemeId,
+  UsbDacDevice,
+} from '../types/audio';
+import { EQ_PRESETS } from '../audio/audioEngine';
+
+export const APP_THEMES: AppTheme[] = [
+  {
+    id: 'amber',
+    name: 'Altın Kehribar (Klasik Odyofil)',
+    primaryColor: '#f59e0b',
+    primaryClass: 'text-amber-400',
+    bgClass: 'bg-amber-400',
+    borderClass: 'border-amber-500/40',
+    glowClass: 'shadow-amber-500/20',
+    accentHex: '#f59e0b',
+  },
+  {
+    id: 'cyan',
+    name: 'Siber Cyan (Hi-Res Master)',
+    primaryColor: '#06b6d4',
+    primaryClass: 'text-cyan-400',
+    bgClass: 'bg-cyan-400',
+    borderClass: 'border-cyan-500/40',
+    glowClass: 'shadow-cyan-500/20',
+    accentHex: '#06b6d4',
+  },
+  {
+    id: 'emerald',
+    name: 'Zümrüt Yeşil (Analog Tube)',
+    primaryColor: '#10b981',
+    primaryClass: 'text-emerald-400',
+    bgClass: 'bg-emerald-400',
+    borderClass: 'border-emerald-500/40',
+    glowClass: 'shadow-emerald-500/20',
+    accentHex: '#10b981',
+  },
+  {
+    id: 'purple',
+    name: 'Derin Mor (Sismik Bas)',
+    primaryColor: '#a855f7',
+    primaryClass: 'text-purple-400',
+    bgClass: 'bg-purple-400',
+    borderClass: 'border-purple-500/40',
+    glowClass: 'shadow-purple-500/20',
+    accentHex: '#a855f7',
+  },
+  {
+    id: 'crimson',
+    name: 'Kızıl Kor (Ultra Dinamik)',
+    primaryColor: '#ef4444',
+    primaryClass: 'text-red-400',
+    bgClass: 'bg-red-400',
+    borderClass: 'border-red-500/40',
+    glowClass: 'shadow-red-500/20',
+    accentHex: '#ef4444',
+  },
+  {
+    id: 'oled',
+    name: 'Saf Titanyum (Monokrom)',
+    primaryColor: '#e5e5e5',
+    primaryClass: 'text-neutral-100',
+    bgClass: 'bg-neutral-100',
+    borderClass: 'border-neutral-500/40',
+    glowClass: 'shadow-neutral-500/20',
+    accentHex: '#e5e5e5',
+  },
+];
+
+export type SettingsTabId =
+  | 'subwoofer'
+  | 'dynamicbass'
+  | 'output'
+  | 'equalizer'
+  | 'transitions'
+  | 'sleeptimer'
+  | 'theme_rgb'
+  | 'share';
+
+interface SettingsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  currentTheme: ThemeId;
+  onSelectTheme: (themeId: ThemeId) => void;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  subConfig: SubwooferConfig;
+  onSubConfigChange: (updates: Partial<SubwooferConfig>) => void;
+  dacConfig: DacConfig;
+  onDacConfigChange: (updates: Partial<DacConfig>) => void;
+  bluetoothConfig: BluetoothCodecConfig;
+  onSelectBluetoothCodec: (codec: BluetoothCodec) => void;
+  onToggleHardwareBypass: (enabled: boolean) => void;
+  onToggleUsbDacMode: (enabled: boolean) => void;
+  onSelectUsbDevice: (device: UsbDacDevice) => void;
+  hardwareSampleRate: number;
+  transitionConfig: PlaybackTransitionConfig;
+  onTransitionConfigChange: (updates: Partial<PlaybackTransitionConfig>) => void;
+  eqBands?: EqualizerBand[];
+  onBandChange?: (idx: number, gain: number) => void;
+  onApplyPreset?: (id: string) => void;
+  onResetEq?: () => void;
+  preAmpDb?: number;
+  onPreAmpChange?: (db: number) => void;
+  limiterEnabled?: boolean;
+  onLimiterToggle?: () => void;
+  initialTab?: SettingsTabId;
+  sleepTimerConfig?: SleepTimerConfig;
+  onStartSleepTimer?: (minutes: number, options?: { stopOnTrackEnd?: boolean; fadeOut?: boolean; powerSaveOnComplete?: boolean }) => void;
+  onCancelSleepTimer?: () => void;
+  onExtendSleepTimer?: (additionalMinutes: number) => void;
+  onUpdateSleepTimerOptions?: (options: Partial<SleepTimerConfig>) => void;
+  onTriggerPowerSavingNow?: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  isOpen,
+  onClose,
+  currentTheme,
+  onSelectTheme,
+  isFullscreen,
+  onToggleFullscreen,
+  subConfig,
+  onSubConfigChange,
+  dacConfig,
+  onDacConfigChange,
+  bluetoothConfig,
+  onSelectBluetoothCodec,
+  onToggleHardwareBypass,
+  onToggleUsbDacMode,
+  onSelectUsbDevice,
+  hardwareSampleRate,
+  transitionConfig,
+  onTransitionConfigChange,
+  eqBands = [],
+  onBandChange,
+  onApplyPreset,
+  onResetEq,
+  preAmpDb = 0,
+  onPreAmpChange,
+  limiterEnabled = true,
+  onLimiterToggle,
+  initialTab = 'subwoofer',
+  sleepTimerConfig,
+  onStartSleepTimer,
+  onCancelSleepTimer,
+  onExtendSleepTimer,
+  onUpdateSleepTimerOptions,
+  onTriggerPowerSavingNow,
+}) => {
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const [selectedDurationMins, setSelectedDurationMins] = useState<number>(() => {
+    return sleepTimerConfig?.durationMinutes || 30;
+  });
+
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    if (sleepTimerConfig?.durationMinutes) {
+      setSelectedDurationMins(sleepTimerConfig.durationMinutes);
+    }
+  }, [sleepTimerConfig?.durationMinutes]);
+
+  const formatRemainingTime = (totalSeconds: number) => {
+    if (totalSeconds <= 0) return '00:00';
+    const hours = Math.floor(totalSeconds / 3600);
+    const mins = Math.floor((totalSeconds % 3600) / 60);
+    const secs = totalSeconds % 60;
+    if (hours > 0) {
+      return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [copiedShare, setCopiedShare] = useState(false);
+  const [audioRouting, setAudioRouting] = useState<'speaker' | 'headphones' | 'bluetooth' | 'usbdac'>('bluetooth');
+
+  const publicSharedUrl = 'https://ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app';
+
+  useEffect(() => {
+    if (!isOpen) return;
+    QRCode.toDataURL(publicSharedUrl, {
+      width: 260,
+      margin: 1.5,
+      color: {
+        dark: '#f59e0b',
+        light: '#171717',
+      },
+    })
+      .then(setQrDataUrl)
+      .catch(() => {});
+  }, [isOpen]);
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(publicSharedUrl);
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 2500);
+    } catch {}
+  };
+
+  if (!isOpen) return null;
+
+  const cutoffPresets = [30, 40, 60, 80, 100, 120, 140];
+
+  const sampleRates: Array<{
+    rate: TargetSampleRate;
+    label: string;
+    sublabel: string;
+    badge: string;
+  }> = [
+    { rate: 44100, label: '44.1 kHz', sublabel: 'Red Book CD / Kayıpsız', badge: 'CD' },
+    { rate: 48000, label: '48.0 kHz', sublabel: 'Stüdyo Prodüksiyon', badge: 'Standart' },
+    { rate: 88200, label: '88.2 kHz', sublabel: '2x CD Katı Hi-Res', badge: '2x CD' },
+    { rate: 96000, label: '96.0 kHz', sublabel: 'Stüdyo Master Hi-Res', badge: 'Hi-Res' },
+    { rate: 192000, label: '192.0 kHz', sublabel: 'Odyofil Ultra Master', badge: 'Ultra' },
+    { rate: 384000, label: '384.0 kHz', sublabel: 'DXD Stüdyo Master', badge: 'DXD' },
+    { rate: 748000, label: '748.0 kHz', sublabel: 'Ultra DAC DSD Rekonstrüksiyon', badge: 'DSD' },
+  ];
+
+  const bluetoothCodecs: Array<{
+    id: BluetoothCodec;
+    name: string;
+    rate: string;
+    bitrate: string;
+  }> = [
+    { id: 'LDAC', name: 'Sony LDAC', rate: '96 kHz / 24-bit', bitrate: '990 kbps' },
+    { id: 'LHDC', name: 'LHDC v5', rate: '192 kHz / 24-bit', bitrate: '1000 kbps' },
+    { id: 'APTX_LOSSLESS', name: 'aptX Lossless', rate: '96 kHz / 24-bit', bitrate: '1200 kbps' },
+    { id: 'DIRECT_BYPASS', name: 'Direct DAC Bypass', rate: '192 kHz / 32-bit', bitrate: 'Bit-Perfect' },
+    { id: 'APTX_HD', name: 'aptX HD', rate: '48 kHz / 24-bit', bitrate: '576 kbps' },
+    { id: 'AAC', name: 'AAC Audio', rate: '48 kHz / 24-bit', bitrate: '320 kbps' },
+  ];
+
+  const currentThemeObj = APP_THEMES.find((t) => t.id === currentTheme) || APP_THEMES[0];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="bg-[#111113] border border-[#f2efeb]/20 rounded-2xl max-w-4xl w-full h-[90vh] max-h-[880px] shadow-2xl relative flex flex-col overflow-hidden text-[#f2efeb]">
+        {/* Modal Top Bar */}
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-[#f2efeb]/15 bg-[#17171a]">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-400/10 border border-amber-400/30 flex items-center justify-center text-amber-400">
+              <Settings className="w-5 h-5 text-amber-400" />
+            </div>
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-[#f2efeb] flex items-center gap-2">
+                AuraSub Ses & Sistem Ayarları
+              </h2>
+              <p className="text-[11px] text-[#f2efeb]/60">
+                Subwoofer, Dinamik Bas, Tüm Ses Çıkışları, Ekolayzır ve Ekran Kalibrasyonu
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onToggleFullscreen}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 transition-colors"
+              title={isFullscreen ? 'Tam Ekrandan Çık' : 'Tam Ekran Modu'}
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="hidden sm:inline">Pencereli</span>
+                </>
+              ) : (
+                <>
+                  <Maximize className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="hidden sm:inline">Tam Ekran</span>
+                </>
+              )}
+            </button>
+
+            <button
+              onClick={onClose}
+              className="p-1.5 text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 rounded-xl transition-colors"
+              title="Kapat"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Tab Navigation Ribbon - Explicitly Categorized */}
+        <div className="flex overflow-x-auto p-1.5 bg-[#0e0e10] border-b border-[#f2efeb]/10 text-xs font-semibold scrollbar-none gap-1">
+          {/* TAB: SUBWOOFER BASS */}
+          <button
+            onClick={() => setActiveTab('subwoofer')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'subwoofer'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
+            }`}
+          >
+            <Waves className="w-3.5 h-3.5" />
+            <span>Subwoofer Bas Ayarları</span>
+          </button>
+
+          {/* TAB: DYNAMIC BASS */}
+          <button
+            onClick={() => setActiveTab('dynamicbass')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'dynamicbass'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Dinamik Bas Ayarları</span>
+          </button>
+
+          {/* TAB: ALL AUDIO OUTPUTS */}
+          <button
+            onClick={() => setActiveTab('output')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'output'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            <span>Tüm Ses Çıkışları</span>
+          </button>
+
+          {/* TAB: EQUALIZER */}
+          <button
+            onClick={() => setActiveTab('equalizer')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'equalizer'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Ekolayzer & Preamp</span>
+          </button>
+
+          {/* TAB: TRANSITIONS / GAPLESS */}
+          <button
+            onClick={() => setActiveTab('transitions')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'transitions'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Geçiş & Gapless</span>
+          </button>
+
+          {/* TAB: SLEEP TIMER & POWER SAVING */}
+          <button
+            onClick={() => setActiveTab('sleeptimer')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'sleeptimer'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
+            }`}
+          >
+            <Moon className="w-3.5 h-3.5 text-amber-400" />
+            <span>Uyku & Güç Tasarrufu</span>
+            {sleepTimerConfig?.isActive && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse ml-0.5" />
+            )}
+          </button>
+
+          {/* TAB: THEME & 24-BIT RGB */}
+          <button
+            onClick={() => setActiveTab('theme_rgb')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'theme_rgb'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5" />
+            <span>Görünüm & 24-Bit RGB</span>
+          </button>
+
+          {/* TAB: SHARE & QR */}
+          <button
+            onClick={() => setActiveTab('share')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'share'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-amber-400/80 hover:text-amber-300 hover:bg-neutral-900'
+            }`}
+          >
+            <Share2 className="w-3.5 h-3.5 text-amber-400" />
+            <span>Paylaşım & QR</span>
+          </button>
+        </div>
+
+        {/* Tab Body */}
+        <div className="flex-1 p-4 sm:p-6 overflow-y-auto flex flex-col gap-6">
+          {/* ========================================================= */}
+          {/* 1. SUBWOOFER BASS AYARLARI */}
+          {/* ========================================================= */}
+          {activeTab === 'subwoofer' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* Master Power Card */}
+              <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                    <Waves className="w-4 h-4 text-amber-400" />
+                    Subwoofer Alçak Geçiren Filtre Motoru
+                  </h3>
+                  <p className="text-xs text-[#f2efeb]/60 mt-0.5">
+                    Linkwitz-Riley 24 dB/Oktav çift kademeli Butterworth kaskad biquad filtreleme.
+                  </p>
+                </div>
+                <button
+                  onClick={() => onSubConfigChange({ enabled: !subConfig.enabled })}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                    subConfig.enabled
+                      ? 'bg-amber-400 text-neutral-950 shadow-md shadow-amber-500/20'
+                      : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                  }`}
+                >
+                  {subConfig.enabled ? 'SUBWOOFER: AKTİF' : 'SUBWOOFER: KAPALI'}
+                </button>
+              </div>
+
+              {/* Sliders Grid: Cutoff Hz & Gain dB */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Cutoff Frequency Slider */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex justify-between text-xs font-mono">
+                    <span className="font-semibold text-neutral-300">Geçiş / Kesim Frekansı (Cutoff)</span>
+                    <span className="font-bold text-amber-400 text-sm">{subConfig.cutoffHz} Hz</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={200}
+                    step={1}
+                    value={subConfig.cutoffHz}
+                    onChange={(e) => onSubConfigChange({ cutoffHz: Number(e.target.value) })}
+                    className="w-full accent-amber-400"
+                  />
+                  <div className="flex justify-between gap-1 pt-1 overflow-x-auto">
+                    {cutoffPresets.map((hz) => (
+                      <button
+                        key={hz}
+                        onClick={() => onSubConfigChange({ cutoffHz: hz })}
+                        className={`px-2 py-1 text-[10px] font-mono rounded transition-colors ${
+                          subConfig.cutoffHz === hz
+                            ? 'bg-amber-400 text-neutral-950 font-bold'
+                            : 'bg-neutral-900 text-neutral-400 border border-neutral-800 hover:text-white'
+                        }`}
+                      >
+                        {hz}Hz
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Subwoofer Gain dB Slider */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex justify-between text-xs font-mono">
+                    <span className="font-semibold text-neutral-300">Subwoofer Güç Kazancı (Gain)</span>
+                    <span className="font-bold text-amber-400 text-sm">+{subConfig.gainDb} dB</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={24}
+                    step={0.5}
+                    value={subConfig.gainDb}
+                    onChange={(e) => onSubConfigChange({ gainDb: Number(e.target.value) })}
+                    className="w-full accent-amber-400"
+                  />
+                  <div className="flex justify-between text-[10px] font-mono text-[#f2efeb]/40">
+                    <span>0 dB (Doğal)</span>
+                    <span>+8 dB (Tavsiye)</span>
+                    <span>+16 dB (Güçlü)</span>
+                    <span>+24 dB (Maks)</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Resonance Q & Phase Invert */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Resonance Q Slider */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex justify-between text-xs font-mono">
+                    <span className="font-semibold text-neutral-300">Rezonans (Q-Faktörü / Eğim)</span>
+                    <span className="font-bold text-amber-400">{subConfig.resonanceQ.toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={2.5}
+                    step={0.05}
+                    value={subConfig.resonanceQ}
+                    onChange={(e) => onSubConfigChange({ resonanceQ: Number(e.target.value) })}
+                    className="w-full accent-amber-400"
+                  />
+                  <div className="flex justify-between text-[10px] text-neutral-500 font-mono">
+                    <span>0.71 (Linkwitz-Riley Düz)</span>
+                    <span>1.4 (Sıkı Vuruş)</span>
+                    <span>2.5 (Rezonant)</span>
+                  </div>
+                </div>
+
+                {/* Phase Invert Control */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col justify-between">
+                  <div>
+                    <span className="text-xs font-semibold text-neutral-300">Akustik Faz Evirme (Phase Invert)</span>
+                    <p className="text-[10px] text-neutral-400 mt-0.5">
+                      Hoparlör yerleşimi ve oda yansımalarındaki bas sönümlemelerini düzeltir.
+                    </p>
+                  </div>
+                  <div className="flex gap-2 mt-3">
+                    <button
+                      onClick={() => onSubConfigChange({ phaseInvert: false })}
+                      className={`flex-1 py-1.5 text-xs font-mono rounded-lg transition-colors ${
+                        !subConfig.phaseInvert
+                          ? 'bg-amber-400 text-neutral-950 font-bold'
+                          : 'bg-neutral-900 text-neutral-400 border border-neutral-800'
+                      }`}
+                    >
+                      0° Normal Faz
+                    </button>
+                    <button
+                      onClick={() => onSubConfigChange({ phaseInvert: true })}
+                      className={`flex-1 py-1.5 text-xs font-mono rounded-lg transition-colors ${
+                        subConfig.phaseInvert
+                          ? 'bg-amber-400 text-neutral-950 font-bold'
+                          : 'bg-neutral-900 text-neutral-400 border border-neutral-800'
+                      }`}
+                    >
+                      180° Ters Faz
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 2. DİNAMİK BAS AYARLARI */}
+          {/* ========================================================= */}
+          {activeTab === 'dynamicbass' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* Dynamic Bass Power Card */}
+              <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-purple-500/30 flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-purple-400" />
+                    Dinamik Bas İşlemcisi & Harmonik Tüp Uyarıcı
+                  </h3>
+                  <p className="text-xs text-[#f2efeb]/60 mt-0.5">
+                    Küçük hoparlör ve kulaklıklarda sub-basın duyulabilirliğini artıran 2. ve 3. harmonik analog saturasyon.
+                  </p>
+                </div>
+                <button
+                  onClick={() => onSubConfigChange({ dynamicBassEnabled: !subConfig.dynamicBassEnabled })}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                    subConfig.dynamicBassEnabled
+                      ? 'bg-purple-500 text-neutral-950 shadow-md shadow-purple-500/20'
+                      : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                  }`}
+                >
+                  {subConfig.dynamicBassEnabled ? 'DİNAMİK BAS: AKTİF' : 'DİNAMİK BAS: KAPALI'}
+                </button>
+              </div>
+
+              {/* Dynamic Bass Sliders */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Dynamic Boost Level */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex justify-between text-xs font-mono">
+                    <span className="font-semibold text-neutral-300">Dinamik Bas Güçlendirme</span>
+                    <span className="font-bold text-purple-400 text-sm">+{subConfig.dynamicBassLevel} dB</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={18}
+                    step={0.5}
+                    value={subConfig.dynamicBassLevel}
+                    onChange={(e) => onSubConfigChange({ dynamicBassLevel: Number(e.target.value) })}
+                    className="w-full accent-purple-500"
+                  />
+                  <div className="flex justify-between text-[10px] font-mono text-[#f2efeb]/40">
+                    <span>0 dB (Referans)</span>
+                    <span>+6 dB (Vurucu)</span>
+                    <span>+12 dB (Kulüp)</span>
+                    <span>+18 dB (Ekstrem)</span>
+                  </div>
+                </div>
+
+                {/* Dynamic Punch Saturation */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex justify-between text-xs font-mono">
+                    <span className="font-semibold text-neutral-300">Dinamik Vuruş Şiddeti (Punch & Atak)</span>
+                    <span className="font-bold text-amber-400 text-sm">%{subConfig.dynamicBassPunch}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={subConfig.dynamicBassPunch}
+                    onChange={(e) => onSubConfigChange({ dynamicBassPunch: Number(e.target.value) })}
+                    className="w-full accent-amber-400"
+                  />
+                  <span className="text-[10px] text-neutral-400">
+                    Transient atak sıkıştırması ve dalga şekillendirici rezonans sağlar.
+                  </span>
+                </div>
+              </div>
+
+              {/* Dynamic Compression Threshold Slider */}
+              <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                <div className="flex justify-between text-xs font-mono">
+                  <span className="font-semibold text-neutral-300">Dinamik Sıkıştırma Eşiği (Threshold)</span>
+                  <span className="font-bold text-cyan-400">{subConfig.dynamicThresholdDb} dB</span>
+                </div>
+                <input
+                  type="range"
+                  min={-30}
+                  max={-6}
+                  step={1}
+                  value={subConfig.dynamicThresholdDb}
+                  onChange={(e) => onSubConfigChange({ dynamicThresholdDb: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+                <div className="flex justify-between text-[10px] font-mono text-[#f2efeb]/40">
+                  <span>-30 dB (Sıkı Headroom)</span>
+                  <span>-18 dB (Standart Stüdyo)</span>
+                  <span>-6 dB (Yüksek Dinamik Aralık)</span>
+                </div>
+              </div>
+
+              {/* Quick DSP Character Presets */}
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                  Hızlı Dinamik Bas Karakter Önayarları
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {[
+                    { id: 'punch', label: 'PUNCH', gain: 6, punch: 65, cutoff: 80, desc: 'Sıkı Kaset Vuruşu' },
+                    { id: 'subtle', label: 'SUBTLE', gain: 3, punch: 35, cutoff: 70, desc: 'Hafif Sıcaklık' },
+                    { id: 'club', label: 'CLUB', gain: 11, punch: 80, cutoff: 85, desc: 'Ağır Kulüp Tesisatı' },
+                    { id: 'seismic', label: 'SEISMIC', gain: 16, punch: 95, cutoff: 95, desc: 'Sismik Deprem Bası' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.id}
+                      onClick={() =>
+                        onSubConfigChange({
+                          dynamicBassMode: preset.id as any,
+                          dynamicBassLevel: preset.gain,
+                          dynamicBassPunch: preset.punch,
+                          cutoffHz: preset.cutoff,
+                        })
+                      }
+                      className="p-3 rounded-xl bg-neutral-900 border border-neutral-800 text-left hover:border-purple-500/50 transition-colors flex flex-col justify-between"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-xs text-neutral-100">{preset.label}</span>
+                        <span className="text-purple-400 font-mono text-xs font-bold">+{preset.gain}dB</span>
+                      </div>
+                      <span className="text-[10px] text-neutral-400 mt-1">{preset.desc}</span>
+                      <span className="text-[9px] font-mono text-amber-400 mt-1">Kesim: {preset.cutoff}Hz</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 3. TÜM SES ÇIKIŞLARI (BLUETOOTH, DAC, USB DAC, ROUTING) */}
+          {/* ========================================================= */}
+          {activeTab === 'output' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* Audio Output Routing Selector */}
+              <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
+                  <Radio className="w-4 h-4 text-cyan-400" />
+                  Aktif Ses Çıkışı Yönlendirme
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {[
+                    { id: 'speaker', label: 'Dahili Hoparlör', icon: Speaker, desc: 'Stereo Mobil Çıkış' },
+                    { id: 'headphones', label: '3.5mm Kulaklık', icon: Headphones, desc: 'Analog Hi-Fi Jack' },
+                    { id: 'bluetooth', label: 'Bluetooth Hi-Res', icon: Radio, desc: 'LDAC / LHDC / aptX' },
+                    { id: 'usbdac', label: 'USB OTG DAC', icon: Usb, desc: '384k/32-Bit Direct' },
+                  ].map((route) => {
+                    const isSelected = audioRouting === route.id;
+                    const Icon = route.icon;
+                    return (
+                      <button
+                        key={route.id}
+                        onClick={() => {
+                          setAudioRouting(route.id as any);
+                          if (route.id === 'usbdac') {
+                            onToggleUsbDacMode(true);
+                          }
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1.5 ${
+                          isSelected
+                            ? 'bg-neutral-900 border-cyan-400 text-cyan-400 shadow-md ring-1 ring-cyan-400/40'
+                            : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <Icon className="w-4 h-4" />
+                          {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400" />}
+                        </div>
+                        <span className="text-xs font-bold text-neutral-100">{route.label}</span>
+                        <span className="text-[10px] text-neutral-400">{route.desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Hardware Direct DAC Bypass */}
+              <div className="bg-[#17171a] p-4 rounded-xl border border-emerald-500/30 flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4" />
+                    Donanım Mikseri Bypass (Direct DAC Mode)
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Android ses mikserini (AudioFlinger 48kHz kısıtlaması) baypas ederek bit-perfect saf ses aktarır.
+                  </p>
+                </div>
+                <button
+                  onClick={() => onToggleHardwareBypass(!dacConfig.hardwareBypassEnabled)}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                    dacConfig.hardwareBypassEnabled
+                      ? 'bg-emerald-500 text-neutral-950 shadow-md shadow-emerald-500/20'
+                      : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                  }`}
+                >
+                  {dacConfig.hardwareBypassEnabled ? 'BYPASS: AKTİF' : 'BYPASS: KAPALI'}
+                </button>
+              </div>
+
+              {/* Bluetooth Codecs */}
+              <div className="flex flex-col gap-2.5">
+                <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                  Bluetooth Hi-Res Kodek Seçimi
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {bluetoothCodecs.map((codec) => {
+                    const isSelected = bluetoothConfig.codec === codec.id;
+                    return (
+                      <button
+                        key={codec.id}
+                        onClick={() => onSelectBluetoothCodec(codec.id)}
+                        className={`p-3 rounded-xl border text-left transition-all ${
+                          isSelected
+                            ? 'bg-neutral-900 border-blue-400 text-blue-400 font-bold shadow-md ring-1 ring-blue-400/40'
+                            : 'bg-[#17171a] border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-neutral-100">{codec.name}</span>
+                          {isSelected && <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />}
+                        </div>
+                        <div className="text-[10px] text-neutral-400 mt-1">{codec.rate}</div>
+                        <div className="text-[10px] text-cyan-400 font-mono mt-0.5">{codec.bitrate}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* DAC Resolution: Bit Depth & Sample Rates */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Bit Depth */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-2.5">
+                  <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                    DAC Kuantalama Derinliği (Bit Depth)
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['16', '24', '32'] as const).map((bits) => (
+                      <button
+                        key={bits}
+                        onClick={() => onDacConfigChange({ bitDepth: bits })}
+                        className={`py-2 px-1 rounded-lg border text-center transition-all ${
+                          dacConfig.bitDepth === bits
+                            ? 'bg-amber-400 text-neutral-950 border-amber-400 font-bold shadow-sm'
+                            : 'bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        <div className="text-xs font-bold font-mono">{bits}-Bit</div>
+                        <div className="text-[9px] opacity-75 mt-0.5">
+                          {bits === '16' ? 'CD' : bits === '24' ? 'Master' : 'Float'}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* USB DAC Mode Toggle */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col justify-between">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Usb className="w-4 h-4 text-emerald-400" />
+                      USB OTG DAC Sürücüsü (UAC 2.0)
+                    </span>
+                    <button
+                      onClick={() => onToggleUsbDacMode(!dacConfig.usbDacMode)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                        dacConfig.usbDacMode
+                          ? 'bg-emerald-500 text-neutral-950'
+                          : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                      }`}
+                    >
+                      {dacConfig.usbDacMode ? 'AKTİF' : 'KAPALI'}
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-neutral-400 mt-2">
+                    Harici Type-C kulaklık amfisi veya masaüstü DAC bağlandığında asenkron bit-perfect akış.
+                  </p>
+                </div>
+              </div>
+
+              {/* Sample Rates (44.1 - 748 kHz) */}
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                  PCM Örnekleme Frekansı Rekonstrüksiyonu
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {sampleRates.map((s) => (
+                    <button
+                      key={s.rate}
+                      onClick={() => onDacConfigChange({ targetSampleRate: s.rate })}
+                      className={`p-2.5 rounded-xl border text-left transition-all ${
+                        dacConfig.targetSampleRate === s.rate
+                          ? 'bg-neutral-900 border-cyan-400 text-cyan-400 font-bold shadow-md'
+                          : 'bg-[#17171a] border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                      }`}
+                    >
+                      <div className="flex justify-between items-center">
+                        <span className="text-xs font-bold font-mono">{s.label}</span>
+                        <span className="text-[9px] px-1 py-0.2 rounded bg-neutral-900 text-neutral-400 border border-neutral-800">
+                          {s.badge}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-neutral-500 mt-1">{s.sublabel}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 4. EKOLAYZER & PREAMP */}
+          {/* ========================================================= */}
+          {activeTab === 'equalizer' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* Preamp & Limiter Ribbon */}
+              <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="flex flex-col">
+                    <span className="text-xs font-bold text-neutral-200">Pre-Amp Kazancı</span>
+                    <span className="text-xs font-mono text-amber-400 font-bold">
+                      {preAmpDb >= 0 ? `+${preAmpDb}` : preAmpDb} dB
+                    </span>
+                  </div>
+                  {onPreAmpChange && (
+                    <input
+                      type="range"
+                      min={-6}
+                      max={6}
+                      step={0.5}
+                      value={preAmpDb}
+                      onChange={(e) => onPreAmpChange(Number(e.target.value))}
+                      className="w-32 accent-amber-400"
+                    />
+                  )}
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-neutral-300">Peak Limiter</span>
+                    {onLimiterToggle && (
+                      <button
+                        onClick={onLimiterToggle}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                          limiterEnabled
+                            ? 'bg-amber-400 text-neutral-950'
+                            : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                        }`}
+                      >
+                        {limiterEnabled ? 'AÇIK' : 'KAPALI'}
+                      </button>
+                    )}
+                  </div>
+                  {onResetEq && (
+                    <button
+                      onClick={onResetEq}
+                      className="px-3 py-1 rounded-lg text-xs font-semibold bg-neutral-800 text-neutral-300 border border-neutral-700 hover:text-white flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Sıfırla</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 10-Band EQ Sliders */}
+              <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-4">
+                <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-amber-400" />
+                  10-Bant Stüdyo Mastering Grafik Ekolayzır
+                </span>
+
+                <div className="grid grid-cols-5 sm:grid-cols-10 gap-2 items-end pt-2">
+                  {eqBands.map((band, idx) => (
+                    <div key={band.frequency} className="flex flex-col items-center gap-2">
+                      <span className="text-[10px] font-mono font-bold text-amber-400">
+                        {band.gain >= 0 ? `+${band.gain}` : band.gain}
+                      </span>
+                      <div className="h-32 sm:h-40 flex items-center justify-center">
+                        <input
+                          type="range"
+                          min={-12}
+                          max={12}
+                          step={0.5}
+                          value={band.gain}
+                          onChange={(e) => onBandChange && onBandChange(idx, Number(e.target.value))}
+                          className="h-28 sm:h-36 -rotate-90 accent-amber-400 cursor-pointer"
+                        />
+                      </div>
+                      <span className="text-[10px] font-mono text-neutral-400 text-center">
+                        {band.label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* EQ Presets */}
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                  Hazır Ekolayzır Profilleri
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {EQ_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      onClick={() => onApplyPreset && onApplyPreset(preset.id)}
+                      className="p-2.5 rounded-xl bg-neutral-900 border border-neutral-800 text-xs font-semibold text-neutral-200 hover:border-amber-400/50 hover:text-amber-400 text-center transition-colors"
+                    >
+                      {preset.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 5. GEÇİŞ & GAPLESS (CROSSFADE & BUFFER) */}
+          {/* ========================================================= */}
+          {activeTab === 'transitions' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              <div className="bg-[#17171a] p-5 rounded-2xl border border-amber-500/30 flex flex-col gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                    <Layers className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-neutral-100 flex items-center gap-2">
+                      Kesintisiz Çalma (Gapless) & Çift Deck Crossfade
+                    </h3>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      Buffer-Ahead sonraki parçayı hafızada önceden açar. Şarkılar arası 0 ms gecikmesiz akış veya stüdyo miksi sağlar.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-semibold text-neutral-200">Buffer-Ahead Ön Yükleme</div>
+                      <div className="text-[10px] text-neutral-400">Sıradaki parçayı 20sn önce hazırla</div>
+                    </div>
+                    <button
+                      onClick={() =>
+                        onTransitionConfigChange({
+                          bufferAheadEnabled: !transitionConfig.bufferAheadEnabled,
+                        })
+                      }
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                        transitionConfig.bufferAheadEnabled
+                          ? 'bg-emerald-500 text-neutral-950'
+                          : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                      }`}
+                    >
+                      {transitionConfig.bufferAheadEnabled ? 'AKTİF' : 'KAPALI'}
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-semibold text-neutral-200">Çapraz Geçiş (Crossfade)</div>
+                      <div className="text-[10px] text-neutral-400">Şarkıları birbirine pürüzsüzce miksle</div>
+                    </div>
+                    <button
+                      onClick={() =>
+                        onTransitionConfigChange({
+                          crossfadeEnabled: !transitionConfig.crossfadeEnabled,
+                        })
+                      }
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                        transitionConfig.crossfadeEnabled
+                          ? 'bg-amber-400 text-neutral-950'
+                          : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                      }`}
+                    >
+                      {transitionConfig.crossfadeEnabled ? 'AKTİF' : 'KAPALI'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Crossfade Duration Slider */}
+                <div className="p-4 rounded-xl bg-neutral-950 border border-neutral-800 flex flex-col gap-3">
+                  <div className="flex justify-between items-center text-xs font-mono">
+                    <span className="font-semibold text-neutral-300">Geçiş Süresi:</span>
+                    <span className="font-bold text-amber-400 text-sm">
+                      {transitionConfig.crossfadeDuration === 0
+                        ? '0 sn (Tam Gapless Kesim)'
+                        : `${transitionConfig.crossfadeDuration.toFixed(1)} saniye`}
+                    </span>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={0}
+                    max={12}
+                    step={0.5}
+                    value={transitionConfig.crossfadeDuration}
+                    onChange={(e) =>
+                      onTransitionConfigChange({
+                        crossfadeDuration: Number(e.target.value),
+                        crossfadeEnabled: Number(e.target.value) > 0,
+                      })
+                    }
+                    className="w-full accent-amber-400"
+                  />
+
+                  <div className="grid grid-cols-5 gap-1.5 pt-1">
+                    {[
+                      { dur: 0, label: '0s', desc: 'Gapless' },
+                      { dur: 1.5, label: '1.5s', desc: 'Hafif' },
+                      { dur: 3.0, label: '3.0s', desc: 'Stüdyo' },
+                      { dur: 5.0, label: '5.0s', desc: 'Kulüp' },
+                      { dur: 8.0, label: '8.0s', desc: 'Geniş' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.dur}
+                        onClick={() =>
+                          onTransitionConfigChange({
+                            crossfadeDuration: preset.dur,
+                            crossfadeEnabled: preset.dur > 0,
+                          })
+                        }
+                        className={`py-1.5 px-2 rounded-lg text-center border transition-all ${
+                          transitionConfig.crossfadeDuration === preset.dur
+                            ? 'bg-amber-400 text-neutral-950 border-amber-400 font-bold'
+                            : 'bg-neutral-900 border-neutral-800 text-neutral-400'
+                        }`}
+                      >
+                        <div className="text-[11px] font-bold font-mono">{preset.label}</div>
+                        <div className="text-[9px] opacity-75">{preset.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 6. UYKU ZAMANLAYICISI & OLED GÜÇ TASARRUFU               */}
+          {/* ========================================================= */}
+          {activeTab === 'sleeptimer' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* Hero Status & Live Countdown Card */}
+              <div className="bg-gradient-to-br from-[#17171a] via-[#121214] to-[#17171a] p-5 sm:p-6 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-4 relative overflow-hidden">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-amber-400/10 border border-amber-400/30 flex items-center justify-center text-amber-400 shrink-0">
+                      <Moon className="w-6 h-6 text-amber-400" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-neutral-100 flex items-center gap-2">
+                        Uyku Zamanlayıcısı & Güç Tasarrufu
+                      </h3>
+                      <p className="text-xs text-neutral-400">
+                        Belirlediğiniz sürenin ardından müzik otomatik durur ve telefonunuz güç tasarrufuna geçer
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Status Badge */}
+                  <div>
+                    {sleepTimerConfig?.isActive ? (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 text-xs font-mono font-bold">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                        GERİ SAYIM AKTİF
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-neutral-800 border border-neutral-700 text-neutral-400 text-xs font-mono font-medium">
+                        <Clock className="w-3.5 h-3.5 text-neutral-500" />
+                        DEVRE DIŞI
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Big Digital Countdown Readout */}
+                <div className="flex flex-col items-center justify-center py-4 bg-neutral-950/80 rounded-2xl border border-neutral-800/80">
+                  <span className="text-[11px] font-mono uppercase tracking-widest text-neutral-400 mb-1">
+                    {sleepTimerConfig?.isActive ? 'MÜZİK DURMASINA KALAN SÜRE' : 'SEÇİLEN UYKU SÜRESİ'}
+                  </span>
+                  <div className="text-5xl sm:text-6xl font-extrabold font-mono tracking-tight text-amber-400 drop-shadow-md">
+                    {sleepTimerConfig?.isActive
+                      ? formatRemainingTime(sleepTimerConfig.remainingSeconds)
+                      : `${selectedDurationMins}:00`}
+                  </div>
+
+                  {/* Progress Bar (when active) */}
+                  {sleepTimerConfig?.isActive && (
+                    <div className="w-full max-w-xs mt-3 px-4">
+                      <div className="w-full h-2 rounded-full bg-neutral-900 border border-neutral-800 overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-amber-500 to-amber-300 rounded-full transition-all duration-1000"
+                          style={{
+                            width: `${Math.max(
+                              0,
+                              Math.min(
+                                100,
+                                Math.round(
+                                  (sleepTimerConfig.remainingSeconds /
+                                    (sleepTimerConfig.totalSeconds || 1)) *
+                                    100
+                                )
+                              )
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="flex justify-between text-[10px] font-mono text-neutral-500 mt-1">
+                        <span>Başlangıç: {sleepTimerConfig.durationMinutes} Dk</span>
+                        <span>
+                          {Math.round(
+                            (sleepTimerConfig.remainingSeconds /
+                              (sleepTimerConfig.totalSeconds || 1)) *
+                              100
+                          )}
+                          % Kaldı
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quick Extension Buttons (when active) */}
+                  {sleepTimerConfig?.isActive && (
+                    <div className="flex flex-wrap items-center justify-center gap-2 mt-4 px-2">
+                      <button
+                        onClick={() => onExtendSleepTimer && onExtendSleepTimer(5)}
+                        className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold border border-neutral-700 transition-colors"
+                      >
+                        +5 Dk Ekle
+                      </button>
+                      <button
+                        onClick={() => onExtendSleepTimer && onExtendSleepTimer(15)}
+                        className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold border border-neutral-700 transition-colors"
+                      >
+                        +15 Dk Ekle
+                      </button>
+                      <button
+                        onClick={() => onCancelSleepTimer && onCancelSleepTimer()}
+                        className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-300 text-xs font-semibold border border-red-500/40 transition-colors"
+                      >
+                        Zamanlayıcıyı İptal Et
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Quick Duration Preset Buttons */}
+              <div className="flex flex-col gap-2.5">
+                <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-2">
+                  <Clock className="w-3.5 h-3.5 text-amber-400" />
+                  Hızlı Süre Seçenekleri
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { mins: 5, label: '5 Dk', desc: 'Kısa şekerleme' },
+                    { mins: 10, label: '10 Dk', desc: 'Hızlı mola' },
+                    { mins: 15, label: '15 Dk', desc: 'Dinlenme' },
+                    { mins: 30, label: '30 Dk', desc: 'Popüler seçim' },
+                    { mins: 45, label: '45 Dk', desc: 'Derin uyku' },
+                    { mins: 60, label: '60 Dk', desc: '1 Saat' },
+                    { mins: 90, label: '90 Dk', desc: '1.5 Saat' },
+                    { mins: 120, label: '120 Dk', desc: '2 Saat albüm' },
+                  ].map((preset) => {
+                    const isSelected = selectedDurationMins === preset.mins;
+                    return (
+                      <button
+                        key={preset.mins}
+                        onClick={() => {
+                          setSelectedDurationMins(preset.mins);
+                          if (sleepTimerConfig?.isActive && onStartSleepTimer) {
+                            onStartSleepTimer(preset.mins);
+                          }
+                        }}
+                        className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all ${
+                          isSelected
+                            ? 'bg-amber-400 text-neutral-950 border-amber-400 font-bold shadow-md shadow-amber-500/20'
+                            : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-neutral-700'
+                        }`}
+                      >
+                        <span className="text-sm font-bold font-mono">{preset.label}</span>
+                        <span
+                          className={`text-[10px] mt-0.5 ${
+                            isSelected ? 'text-neutral-900/80 font-medium' : 'text-neutral-500'
+                          }`}
+                        >
+                          {preset.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Custom Minutes Slider & Stepper */}
+              <div className="bg-neutral-950 p-4 rounded-2xl border border-neutral-800 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                    Özel Dakika Ayarı
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setSelectedDurationMins((m) => Math.max(1, m - 5))}
+                      className="px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-300 text-xs hover:bg-neutral-800"
+                    >
+                      -5 Dk
+                    </button>
+                    <span className="text-sm font-mono font-bold text-amber-400 px-2 min-w-[70px] text-center">
+                      {selectedDurationMins} Dk
+                    </span>
+                    <button
+                      onClick={() => setSelectedDurationMins((m) => Math.min(240, m + 5))}
+                      className="px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-300 text-xs hover:bg-neutral-800"
+                    >
+                      +5 Dk
+                    </button>
+                  </div>
+                </div>
+
+                <input
+                  type="range"
+                  min="1"
+                  max="240"
+                  step="1"
+                  value={selectedDurationMins}
+                  onChange={(e) => setSelectedDurationMins(parseInt(e.target.value, 10))}
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+                <div className="flex justify-between text-[10px] font-mono text-neutral-500">
+                  <span>1 Dakika</span>
+                  <span>60 Dk (1s)</span>
+                  <span>120 Dk (2s)</span>
+                  <span>240 Dakika (4s)</span>
+                </div>
+              </div>
+
+              {/* Smart Power & Audio Toggles */}
+              <div className="bg-neutral-950 p-4 rounded-2xl border border-neutral-800 flex flex-col gap-3.5">
+                <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                  Otomasyon & Güç Tasarrufu Seçenekleri
+                </span>
+
+                {/* Toggle 1: Power Saving Mode on Complete */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-col">
+                    <span className="text-xs font-semibold text-neutral-200 flex items-center gap-2">
+                      <Zap className="w-3.5 h-3.5 text-amber-400" />
+                      Süre Bitince OLED Güç Tasarrufu Moduna Geç
+                    </span>
+                    <span className="text-[11px] text-neutral-500 mt-0.5">
+                      Müzik durunca ekranı OLED siyahına alır, 60 FPS grafik görselleştiriciyi durdurarak batarya tüketimini sıfırlar.
+                    </span>
+                  </div>
+                  <button
+                    onClick={() =>
+                      onUpdateSleepTimerOptions &&
+                      onUpdateSleepTimerOptions({
+                        powerSaveOnComplete: !sleepTimerConfig?.powerSaveOnComplete,
+                      })
+                    }
+                    className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${
+                      sleepTimerConfig?.powerSaveOnComplete ? 'bg-amber-400' : 'bg-neutral-800'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-1 left-1 w-4 h-4 rounded-full bg-neutral-950 transition-transform ${
+                        sleepTimerConfig?.powerSaveOnComplete ? 'translate-x-6' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Toggle 2: Stop at End of Track */}
+                <div className="flex items-start justify-between gap-3 border-t border-neutral-900 pt-3">
+                  <div className="flex flex-col">
+                    <span className="text-xs font-semibold text-neutral-200 flex items-center gap-2">
+                      <Disc3 className="w-3.5 h-3.5 text-cyan-400" />
+                      Geçerli Parçanın Bitiminde Durdur
+                    </span>
+                    <span className="text-[11px] text-neutral-500 mt-0.5">
+                      Süre dolsa bile çalan parçayı aniden kesmez, parçanın sonuna kadar çalmasına izin verip öyle durdurur.
+                    </span>
+                  </div>
+                  <button
+                    onClick={() =>
+                      onUpdateSleepTimerOptions &&
+                      onUpdateSleepTimerOptions({
+                        stopOnTrackEnd: !sleepTimerConfig?.stopOnTrackEnd,
+                      })
+                    }
+                    className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${
+                      sleepTimerConfig?.stopOnTrackEnd ? 'bg-amber-400' : 'bg-neutral-800'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-1 left-1 w-4 h-4 rounded-full bg-neutral-950 transition-transform ${
+                        sleepTimerConfig?.stopOnTrackEnd ? 'translate-x-6' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Toggle 3: Fade Out Volume */}
+                <div className="flex items-start justify-between gap-3 border-t border-neutral-900 pt-3">
+                  <div className="flex flex-col">
+                    <span className="text-xs font-semibold text-neutral-200 flex items-center gap-2">
+                      <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+                      Yavaşça Sönümle (15s Fade-Out)
+                    </span>
+                    <span className="text-[11px] text-neutral-500 mt-0.5">
+                      Müzik kapanmadan önceki son 15 saniyede ses seviyesini kademeli olarak sıfıra indirerek tatlı bir uyku geçişi sağlar.
+                    </span>
+                  </div>
+                  <button
+                    onClick={() =>
+                      onUpdateSleepTimerOptions &&
+                      onUpdateSleepTimerOptions({
+                        fadeOut: !sleepTimerConfig?.fadeOut,
+                      })
+                    }
+                    className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${
+                      sleepTimerConfig?.fadeOut ? 'bg-amber-400' : 'bg-neutral-800'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-1 left-1 w-4 h-4 rounded-full bg-neutral-950 transition-transform ${
+                        sleepTimerConfig?.fadeOut ? 'translate-x-6' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* Main Action Buttons */}
+              <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                {!sleepTimerConfig?.isActive ? (
+                  <button
+                    onClick={() => {
+                      if (onStartSleepTimer) {
+                        onStartSleepTimer(selectedDurationMins);
+                      }
+                    }}
+                    className="flex-1 flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-sm transition-all shadow-lg shadow-amber-500/20"
+                  >
+                    <Moon className="w-4 h-4" />
+                    <span>{selectedDurationMins} Dakikalık Zamanlayıcıyı Başlat</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => onCancelSleepTimer && onCancelSleepTimer()}
+                    className="flex-1 flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/40 font-bold text-sm transition-all"
+                  >
+                    <X className="w-4 h-4" />
+                    <span>Zamanlayıcıyı Durdur ve Sıfırla</span>
+                  </button>
+                )}
+
+                <button
+                  onClick={() => {
+                    onClose();
+                    if (onTriggerPowerSavingNow) {
+                      onTriggerPowerSavingNow();
+                    }
+                  }}
+                  className="flex items-center justify-center gap-2 py-3 px-5 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 hover:text-neutral-100 font-semibold text-xs transition-colors"
+                >
+                  <Zap className="w-4 h-4 text-amber-400" />
+                  <span>Şimdi Güç Tasarrufuna Geç</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 7. GÖRÜNÜM & 24-BIT RGB EKRAN KALİBRASYONU */}
+          {/* ========================================================= */}
+          {activeTab === 'theme_rgb' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* 24-Bit RGB TrueColor Monitor Calibration Hero Card */}
+              <div className="bg-gradient-to-br from-neutral-900 via-neutral-950 to-neutral-900 p-5 rounded-2xl border border-[#f2efeb]/20 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#ff2a5f]" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#00ff66]" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#0099ff]" />
+                    </span>
+                    <h3 className="text-sm font-bold text-[#f2efeb]">
+                      24-Bit RGB TrueColor & Geniş Renk Gamutu (Display-P3)
+                    </h3>
+                  </div>
+                  <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 border border-emerald-500/30 font-bold">
+                    16.7 MİLYON RENK AKTİF
+                  </span>
+                </div>
+                <p className="text-xs text-neutral-400">
+                  Albüm kapakları 24-bit TrueColor (kanal başına 8-bit R/G/B = 16.777.216 renk) olarak çözülür. OLED ekranlarda Display-P3 geniş renk derinliği ve dinamik atmosferik arka aydınlatma halesiyle sunulur.
+                </p>
+                <div className="grid grid-cols-3 gap-2 pt-1 font-mono text-[10px]">
+                  <div className="p-2 rounded bg-neutral-950 border border-neutral-800">
+                    <span className="text-neutral-500 block">KIRMIZI KANAL (R)</span>
+                    <span className="text-[#ff4d6d] font-bold">8-Bit (0-255 Seviye)</span>
+                  </div>
+                  <div className="p-2 rounded bg-neutral-950 border border-neutral-800">
+                    <span className="text-neutral-500 block">YEŞİL KANAL (G)</span>
+                    <span className="text-[#2ec4b6] font-bold">8-Bit (0-255 Seviye)</span>
+                  </div>
+                  <div className="p-2 rounded bg-neutral-950 border border-neutral-800">
+                    <span className="text-neutral-500 block">MAVİ KANAL (B)</span>
+                    <span className="text-[#3a86ff] font-bold">8-Bit (0-255 Seviye)</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Themes Grid */}
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
+                    <Palette className="w-3.5 h-3.5 text-amber-400" />
+                    Uygulama Teması ve Vurgu Rengi
+                  </span>
+                  <span className="text-xs font-mono text-amber-400 font-semibold">
+                    Etkin: {currentThemeObj.name}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {APP_THEMES.map((theme) => {
+                    const isSelected = currentTheme === theme.id;
+                    return (
+                      <button
+                        key={theme.id}
+                        onClick={() => onSelectTheme(theme.id)}
+                        className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 relative overflow-hidden ${
+                          isSelected
+                            ? 'bg-[#17171a] border-amber-400 text-amber-400 font-bold shadow-lg ring-1 ring-amber-400/40'
+                            : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className="w-4 h-4 rounded-full shadow-md"
+                              style={{ backgroundColor: theme.primaryColor }}
+                            />
+                            <span className="text-xs font-bold text-neutral-100">{theme.name}</span>
+                          </div>
+                          {isSelected && <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />}
+                        </div>
+
+                        <div className="w-full h-2 rounded-full overflow-hidden bg-neutral-900 border border-neutral-800">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              backgroundColor: theme.primaryColor,
+                              width: isSelected ? '100%' : '60%',
+                            }}
+                          />
+                        </div>
+
+                        <div className="text-[11px] font-mono text-neutral-400">
+                          Hex Kodu: {theme.primaryColor}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 7. PAYLAŞIM LİNKİ & QR */}
+          {/* ========================================================= */}
+          {activeTab === 'share' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              <div className="p-6 rounded-2xl bg-[#17171a] border border-amber-500/30 flex flex-col gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                    <Share2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-neutral-100">Herkese Açık Canlı Test Linki</h3>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      Telefonunuzdan, tabletinizden veya başka bir tarayıcıdan anında test etmek için linki kopyalayın veya QR kodu okutun.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-4 bg-neutral-950 p-4 rounded-xl border border-neutral-800">
+                  {qrDataUrl && (
+                    <img
+                      src={qrDataUrl}
+                      alt="AuraSub Mobil QR Kod"
+                      className="w-36 h-36 rounded-xl border border-amber-400/30 p-1 bg-black"
+                    />
+                  )}
+                  <div className="flex-1 flex flex-col gap-2 w-full">
+                    <span className="text-[11px] font-mono text-neutral-400 break-all select-all bg-neutral-900 p-2.5 rounded border border-neutral-800">
+                      {publicSharedUrl}
+                    </span>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        onClick={handleCopyLink}
+                        className="flex-1 btn-industrial px-4 py-2.5 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {copiedShare ? (
+                          <>
+                            <Check className="w-4 h-4 text-emerald-400" />
+                            <span>Link Kopyalandı!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4" />
+                            <span>Linki Kopyala</span>
+                          </>
+                        )}
+                      </button>
+                      <a
+                        href={`https://www.pwabuilder.com/reportcard?site=${encodeURIComponent(publicSharedUrl)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 px-4 py-2.5 text-xs font-bold rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        <span>.APK Oluştur & İndir</span>
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,743 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect, useState } from 'react';
+import { audioEngine } from './audio/audioEngine';
+import { createTrackFromFile, DEFAULT_DEMO_TRACKS } from './audio/defaultTracks';
+import { AnalogVuMeters } from './components/AnalogVuMeters';
+import { AudioInfoModal } from './components/AudioInfoModal';
+import { Header } from './components/Header';
+import { LyricsModal } from './components/LyricsModal';
+import { MobileTestModal } from './components/MobileTestModal';
+import { MusicScannerModal } from './components/MusicScannerModal';
+import { NowPlayingCoverCard } from './components/NowPlayingCoverCard';
+import { PlaylistDrawer } from './components/PlaylistDrawer';
+import { PowerampBottomDock } from './components/PowerampBottomDock';
+import { PowerSavingOverlay } from './components/PowerSavingOverlay';
+import { SettingsModal, SettingsTabId } from './components/SettingsModal';
+import { SpectrumVisualizer } from './components/SpectrumVisualizer';
+import { StreamTelemetry } from './components/StreamTelemetry';
+import {
+  AudioTrack,
+  BluetoothCodecConfig,
+  DacConfig,
+  PlaybackTransitionConfig,
+  SleepTimerConfig,
+  SubwooferConfig,
+  ThemeId,
+  UsbDacDevice,
+} from './types/audio';
+import { MusicDatabase } from './utils/musicDatabase';
+import { parseLrcLyrics } from './utils/lyricsParser';
+
+export default function App() {
+  const [tracks, setTracks] = useState<AudioTrack[]>(DEFAULT_DEMO_TRACKS);
+  const [currentTrack, setCurrentTrack] = useState<AudioTrack | null>(DEFAULT_DEMO_TRACKS[0]);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(250);
+  const [volume, setVolume] = useState(0.85);
+  const [isMuted, setIsMuted] = useState(false);
+  const [preAmpDb, setPreAmpDb] = useState(0);
+  const [limiterEnabled, setLimiterEnabled] = useState(true);
+
+  // Sleep Timer & OLED Power-Saving Mode State
+  const [sleepTimer, setSleepTimer] = useState<SleepTimerConfig>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('aurasub_sleeptimer_config');
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          const mins = parsed.durationMinutes || 30;
+          return {
+            isActive: false,
+            durationMinutes: mins,
+            remainingSeconds: mins * 60,
+            totalSeconds: mins * 60,
+            stopOnTrackEnd: parsed.stopOnTrackEnd !== false,
+            fadeOut: parsed.fadeOut !== false,
+            powerSaveOnComplete: parsed.powerSaveOnComplete !== false,
+          };
+        } catch {}
+      }
+    }
+    return {
+      isActive: false,
+      durationMinutes: 30,
+      remainingSeconds: 1800,
+      totalSeconds: 1800,
+      stopOnTrackEnd: true,
+      fadeOut: true,
+      powerSaveOnComplete: true,
+    };
+  });
+  const [isPowerSavingMode, setIsPowerSavingMode] = useState(false);
+  const [powerSaveReason, setPowerSaveReason] = useState('Uyku Zamanlayıcısı Tamamlandı');
+
+  const [subConfig, setSubConfig] = useState<SubwooferConfig>(audioEngine.subConfig);
+  const [dacConfig, setDacConfig] = useState<DacConfig>(audioEngine.dacConfig);
+  const [bluetoothConfig, setBluetoothConfig] = useState<BluetoothCodecConfig>(audioEngine.bluetoothConfig);
+  const [transitionConfig, setTransitionConfig] = useState<PlaybackTransitionConfig>(audioEngine.transitionConfig);
+  const [eqBands, setEqBands] = useState(audioEngine.eqBands);
+  const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('aurasub_repeat_mode');
+      if (saved === 'off' || saved === 'all' || saved === 'one') return saved;
+    }
+    return 'all';
+  });
+  const [isShuffle, setIsShuffle] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('aurasub_is_shuffle') === 'true';
+    }
+    return false;
+  });
+  const [activeSection, setActiveSection] = useState('player');
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isMobileTestOpen, setIsMobileTestOpen] = useState(false);
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [isLyricsOpen, setIsLyricsOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('subwoofer');
+  const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
+  const [savedCount, setSavedCount] = useState(0);
+
+  // App Theme & Fullscreen
+  const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => {
+    if (typeof window !== 'undefined') {
+      return (localStorage.getItem('aurasub_theme') as ThemeId) || 'amber';
+    }
+    return 'amber';
+  });
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Sync fullscreen state with browser events
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(!!document.fullscreenElement);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  const handleToggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch (err) {
+      console.warn('Fullscreen toggle error:', err);
+    }
+  };
+
+  const handleSelectTheme = (themeId: ThemeId) => {
+    setCurrentTheme(themeId);
+    try {
+      localStorage.setItem('aurasub_theme', themeId);
+    } catch {}
+  };
+
+  const handleOpenSettingsWithTab = (tab: SettingsTabId = 'subwoofer') => {
+    setSettingsTab(tab);
+    setIsSettingsOpen(true);
+  };
+
+  // Sync state with audioEngine & check offline / IndexedDB
+  useEffect(() => {
+    // 1. Initialize default track in audioEngine
+    audioEngine.setTrack(DEFAULT_DEMO_TRACKS[0]);
+
+    // 2. Load saved offline music library from phone's IndexedDB
+    MusicDatabase.loadSavedTracks().then((savedTracks) => {
+      if (savedTracks.length > 0) {
+        setSavedCount(savedTracks.length);
+        setTracks([...savedTracks, ...DEFAULT_DEMO_TRACKS]);
+        setCurrentTrack(savedTracks[0]);
+        audioEngine.setTrack(savedTracks[0]);
+      }
+    });
+
+    // 3. Online/Offline network listeners
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    // 4. AudioEngine subscriber
+    const unsubscribe = audioEngine.subscribe(() => {
+      setIsPlaying(audioEngine.isPlaying);
+      setCurrentTime(audioEngine.currentTime);
+      setDuration(audioEngine.duration || 250);
+      setVolume(audioEngine.volume);
+      setIsMuted(audioEngine.isMuted);
+      setPreAmpDb(audioEngine.preAmpGainDb);
+      setLimiterEnabled(audioEngine.limiterEnabled);
+      setSubConfig({ ...audioEngine.subConfig });
+      setDacConfig({ ...audioEngine.dacConfig });
+      setBluetoothConfig({ ...audioEngine.bluetoothConfig });
+      setTransitionConfig({ ...audioEngine.transitionConfig });
+      setEqBands([...audioEngine.eqBands]);
+    });
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      unsubscribe();
+    };
+  }, []);
+
+  // Keyboard controls
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        handlePlayPause();
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        audioEngine.seek(audioEngine.currentTime + 5);
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        audioEngine.seek(Math.max(0, audioEngine.currentTime - 5));
+      } else if (e.code === 'ArrowUp') {
+        e.preventDefault();
+        audioEngine.setVolume(Math.min(1, volume + 0.05));
+      } else if (e.code === 'ArrowDown') {
+        e.preventDefault();
+        audioEngine.setVolume(Math.max(0, volume - 0.05));
+      } else if (e.code === 'KeyM') {
+        e.preventDefault();
+        audioEngine.toggleMute();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isPlaying, volume, currentTime]);
+
+  const handlePlayPause = async () => {
+    if (isPlaying) {
+      audioEngine.pause();
+    } else {
+      await audioEngine.play();
+    }
+  };
+
+  const handleSelectTrack = async (track: AudioTrack) => {
+    setCurrentTrack(track);
+    await audioEngine.setTrack(track);
+    await audioEngine.play();
+  };
+
+  const handleNextTrack = async () => {
+    if (tracks.length === 0) return;
+    if (isShuffle) {
+      const randomIndex = Math.floor(Math.random() * tracks.length);
+      handleSelectTrack(tracks[randomIndex]);
+      return;
+    }
+    const currentIndex = tracks.findIndex((t) => t.id === currentTrack?.id);
+    const nextIndex = (currentIndex + 1) % tracks.length;
+    handleSelectTrack(tracks[nextIndex]);
+  };
+
+  const handlePreviousTrack = async () => {
+    if (tracks.length === 0) return;
+    if (currentTime > 3) {
+      audioEngine.seek(0);
+      return;
+    }
+    const currentIndex = tracks.findIndex((t) => t.id === currentTrack?.id);
+    const prevIndex = (currentIndex - 1 + tracks.length) % tracks.length;
+    handleSelectTrack(tracks[prevIndex]);
+  };
+
+  // Sleep Timer Countdown Engine
+  useEffect(() => {
+    if (!sleepTimer.isActive) return;
+
+    const interval = setInterval(() => {
+      setSleepTimer((prev) => {
+        if (!prev.isActive) return prev;
+
+        // If time remains
+        if (prev.remainingSeconds > 1) {
+          const nextSec = prev.remainingSeconds - 1;
+
+          // If fadeOut is enabled and in last 15 seconds, smoothly decrease volume
+          if (prev.fadeOut && nextSec <= 15) {
+            const factor = Math.max(0.05, nextSec / 15);
+            audioEngine.setVolume(volume * factor);
+          }
+
+          return { ...prev, remainingSeconds: nextSec };
+        }
+
+        // Timer reached 0!
+        // Check if stopOnTrackEnd is active
+        if (prev.stopOnTrackEnd) {
+          const trackRemaining = (duration || 0) - currentTime;
+          if (trackRemaining > 3) {
+            // Keep at 0 seconds remaining and let song finish naturally
+            return { ...prev, remainingSeconds: 0 };
+          }
+        }
+
+        // Complete! Stop playback
+        audioEngine.pause();
+        audioEngine.setVolume(volume); // restore original volume
+
+        if (prev.powerSaveOnComplete) {
+          setPowerSaveReason('Uyku Zamanlayıcısı Tamamlandı');
+          setIsPowerSavingMode(true);
+        }
+
+        return {
+          ...prev,
+          isActive: false,
+          remainingSeconds: prev.durationMinutes * 60,
+        };
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [sleepTimer.isActive, volume, duration, currentTime]);
+
+  const handleStartSleepTimer = (
+    minutes: number,
+    options?: { stopOnTrackEnd?: boolean; fadeOut?: boolean; powerSaveOnComplete?: boolean }
+  ) => {
+    const totalSec = Math.max(60, minutes * 60);
+    const updated: SleepTimerConfig = {
+      isActive: true,
+      durationMinutes: minutes,
+      remainingSeconds: totalSec,
+      totalSeconds: totalSec,
+      stopOnTrackEnd: options?.stopOnTrackEnd ?? sleepTimer.stopOnTrackEnd,
+      fadeOut: options?.fadeOut ?? sleepTimer.fadeOut,
+      powerSaveOnComplete: options?.powerSaveOnComplete ?? sleepTimer.powerSaveOnComplete,
+    };
+    setSleepTimer(updated);
+    try {
+      localStorage.setItem('aurasub_sleeptimer_config', JSON.stringify(updated));
+    } catch {}
+  };
+
+  const handleCancelSleepTimer = () => {
+    audioEngine.setVolume(volume);
+    setSleepTimer((prev) => ({
+      ...prev,
+      isActive: false,
+      remainingSeconds: prev.durationMinutes * 60,
+    }));
+  };
+
+  const handleExtendSleepTimer = (additionalMinutes: number) => {
+    const addSec = additionalMinutes * 60;
+    setSleepTimer((prev) => ({
+      ...prev,
+      isActive: true,
+      remainingSeconds: prev.remainingSeconds + addSec,
+      totalSeconds: prev.totalSeconds + addSec,
+      durationMinutes: Math.round((prev.totalSeconds + addSec) / 60),
+    }));
+  };
+
+  const handleUpdateSleepTimerOptions = (options: Partial<SleepTimerConfig>) => {
+    setSleepTimer((prev) => {
+      const next = { ...prev, ...options };
+      try {
+        localStorage.setItem('aurasub_sleeptimer_config', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const handleTriggerPowerSavingNow = () => {
+    audioEngine.pause();
+    setPowerSaveReason('OLED Güç Tasarrufu Modu (Manuel)');
+    setIsPowerSavingMode(true);
+  };
+
+  const formatRemainingMmSs = (totalSec: number) => {
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  };
+
+  // Connect native Android notification panel, lock screen controls and crossfade transitions
+  useEffect(() => {
+    audioEngine.setMediaCallbacks({
+      onPlay: () => handlePlayPause(),
+      onPause: () => handlePlayPause(),
+      onNext: () => {
+        if (sleepTimer.isActive && sleepTimer.remainingSeconds <= 0 && sleepTimer.stopOnTrackEnd) {
+          audioEngine.pause();
+          audioEngine.setVolume(volume);
+          if (sleepTimer.powerSaveOnComplete) {
+            setPowerSaveReason('Uyku Zamanlayıcısı: Parça Sonu Tamamlandı');
+            setIsPowerSavingMode(true);
+          }
+          setSleepTimer((prev) => ({
+            ...prev,
+            isActive: false,
+            remainingSeconds: prev.durationMinutes * 60,
+          }));
+          return;
+        }
+        handleNextTrack();
+      },
+      onPrevious: () => handlePreviousTrack(),
+      onSeek: (seconds) => audioEngine.seek(seconds),
+      onTrackTransition: (track) => {
+        if (sleepTimer.isActive && sleepTimer.remainingSeconds <= 0 && sleepTimer.stopOnTrackEnd) {
+          audioEngine.pause();
+          audioEngine.setVolume(volume);
+          if (sleepTimer.powerSaveOnComplete) {
+            setPowerSaveReason('Uyku Zamanlayıcısı: Parça Sonu Tamamlandı');
+            setIsPowerSavingMode(true);
+          }
+          setSleepTimer((prev) => ({
+            ...prev,
+            isActive: false,
+            remainingSeconds: prev.durationMinutes * 60,
+          }));
+          return;
+        }
+        setCurrentTrack(track);
+      },
+    });
+  }, [tracks, currentTrack, isShuffle, isPlaying, sleepTimer, volume]);
+
+  // Synchronize queue for buffer-ahead preloading and gapless transitions
+  useEffect(() => {
+    audioEngine.setPlaylistContext(tracks, currentTrack?.id || null, {
+      isShuffle,
+      repeatMode,
+    });
+  }, [tracks, currentTrack, isShuffle, repeatMode]);
+
+  const handleAddFiles = async (fileList: FileList) => {
+    const newTracks: AudioTrack[] = [];
+    for (let i = 0; i < fileList.length; i++) {
+      const file = fileList[i];
+      const track = await createTrackFromFile(file);
+      newTracks.push(track);
+    }
+    if (newTracks.length > 0) {
+      setTracks((prev) => [...newTracks, ...prev]);
+      setSavedCount((c) => c + newTracks.length);
+      await MusicDatabase.saveTracks(newTracks);
+      handleSelectTrack(newTracks[0]);
+    }
+  };
+
+  const handleTracksScanned = (scannedTracks: AudioTrack[]) => {
+    setTracks((prev) => [...scannedTracks, ...prev]);
+    setSavedCount((c) => c + scannedTracks.length);
+    if (scannedTracks.length > 0) {
+      handleSelectTrack(scannedTracks[0]);
+    }
+  };
+
+  const handleClearLibrary = async () => {
+    await MusicDatabase.clearAll();
+    setSavedCount(0);
+    setTracks(DEFAULT_DEMO_TRACKS);
+    handleSelectTrack(DEFAULT_DEMO_TRACKS[0]);
+  };
+
+  const handleRemoveTrack = async (trackId: string) => {
+    await MusicDatabase.removeTrack(trackId);
+    setSavedCount((c) => Math.max(0, c - 1));
+    setTracks((prev) => prev.filter((t) => t.id !== trackId));
+    if (currentTrack?.id === trackId && tracks.length > 1) {
+      const remaining = tracks.filter((t) => t.id !== trackId);
+      handleSelectTrack(remaining[0]);
+    }
+  };
+
+  const handleUpdateLyrics = async (trackId: string, newLyrics: string, lrcFileName?: string) => {
+    const parsed = parseLrcLyrics(newLyrics);
+    const updated = tracks.map((t) => {
+      if (t.id === trackId) {
+        return {
+          ...t,
+          lyrics: newLyrics,
+          syncedLyrics: parsed,
+          lrcFileName: lrcFileName || t.lrcFileName,
+          hasSeparateLrc: !!(lrcFileName || t.hasSeparateLrc),
+        };
+      }
+      return t;
+    });
+
+    setTracks(updated);
+    if (currentTrack?.id === trackId) {
+      setCurrentTrack({
+        ...currentTrack,
+        lyrics: newLyrics,
+        syncedLyrics: parsed,
+        lrcFileName: lrcFileName || currentTrack.lrcFileName,
+        hasSeparateLrc: !!(lrcFileName || currentTrack.hasSeparateLrc),
+      });
+    }
+
+    // Persist updated lyrics in IndexedDB & local dedicated lyric store
+    const target = updated.find((t) => t.id === trackId);
+    if (target) {
+      await MusicDatabase.saveTracks([target]);
+      await MusicDatabase.saveTrackLyric(trackId, newLyrics, lrcFileName);
+    }
+  };
+
+  const handleUpdateCover = async (trackId: string, coverUrl: string) => {
+    const updated = tracks.map((t) => {
+      if (t.id === trackId) {
+        return { ...t, coverUrl };
+      }
+      return t;
+    });
+    setTracks(updated);
+    if (currentTrack?.id === trackId) {
+      setCurrentTrack({ ...currentTrack, coverUrl });
+    }
+    const target = updated.find((t) => t.id === trackId);
+    if (target && target.sourceType === 'file') {
+      await MusicDatabase.saveTracks([target]);
+    }
+  };
+
+  const scrollToSection = (sectionId: string) => {
+    setActiveSection(sectionId);
+    if (sectionId === 'settings') {
+      setIsSettingsOpen(true);
+      return;
+    }
+    const element = document.getElementById(sectionId);
+    if (element) {
+      element.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  return (
+    <div
+      data-theme={currentTheme}
+      className="min-h-screen bg-[#111113] text-[#f2efeb] dot-grid flex flex-col pb-24 w-full max-w-full overflow-x-hidden transition-colors duration-300 relative"
+    >
+      {/* Top Header Navigation (Uncluttered) */}
+      <Header
+        onAddFiles={handleAddFiles}
+        activeSection={activeSection}
+        onNavigate={scrollToSection}
+        onOpenHelp={() => setIsHelpOpen(true)}
+        onOpenMobileTest={() => setIsMobileTestOpen(true)}
+        onOpenScanner={() => setIsScannerOpen(true)}
+        onOpenSettings={() => handleOpenSettingsWithTab('subwoofer')}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        isOffline={isOffline}
+      />
+
+      <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-2 sm:py-4 flex flex-col gap-4">
+        {/* Real-time Stream Telemetry Ribbon */}
+        <StreamTelemetry
+          currentTrack={currentTrack}
+          dacConfig={dacConfig}
+          subConfig={subConfig}
+          bluetoothConfig={bluetoothConfig}
+          transitionConfig={transitionConfig}
+          hardwareSampleRate={audioEngine.getHardwareSampleRate()}
+          limiterEnabled={limiterEnabled}
+          onOpenSettings={() => handleOpenSettingsWithTab('output')}
+        />
+
+        {/* ============================================================== */}
+        {/* CENTER STAGE: POWERAMP AUDIO PLAYER ENGINE                     */}
+        {/* ============================================================== */}
+        <section id="player" className="w-full flex flex-col items-center justify-center">
+          <NowPlayingCoverCard
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            currentTime={currentTime}
+            duration={duration}
+            onPlayPause={handlePlayPause}
+            onNext={handleNextTrack}
+            onPrevious={handlePreviousTrack}
+            onSeek={(seconds) => audioEngine.seek(seconds)}
+            onOpenLyricsModal={() => setIsLyricsOpen(true)}
+            isShuffle={isShuffle}
+            onToggleShuffle={() => {
+              setIsShuffle((prev) => {
+                const next = !prev;
+                try {
+                  localStorage.setItem('aurasub_is_shuffle', String(next));
+                } catch {}
+                return next;
+              });
+            }}
+            repeatMode={repeatMode}
+            onCycleRepeat={() => {
+              setRepeatMode((prev) => {
+                const next = prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off';
+                try {
+                  localStorage.setItem('aurasub_repeat_mode', next);
+                } catch {}
+                return next;
+              });
+            }}
+            onOpenSettings={(tab) => handleOpenSettingsWithTab((tab as SettingsTabId) || 'subwoofer')}
+            onOpenPlaylist={() => scrollToSection('playlist')}
+            sleepTimerActive={sleepTimer.isActive}
+            sleepTimerRemaining={formatRemainingMmSs(sleepTimer.remainingSeconds)}
+          />
+        </section>
+
+        {/* Real-Time Dual Analog VU Meters & 60fps Audio Spectrum (Secondary Stage) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+          {/* Analog VU Meters */}
+          <div className="flex flex-col gap-1.5">
+            <span className="label-industrial text-[9px] text-[#f2efeb]/60 uppercase tracking-widest px-1">
+              STEREO RMS & ANALOG PEAK METERS
+            </span>
+            <AnalogVuMeters isPowerSaving={isPowerSavingMode} />
+          </div>
+
+          {/* 60fps Real-Time Audio Spectrum Visualizer */}
+          <div className="flex flex-col gap-1.5">
+            <span className="label-industrial text-[9px] text-[#f2efeb]/60 uppercase tracking-widest px-1">
+              60FPS AUDIO FFT SPECTRUM & CROSSOVER
+            </span>
+            <SpectrumVisualizer
+              cutoffHz={subConfig.cutoffHz}
+              subwooferEnabled={subConfig.enabled}
+              isPowerSaving={isPowerSavingMode}
+            />
+          </div>
+        </div>
+
+        {/* Playlist & Multi-Format Library Section */}
+        <section id="playlist" className="mt-4">
+          <PlaylistDrawer
+            tracks={tracks}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            onSelectTrack={handleSelectTrack}
+            onRemoveTrack={handleRemoveTrack}
+            onAddFiles={handleAddFiles}
+            onOpenScanner={() => setIsScannerOpen(true)}
+          />
+        </section>
+      </main>
+
+      {/* ============================================================== */}
+      {/* POWERAMP FLOATING BOTTOM DOCK                                 */}
+      {/* ============================================================== */}
+      <PowerampBottomDock
+        onOpenPlaylist={() => scrollToSection('playlist')}
+        onOpenAudioSettings={(tab) => handleOpenSettingsWithTab(tab)}
+        onOpenScanner={() => setIsScannerOpen(true)}
+        onOpenMenu={() => handleOpenSettingsWithTab('theme_rgb')}
+        activeSection={activeSection}
+      />
+
+      {/* ============================================================== */}
+      {/* ALL GRANULAR SETTINGS GATHERED IN THE UNIFIED SETTINGS MODAL   */}
+      {/* ============================================================== */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        currentTheme={currentTheme}
+        onSelectTheme={handleSelectTheme}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        subConfig={subConfig}
+        onSubConfigChange={(updates) => audioEngine.setSubwooferConfig(updates)}
+        dacConfig={dacConfig}
+        onDacConfigChange={(updates) => audioEngine.setDacConfig(updates)}
+        bluetoothConfig={bluetoothConfig}
+        onSelectBluetoothCodec={(codec) => audioEngine.setBluetoothCodec(codec)}
+        onToggleHardwareBypass={(enabled) => audioEngine.setHardwareBypass(enabled)}
+        onToggleUsbDacMode={(enabled) => audioEngine.setUsbDacMode(enabled)}
+        onSelectUsbDevice={(device) => audioEngine.setUsbDacDevice(device)}
+        hardwareSampleRate={audioEngine.getHardwareSampleRate()}
+        transitionConfig={transitionConfig}
+        onTransitionConfigChange={(updates) => audioEngine.setTransitionConfig(updates)}
+        eqBands={eqBands}
+        onBandChange={(idx, gain) => audioEngine.setEqualizerGain(idx, gain)}
+        onApplyPreset={(id) => audioEngine.applyEqPreset(id)}
+        onResetEq={() => audioEngine.resetEq()}
+        preAmpDb={preAmpDb}
+        onPreAmpChange={(db) => audioEngine.setPreAmp(db)}
+        limiterEnabled={limiterEnabled}
+        onLimiterToggle={() => audioEngine.setLimiter(!limiterEnabled)}
+        initialTab={settingsTab}
+        sleepTimerConfig={sleepTimer}
+        onStartSleepTimer={handleStartSleepTimer}
+        onCancelSleepTimer={handleCancelSleepTimer}
+        onExtendSleepTimer={handleExtendSleepTimer}
+        onUpdateSleepTimerOptions={handleUpdateSleepTimerOptions}
+        onTriggerPowerSavingNow={handleTriggerPowerSavingNow}
+      />
+
+      {/* Synchronized Lyrics & Fullscreen Editor Modal */}
+      <LyricsModal
+        isOpen={isLyricsOpen}
+        onClose={() => setIsLyricsOpen(false)}
+        currentTrack={currentTrack}
+        currentTime={currentTime}
+        isPlaying={isPlaying}
+        onSeek={(sec) => audioEngine.seek(sec)}
+        onUpdateLyrics={handleUpdateLyrics}
+        onUpdateCover={handleUpdateCover}
+      />
+
+      {/* Audio Info & Architecture Modal */}
+      <AudioInfoModal
+        isOpen={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
+      />
+
+      {/* Mobile QR & Remote Test Modal */}
+      <MobileTestModal
+        isOpen={isMobileTestOpen}
+        onClose={() => setIsMobileTestOpen(false)}
+      />
+
+      {/* Automatic Music Folder Scanner Modal */}
+      <MusicScannerModal
+        isOpen={isScannerOpen}
+        onClose={() => setIsScannerOpen(false)}
+        onTracksAdded={handleTracksScanned}
+        onClearLibrary={handleClearLibrary}
+        savedTrackCount={savedCount}
+        existingTracks={tracks}
+        onUpdateTracks={(updated) => {
+          setTracks(updated);
+          if (currentTrack) {
+            const found = updated.find((t) => t.id === currentTrack.id);
+            if (found) setCurrentTrack(found);
+          }
+        }}
+      />
+
+      {/* OLED Low-Power Sleep & Screen Dimming Overlay */}
+      <PowerSavingOverlay
+        isOpen={isPowerSavingMode}
+        onWake={() => setIsPowerSavingMode(false)}
+        onResumePlayback={async () => {
+          setIsPowerSavingMode(false);
+          await audioEngine.play();
+        }}
+        lastTrack={currentTrack}
+        stoppedReason={powerSaveReason}
+      />
+    </div>
+  );
+}
