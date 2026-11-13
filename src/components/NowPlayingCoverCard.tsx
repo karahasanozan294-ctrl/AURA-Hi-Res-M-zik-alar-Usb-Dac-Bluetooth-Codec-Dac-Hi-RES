@@ -67,6 +67,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   const [activeLineIndex, setActiveLineIndex] = useState<number>(-1);
   const [rating, setRating] = useState<'liked' | 'disliked' | null>(null);
   const [showRgbDetails, setShowRgbDetails] = useState(false);
+  const [coverLoadError, setCoverLoadError] = useState(false);
 
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -87,8 +88,9 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
     ambientGlow: '0 0 50px rgba(126, 34, 206, 0.45), 0 0 100px rgba(126, 34, 206, 0.25)',
   });
 
-  // Extract 24-bit TrueColor RGB when track changes
+  // Reset image error state & extract 24-bit TrueColor RGB when cover changes
   useEffect(() => {
+    setCoverLoadError(false);
     let isCancelled = false;
     extract24BitRgbFromImage(currentTrack?.coverUrl, currentTrack?.coverColor || '#7e22ce').then((info) => {
       if (!isCancelled) {
@@ -175,11 +177,16 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   const formatBitrateText = currentTrack?.bitrateKbps ? `${currentTrack.bitrateKbps} KBPS` : '1045 KBPS';
   const formatCodecText = currentTrack?.format || 'FLAC';
 
+  const hasRenderableCover =
+    !!currentTrack?.coverUrl &&
+    !coverLoadError &&
+    !currentTrack.coverUrl.startsWith('content://media/external/audio/albumart');
+
   return (
-    <div className="relative w-full max-w-md mx-auto flex flex-col items-center justify-between min-h-[580px] p-4 sm:p-5 text-white select-none overflow-hidden">
+    <div className="relative w-full max-w-md mx-auto flex flex-col items-center justify-between p-3 sm:p-5 text-white select-none">
       {/* Dynamic Ambient 24-Bit RGB Backdrop Blur Glow */}
       <div
-        className="absolute inset-0 -z-10 pointer-events-none transition-all duration-1000 blur-3xl opacity-40 scale-125"
+        className="absolute inset-0 -z-10 pointer-events-none transition-all duration-1000 blur-3xl opacity-40 scale-110"
         style={{
           background: `radial-gradient(circle at 50% 30%, ${rgbInfo.hex} 0%, transparent 70%)`,
         }}
@@ -192,7 +199,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
         {viewMode === 'cover' ? (
           /* Album Cover View */
           <div
-            className="relative group w-full aspect-square max-w-[340px] sm:max-w-[370px] rounded-[28px] overflow-hidden border border-white/15 bg-black/80 shadow-2xl transition-all duration-500"
+            className="relative group w-[min(70vw,280px)] sm:w-[min(74vw,320px)] md:w-[340px] aspect-square mx-auto rounded-[24px] overflow-hidden border border-white/15 bg-black/80 shadow-2xl transition-all duration-500"
             style={{
               boxShadow: isPlaying
                 ? rgbInfo.ambientGlow
@@ -202,7 +209,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             {/* 24-Bit RGB TrueColor Quality Badge */}
             <div
               onClick={() => setShowRgbDetails(!showRgbDetails)}
-              className="absolute top-3.5 right-3.5 z-20 flex items-center gap-1.5 px-2.5 py-1 bg-black/75 backdrop-blur-md rounded-full border border-white/20 shadow-lg text-[9px] font-mono cursor-pointer hover:border-amber-400 transition-all"
+              className="absolute top-3 right-3 z-20 flex items-center gap-1.5 px-2.5 py-1 bg-black/75 backdrop-blur-md rounded-full border border-white/20 shadow-lg text-[9px] font-mono cursor-pointer hover:border-amber-400 transition-all"
               title="24-Bit TrueColor RGB Spektrum Detayı"
             >
               <span className="flex items-center gap-0.5">
@@ -215,29 +222,37 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             </div>
 
             {/* Album Cover Image / Fallback Art */}
-            {currentTrack?.coverUrl ? (
+            {hasRenderableCover ? (
               <img
-                src={currentTrack.coverUrl}
-                alt={currentTrack.title}
+                src={currentTrack!.coverUrl}
+                alt={currentTrack?.title || ''}
+                onError={() => setCoverLoadError(true)}
                 style={{
                   imageRendering: 'auto',
                 }}
-                className={`w-full h-full object-cover transition-transform duration-700 ${
-                  isPlaying ? 'scale-105' : 'scale-100'
+                className={`w-full h-full object-cover object-center transition-transform duration-700 ${
+                  isPlaying ? 'scale-[1.02]' : 'scale-100'
                 }`}
               />
             ) : (
               <div
-                className="w-full h-full flex flex-col items-center justify-center gap-3"
+                className="w-full h-full flex flex-col items-center justify-center gap-2.5 px-6 text-center"
                 style={{
-                  backgroundColor: currentTrack?.coverColor || '#7e22ce',
+                  background: `radial-gradient(circle at 35% 25%, ${
+                    currentTrack?.coverColor || '#7e22ce'
+                  }cc 0%, #141418 78%)`,
                   color: '#ffffff',
                 }}
               >
-                <Disc3 className="w-20 h-20 opacity-40 text-white animate-spin-slow" />
-                <span className="font-bold text-lg tracking-wider uppercase">
-                  {currentTrack?.format || 'FLAC'}
-                </span>
+                <Disc3 className={`w-16 h-16 opacity-60 text-white ${isPlaying ? 'animate-spin-slow' : ''}`} />
+                <div className="flex flex-col items-center gap-0.5 max-w-full">
+                  <span className="font-bold text-sm text-white/95 line-clamp-1">
+                    {currentTrack?.title || 'AuraSub'}
+                  </span>
+                  <span className="text-[11px] font-mono tracking-wider uppercase text-amber-300/80">
+                    {currentTrack?.format || 'FLAC'} · HI-RES
+                  </span>
+                </div>
               </div>
             )}
 
@@ -299,7 +314,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           </div>
         ) : (
           /* Lyrics Mode Flip View */
-          <div className="w-full aspect-square max-w-[340px] sm:max-w-[370px] rounded-[28px] overflow-hidden border border-white/15 bg-black/90 backdrop-blur-xl flex flex-col p-4 shadow-2xl relative">
+          <div className="w-[min(70vw,280px)] sm:w-[min(74vw,320px)] md:w-[340px] aspect-square mx-auto rounded-[24px] overflow-hidden border border-white/15 bg-black/90 backdrop-blur-xl flex flex-col p-4 shadow-2xl relative">
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/10">
               <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
                 <Mic2 className="w-3.5 h-3.5" />

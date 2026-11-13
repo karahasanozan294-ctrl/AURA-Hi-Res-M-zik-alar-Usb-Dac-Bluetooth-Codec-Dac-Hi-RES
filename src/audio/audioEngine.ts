@@ -216,9 +216,54 @@ class AudioEngine {
 
   private updateListeners: Array<() => void> = [];
   private lastNotificationStateKey = '';
+  private lastPositionSyncMs = 0;
 
   constructor() {
     this.createAudioElements();
+    this.attachNativeMediaCommandListener();
+  }
+
+  private attachNativeMediaCommandListener() {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('aurasub-media-command', (ev: Event) => {
+      const detail = (ev as CustomEvent<{ command?: string; seekSec?: number }>).detail;
+      if (!detail || !detail.command) return;
+      switch (detail.command) {
+        case 'play':
+          if (!this.isPlaying) {
+            if (this.mediaCallbacks.onPlay) this.mediaCallbacks.onPlay();
+            else this.play();
+          }
+          break;
+        case 'pause':
+          if (this.isPlaying) {
+            if (this.mediaCallbacks.onPause) this.mediaCallbacks.onPause();
+            else this.pause();
+          }
+          break;
+        case 'toggle':
+          if (this.isPlaying) {
+            if (this.mediaCallbacks.onPause) this.mediaCallbacks.onPause();
+            else this.pause();
+          } else {
+            if (this.mediaCallbacks.onPlay) this.mediaCallbacks.onPlay();
+            else this.play();
+          }
+          break;
+        case 'next':
+          if (this.mediaCallbacks.onNext) this.mediaCallbacks.onNext();
+          break;
+        case 'prev':
+          if (this.mediaCallbacks.onPrevious) this.mediaCallbacks.onPrevious();
+          break;
+        case 'seek':
+          if (typeof detail.seekSec === 'number' && !Number.isNaN(detail.seekSec)) {
+            if (this.mediaCallbacks.onSeek) this.mediaCallbacks.onSeek(detail.seekSec);
+            else this.seek(detail.seekSec);
+          }
+          break;
+      }
+    });
   }
 
   private createAudioElements() {
@@ -400,9 +445,19 @@ class AudioEngine {
 
   private syncNativePlaybackNotification() {
     if (!this.currentTrack) return;
-    const key = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.isPlaying}`;
-    if (key === this.lastNotificationStateKey) return;
+    const dur = this.duration || this.currentTrack.duration || 0;
+    const cover = this.currentTrack.coverUrl || '';
+    const key = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.isPlaying}|${Math.round(dur)}|${cover}`;
+    if (key === this.lastNotificationStateKey) {
+      const now = Date.now();
+      if (this.isPlaying && now - this.lastPositionSyncMs >= 1000) {
+        this.lastPositionSyncMs = now;
+        NativeBridge.updatePlaybackPosition(this.currentTime, dur, this.isPlaying);
+      }
+      return;
+    }
     this.lastNotificationStateKey = key;
+    this.lastPositionSyncMs = Date.now();
 
     const spec = `${this.currentTrack.format} · ${this.currentTrack.bitDepth}-Bit · ${(
       this.currentTrack.sampleRate / 1000
@@ -411,7 +466,10 @@ class AudioEngine {
       this.currentTrack.title,
       this.currentTrack.artist,
       spec,
-      this.isPlaying
+      this.isPlaying,
+      dur,
+      this.currentTime,
+      cover
     );
   }
 
@@ -1027,6 +1085,13 @@ class AudioEngine {
     this.computeNextTrack();
     this.preloadNextTrack(this.nextTrack);
     this.notify();
+  }
+
+  public updateCurrentTrackMetadata(trackId: string, updates: Partial<AudioTrack>) {
+    if (this.currentTrack && this.currentTrack.id === trackId) {
+      this.currentTrack = { ...this.currentTrack, ...updates };
+      this.notify();
+    }
   }
 
   public async play() {

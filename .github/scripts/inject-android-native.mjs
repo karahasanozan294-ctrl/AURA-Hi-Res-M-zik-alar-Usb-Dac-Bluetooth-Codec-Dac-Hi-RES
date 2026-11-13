@@ -33,6 +33,7 @@ fs.mkdirSync(javaDir, { recursive: true });
 const mainActivityJava = `package app.aurasub.hiresplayer;
 
 import android.Manifest;
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -41,11 +42,16 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
@@ -54,16 +60,20 @@ import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.media.MediaMetadata;
+import android.media.MediaMetadataRetriever;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 
 import androidx.core.app.ActivityCompat;
-import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
@@ -73,10 +83,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -94,8 +109,16 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_NOTIF_PERM = 1002;
     private static final int REQ_STORAGE_PERM = 1003;
 
+    private static final String ACTION_MEDIA_PREV = "app.aurasub.hiresplayer.ACTION_PREV";
+    private static final String ACTION_MEDIA_PLAY_PAUSE = "app.aurasub.hiresplayer.ACTION_PLAY_PAUSE";
+    private static final String ACTION_MEDIA_NEXT = "app.aurasub.hiresplayer.ACTION_NEXT";
+
     private volatile BluetoothA2dp mBluetoothA2dp = null;
     private BluetoothAdapter mBluetoothAdapter = null;
+    private MediaSession mediaSession = null;
+    private BroadcastReceiver mediaActionReceiver = null;
+    private volatile String cachedCoverUrl = "";
+    private volatile Bitmap cachedCoverBitmap = null;
 
     // Native Direct AudioTrack Bypass Player State
     private final Object playerLock = new Object();
@@ -410,6 +433,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         createNotificationChannel();
         initBluetoothProfileProxy();
+        initMediaSessionAndReceiver();
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebSettings ws = getBridge().getWebView().getSettings();
             ws.setAllowFileAccess(true);
@@ -422,12 +446,277 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         stopNativePlayback();
         try {
+            if (mediaActionReceiver != null) {
+                unregisterReceiver(mediaActionReceiver);
+                mediaActionReceiver = null;
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (mediaSession != null) {
+                mediaSession.setActive(false);
+                mediaSession.release();
+                mediaSession = null;
+            }
+        } catch (Exception ignored) {}
+        try {
             if (mBluetoothAdapter != null && mBluetoothA2dp != null) {
                 mBluetoothAdapter.closeProfileProxy(BluetoothProfile.A2DP, mBluetoothA2dp);
                 mBluetoothA2dp = null;
             }
         } catch (Exception ignored) {}
         super.onDestroy();
+    }
+
+    private void dispatchMediaCommandToJs(String command, double seekSec) {
+        runOnUiThread(() -> {
+            try {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    String js = "window.dispatchEvent(new CustomEvent('aurasub-media-command', { detail: { command: '"
+                            + command + "', seekSec: " + seekSec + " } }));";
+                    getBridge().getWebView().evaluateJavascript(js, null);
+                }
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void initMediaSessionAndReceiver() {
+        try {
+            mediaSession = new MediaSession(this, "AuraSubHiResSession");
+            mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+            mediaSession.setCallback(new MediaSession.Callback() {
+                @Override
+                public void onPlay() {
+                    dispatchMediaCommandToJs("play", 0.0);
+                }
+
+                @Override
+                public void onPause() {
+                    dispatchMediaCommandToJs("pause", 0.0);
+                }
+
+                @Override
+                public void onSkipToNext() {
+                    dispatchMediaCommandToJs("next", 0.0);
+                }
+
+                @Override
+                public void onSkipToPrevious() {
+                    dispatchMediaCommandToJs("prev", 0.0);
+                }
+
+                @Override
+                public void onSeekTo(long pos) {
+                    dispatchMediaCommandToJs("seek", pos / 1000.0);
+                }
+            });
+            mediaSession.setActive(true);
+        } catch (Exception ignored) {}
+
+        try {
+            mediaActionReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null || intent.getAction() == null) return;
+                    String action = intent.getAction();
+                    if (ACTION_MEDIA_PREV.equals(action)) {
+                        dispatchMediaCommandToJs("prev", 0.0);
+                    } else if (ACTION_MEDIA_PLAY_PAUSE.equals(action)) {
+                        dispatchMediaCommandToJs("toggle", 0.0);
+                    } else if (ACTION_MEDIA_NEXT.equals(action)) {
+                        dispatchMediaCommandToJs("next", 0.0);
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(ACTION_MEDIA_PREV);
+            filter.addAction(ACTION_MEDIA_PLAY_PAUSE);
+            filter.addAction(ACTION_MEDIA_NEXT);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(mediaActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(mediaActionReceiver, filter);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private Bitmap resolveArtworkBitmap(String coverUrl) {
+        if (coverUrl != null && !coverUrl.isEmpty() && coverUrl.equals(cachedCoverUrl) && cachedCoverBitmap != null) {
+            return cachedCoverBitmap;
+        }
+        Bitmap loaded = null;
+        if (coverUrl != null && !coverUrl.isEmpty()) {
+            try {
+                if (coverUrl.startsWith("content://")) {
+                    try (InputStream is = getContentResolver().openInputStream(Uri.parse(coverUrl))) {
+                        if (is != null) loaded = BitmapFactory.decodeStream(is);
+                    }
+                } else if (coverUrl.startsWith("http://") || coverUrl.startsWith("https://")) {
+                    HttpURLConnection conn = (HttpURLConnection) new URL(coverUrl).openConnection();
+                    conn.setConnectTimeout(3000);
+                    conn.setReadTimeout(3000);
+                    conn.setDoInput(true);
+                    conn.connect();
+                    try (InputStream is = conn.getInputStream()) {
+                        loaded = BitmapFactory.decodeStream(is);
+                    }
+                    conn.disconnect();
+                } else if (coverUrl.startsWith("data:image/")) {
+                    int commaIdx = coverUrl.indexOf(',');
+                    if (commaIdx > 0) {
+                        byte[] decoded = Base64.decode(coverUrl.substring(commaIdx + 1), Base64.DEFAULT);
+                        loaded = BitmapFactory.decodeByteArray(decoded, 0, decoded.length);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        if (loaded == null) {
+            try {
+                loaded = BitmapFactory.decodeResource(getResources(), getApplicationInfo().icon);
+            } catch (Exception ignored) {}
+        }
+        if (loaded != null && (loaded.getWidth() > 512 || loaded.getHeight() > 512)) {
+            try {
+                loaded = Bitmap.createScaledBitmap(loaded, 512, 512, true);
+            } catch (Exception ignored) {}
+        }
+        if (loaded != null && coverUrl != null) {
+            cachedCoverUrl = coverUrl;
+            cachedCoverBitmap = loaded;
+        }
+        return loaded;
+    }
+
+    private PendingIntent buildMediaActionIntent(String action, int requestCode) {
+        Intent intent = new Intent(action);
+        intent.setPackage(getPackageName());
+        int flags = Build.VERSION.SDK_INT >= 23
+                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+        return PendingIntent.getBroadcast(this, requestCode, intent, flags);
+    }
+
+    private void updateMediaSessionState(long positionMs, long durationMs, boolean isPlaying) {
+        if (mediaSession == null) return;
+        try {
+            long actions = PlaybackState.ACTION_PLAY
+                    | PlaybackState.ACTION_PAUSE
+                    | PlaybackState.ACTION_PLAY_PAUSE
+                    | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                    | PlaybackState.ACTION_SKIP_TO_NEXT
+                    | PlaybackState.ACTION_SEEK_TO;
+            PlaybackState state = new PlaybackState.Builder()
+                    .setActions(actions)
+                    .setState(
+                            isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                            Math.max(0L, positionMs),
+                            isPlaying ? 1.0f : 0.0f
+                    )
+                    .build();
+            mediaSession.setPlaybackState(state);
+        } catch (Exception ignored) {}
+    }
+
+    private void postMediaStyleNotification(
+            String title,
+            String artist,
+            String audioSpec,
+            boolean isPlaying,
+            long durationMs,
+            long positionMs,
+            String coverUrl
+    ) {
+        if (!isNotificationGranted()) return;
+        new Thread(() -> {
+            Bitmap artwork = resolveArtworkBitmap(coverUrl);
+            runOnUiThread(() -> {
+                try {
+                    createNotificationChannel();
+                    String safeTitle = (title != null && !title.isEmpty()) ? title : "AuraSub";
+                    String safeArtist = (artist != null && !artist.isEmpty()) ? artist : "Hi-Res Audio";
+                    String safeSpec = (audioSpec != null && !audioSpec.isEmpty()) ? audioSpec : "24-Bit Lossless";
+
+                    if (mediaSession != null) {
+                        MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
+                                .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
+                                .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
+                                .putString(MediaMetadata.METADATA_KEY_ALBUM, safeSpec)
+                                .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0L, durationMs));
+                        if (artwork != null) {
+                            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork);
+                        }
+                        mediaSession.setMetadata(metaBuilder.build());
+                        mediaSession.setActive(true);
+                        updateMediaSessionState(positionMs, durationMs, isPlaying);
+                    }
+
+                    Intent contentIntent = new Intent(MainActivity.this, MainActivity.class);
+                    contentIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    int flags = Build.VERSION.SDK_INT >= 23
+                            ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                            : PendingIntent.FLAG_UPDATE_CURRENT;
+                    PendingIntent pendingIntent = PendingIntent.getActivity(MainActivity.this, 0, contentIntent, flags);
+
+                    PendingIntent prevPi = buildMediaActionIntent(ACTION_MEDIA_PREV, 101);
+                    PendingIntent playPausePi = buildMediaActionIntent(ACTION_MEDIA_PLAY_PAUSE, 102);
+                    PendingIntent nextPi = buildMediaActionIntent(ACTION_MEDIA_NEXT, 103);
+
+                    Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                            ? new Notification.Builder(MainActivity.this, CHANNEL_ID)
+                            : new Notification.Builder(MainActivity.this);
+
+                    builder.setSmallIcon(getApplicationInfo().icon)
+                            .setContentTitle(safeTitle)
+                            .setContentText(safeArtist + " • " + safeSpec)
+                            .setSubText(isPlaying ? "Çalıyor" : "Duraklatıldı")
+                            .setCategory(Notification.CATEGORY_TRANSPORT)
+                            .setVisibility(Notification.VISIBILITY_PUBLIC)
+                            .setOngoing(isPlaying)
+                            .setOnlyAlertOnce(true)
+                            .setShowWhen(false)
+                            .setContentIntent(pendingIntent);
+
+                    if (artwork != null) {
+                        builder.setLargeIcon(artwork);
+                    }
+
+                    int playPauseIcon = isPlaying
+                            ? android.R.drawable.ic_media_pause
+                            : android.R.drawable.ic_media_play;
+                    String playPauseLabel = isPlaying ? "Duraklat" : "Oynat";
+
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        builder.addAction(new Notification.Action.Builder(
+                                Icon.createWithResource(MainActivity.this, android.R.drawable.ic_media_previous),
+                                "Önceki",
+                                prevPi
+                        ).build());
+                        builder.addAction(new Notification.Action.Builder(
+                                Icon.createWithResource(MainActivity.this, playPauseIcon),
+                                playPauseLabel,
+                                playPausePi
+                        ).build());
+                        builder.addAction(new Notification.Action.Builder(
+                                Icon.createWithResource(MainActivity.this, android.R.drawable.ic_media_next),
+                                "Sonraki",
+                                nextPi
+                        ).build());
+                    } else {
+                        builder.addAction(android.R.drawable.ic_media_previous, "Önceki", prevPi);
+                        builder.addAction(playPauseIcon, playPauseLabel, playPausePi);
+                        builder.addAction(android.R.drawable.ic_media_next, "Sonraki", nextPi);
+                    }
+
+                    Notification.MediaStyle mediaStyle = new Notification.MediaStyle()
+                            .setShowActionsInCompactView(0, 1, 2);
+                    if (mediaSession != null) {
+                        mediaStyle.setMediaSession(mediaSession.getSessionToken());
+                    }
+                    builder.setStyle(mediaStyle);
+
+                    NotificationManagerCompat.from(MainActivity.this).notify(NOTIFICATION_ID, builder.build());
+                } catch (Exception ignored) {}
+            });
+        }, "AuraSub-NotifArt").start();
     }
 
     private void initBluetoothProfileProxy() {
@@ -724,31 +1013,25 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void showPlaybackNotification(String title, String artist, String audioSpec, boolean isPlaying) {
-            if (!isNotificationGranted()) return;
-            runOnUiThread(() -> {
-                try {
-                    createNotificationChannel();
-                    Intent intent = new Intent(MainActivity.this, MainActivity.class);
-                    intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    int flags = Build.VERSION.SDK_INT >= 23
-                            ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                            : PendingIntent.FLAG_UPDATE_CURRENT;
-                    PendingIntent pendingIntent = PendingIntent.getActivity(MainActivity.this, 0, intent, flags);
+            postMediaStyleNotification(title, artist, audioSpec, isPlaying, 0L, 0L, "");
+        }
 
-                    NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, CHANNEL_ID)
-                            .setSmallIcon(getApplicationInfo().icon)
-                            .setContentTitle(title != null ? title : "AuraSub")
-                            .setContentText((artist != null ? artist : "Hi-Res Audio") + " • " + (audioSpec != null ? audioSpec : ""))
-                            .setSubText(isPlaying ? "Çalıyor" : "Duraklatıldı")
-                            .setPriority(NotificationCompat.PRIORITY_LOW)
-                            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                            .setOngoing(isPlaying)
-                            .setOnlyAlertOnce(true)
-                            .setContentIntent(pendingIntent);
+        @JavascriptInterface
+        public void showMediaNotification(
+                String title,
+                String artist,
+                String audioSpec,
+                boolean isPlaying,
+                long durationMs,
+                long positionMs,
+                String coverUrl
+        ) {
+            postMediaStyleNotification(title, artist, audioSpec, isPlaying, durationMs, positionMs, coverUrl);
+        }
 
-                    NotificationManagerCompat.from(MainActivity.this).notify(NOTIFICATION_ID, builder.build());
-                } catch (Exception ignored) {}
-            });
+        @JavascriptInterface
+        public void updatePlaybackPosition(long positionMs, long durationMs, boolean isPlaying) {
+            runOnUiThread(() -> updateMediaSessionState(positionMs, durationMs, isPlaying));
         }
 
         @JavascriptInterface
@@ -1432,6 +1715,142 @@ public class MainActivity extends BridgeActivity {
                 }
             } catch (Exception ignored) {}
             return sb.toString();
+        }
+
+        @JavascriptInterface
+        public String extractEmbeddedCoverDataUrl(String filePath) {
+            if (filePath == null || filePath.isEmpty() || !isStorageGranted()) return "";
+            MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+            try {
+                mmr.setDataSource(filePath);
+                byte[] art = mmr.getEmbeddedPicture();
+                if (art == null || art.length == 0) return "";
+                Bitmap bmp = BitmapFactory.decodeByteArray(art, 0, art.length);
+                if (bmp == null) return "";
+                int maxDim = 512;
+                if (bmp.getWidth() > maxDim || bmp.getHeight() > maxDim) {
+                    float scale = Math.min((float) maxDim / bmp.getWidth(), (float) maxDim / bmp.getHeight());
+                    int w = Math.max(1, Math.round(bmp.getWidth() * scale));
+                    int h = Math.max(1, Math.round(bmp.getHeight() * scale));
+                    bmp = Bitmap.createScaledBitmap(bmp, w, h, true);
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                bmp.compress(Bitmap.CompressFormat.JPEG, 88, baos);
+                return "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+            } catch (Exception ignored) {
+                return "";
+            } finally {
+                try { mmr.release(); } catch (Exception ignored) {}
+            }
+        }
+
+        private String httpGetString(String targetUrl) {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(targetUrl).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(4500);
+                conn.setReadTimeout(4500);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "AuraSubPlayer/1.0 Android");
+                if (conn.getResponseCode() != 200) return "";
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line);
+                    }
+                    return sb.toString();
+                }
+            } catch (Exception ignored) {
+                return "";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
+        private String queryItunesNative(String query, String country) {
+            try {
+                String encoded = URLEncoder.encode(query, "UTF-8");
+                String url = "https://itunes.apple.com/search?term=" + encoded + "&entity=song&limit=5"
+                        + (country != null && !country.isEmpty() ? "&country=" + country : "");
+                String body = httpGetString(url);
+                if (body.isEmpty()) return "";
+                JSONObject json = new JSONObject(body);
+                JSONArray results = json.optJSONArray("results");
+                if (results == null || results.length() == 0) return "";
+                JSONObject first = results.optJSONObject(0);
+                if (first == null) return "";
+                String art100 = first.optString("artworkUrl100", first.optString("artworkUrl60", ""));
+                if (art100.isEmpty()) return "";
+                String artHiRes = art100
+                        .replace("/100x100bb.jpg", "/1000x1000bb.jpg")
+                        .replace("/60x60bb.jpg", "/1000x1000bb.jpg")
+                        .replace("/100x100bb.png", "/1000x1000bb.png");
+                JSONObject out = new JSONObject();
+                out.put("coverUrl", artHiRes);
+                out.put("artist", first.optString("artistName", ""));
+                out.put("album", first.optString("collectionName", ""));
+                out.put("title", first.optString("trackName", ""));
+                return out.toString();
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+
+        private String queryDeezerNative(String query) {
+            try {
+                String encoded = URLEncoder.encode(query, "UTF-8");
+                String url = "https://api.deezer.com/search?q=" + encoded + "&limit=5";
+                String body = httpGetString(url);
+                if (body.isEmpty()) return "";
+                JSONObject json = new JSONObject(body);
+                JSONArray data = json.optJSONArray("data");
+                if (data == null || data.length() == 0) return "";
+                JSONObject first = data.optJSONObject(0);
+                if (first == null) return "";
+                JSONObject albumObj = first.optJSONObject("album");
+                JSONObject artistObj = first.optJSONObject("artist");
+                String cover = "";
+                if (albumObj != null) {
+                    cover = albumObj.optString("cover_xl", albumObj.optString("cover_big", albumObj.optString("cover_medium", "")));
+                }
+                if (cover.isEmpty()) return "";
+                JSONObject out = new JSONObject();
+                out.put("coverUrl", cover);
+                out.put("artist", artistObj != null ? artistObj.optString("name", "") : "");
+                out.put("album", albumObj != null ? albumObj.optString("title", "") : "");
+                out.put("title", first.optString("title", ""));
+                return out.toString();
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public String fetchOnlineCoverNative(String title, String artist) {
+            String safeTitle = title != null ? title.trim() : "";
+            String safeArtist = artist != null ? artist.trim() : "";
+            if (safeTitle.isEmpty()) return "";
+
+            String combined = safeArtist.isEmpty() ? safeTitle : (safeArtist + " " + safeTitle);
+            String res = queryItunesNative(combined, "tr");
+            if (!res.isEmpty()) return res;
+
+            res = queryItunesNative(combined, "");
+            if (!res.isEmpty()) return res;
+
+            res = queryDeezerNative(combined);
+            if (!res.isEmpty()) return res;
+
+            if (!safeArtist.isEmpty()) {
+                res = queryItunesNative(safeTitle, "tr");
+                if (!res.isEmpty()) return res;
+                res = queryDeezerNative(safeTitle);
+                if (!res.isEmpty()) return res;
+            }
+            return "";
         }
     }
 }

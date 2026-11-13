@@ -94,10 +94,13 @@ export const TransportBar: React.FC<TransportBarProps> = ({
             title="Şarkı sözlerini ve albüm kapağını açmak için tıklayın"
           >
             <div className="w-8 h-8 sm:w-10 sm:h-10 border border-[#f2efeb]/40 shrink-0 relative bg-black overflow-hidden group-hover:border-amber-400 transition-colors">
-              {currentTrack?.coverUrl ? (
+              {currentTrack?.coverUrl && !currentTrack.coverUrl.startsWith('content://media/external/audio/albumart') ? (
                 <img
                   src={currentTrack.coverUrl}
-                  alt={currentTrack.title}
+                  alt=""
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
                   className="w-full h-full object-cover"
                 />
               ) : (

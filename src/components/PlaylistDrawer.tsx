@@ -168,10 +168,13 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
                 <div className="flex items-center gap-3 min-w-0">
                   {/* Album Cover Art Thumbnail */}
                   <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 shadow-sm border border-neutral-800 relative bg-neutral-900 flex items-center justify-center">
-                    {track.coverUrl ? (
+                    {track.coverUrl && !track.coverUrl.startsWith('content://media/external/audio/albumart') ? (
                       <img
                         src={track.coverUrl}
-                        alt={track.title}
+                        alt=""
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
                         className="w-full h-full object-cover"
                       />
                     ) : (

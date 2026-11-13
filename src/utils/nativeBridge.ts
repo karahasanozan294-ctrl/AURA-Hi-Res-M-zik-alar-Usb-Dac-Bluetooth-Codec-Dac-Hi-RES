@@ -101,6 +101,16 @@ interface AuraSubNativeInterface {
   scanInternalMusic(): string;
   readLyricText(filePath: string): string;
   showPlaybackNotification(title: string, artist: string, audioSpec: string, isPlaying: boolean): void;
+  showMediaNotification?(
+    title: string,
+    artist: string,
+    audioSpec: string,
+    isPlaying: boolean,
+    durationMs: number,
+    positionMs: number,
+    coverUrl: string
+  ): void;
+  updatePlaybackPosition?(positionMs: number, durationMs: number, isPlaying: boolean): void;
   hidePlaybackNotification(): void;
   nativeLoadAndPlay?(filePath: string, preferUsb: boolean, preferBluetooth: boolean, bypassMixer: boolean): boolean;
   nativePause?(): void;
@@ -112,6 +122,8 @@ interface AuraSubNativeInterface {
   nativeGetPlaybackState?(): string;
   getNativeMeterTelemetry?(): string;
   nativeSetDspConfig?(configJson: string): void;
+  extractEmbeddedCoverDataUrl?(filePath: string): string;
+  fetchOnlineCoverNative?(title: string, artist: string): string;
 }
 
 declare global {
@@ -220,11 +232,31 @@ export const NativeBridge = {
     return this.getPermissionStatus();
   },
 
-  showPlaybackNotification(title: string, artist: string, audioSpec: string, isPlaying: boolean): void {
+  showPlaybackNotification(
+    title: string,
+    artist: string,
+    audioSpec: string,
+    isPlaying: boolean,
+    durationSec = 0,
+    positionSec = 0,
+    coverUrl = ''
+  ): void {
     if (typeof window === 'undefined') return;
 
     if (window.AuraSubNative) {
       try {
+        if (typeof window.AuraSubNative.showMediaNotification === 'function') {
+          window.AuraSubNative.showMediaNotification(
+            title || 'AuraSub',
+            artist || 'Hi-Res Audio',
+            audioSpec || '24-Bit Lossless',
+            isPlaying,
+            Math.max(0, Math.round((durationSec || 0) * 1000)),
+            Math.max(0, Math.round((positionSec || 0) * 1000)),
+            coverUrl || ''
+          );
+          return;
+        }
         window.AuraSubNative.showPlaybackNotification(
           title || 'AuraSub',
           artist || 'Hi-Res Audio',
@@ -248,6 +280,17 @@ export const NativeBridge = {
         });
       } catch {}
     }
+  },
+
+  updatePlaybackPosition(positionSec: number, durationSec: number, isPlaying: boolean): void {
+    if (typeof window === 'undefined' || !window.AuraSubNative?.updatePlaybackPosition) return;
+    try {
+      window.AuraSubNative.updatePlaybackPosition(
+        Math.max(0, Math.round((positionSec || 0) * 1000)),
+        Math.max(0, Math.round((durationSec || 0) * 1000)),
+        isPlaying
+      );
+    } catch {}
   },
 
   hidePlaybackNotification(): void {
@@ -452,7 +495,17 @@ export const NativeBridge = {
           } catch {}
         }
 
-        const coverUrl = item.albumId ? `content://media/external/audio/albumart/${item.albumId}` : undefined;
+        // Android 10+ WebView cannot render content:// albumart URIs inside <img>.
+        // Try extracting real embedded picture for fast initial tracks; others auto-resolve cleanly on play/enrich.
+        let coverUrl: string | undefined = undefined;
+        if (tracks.length < 12 && window.AuraSubNative?.extractEmbeddedCoverDataUrl) {
+          try {
+            const embedded = window.AuraSubNative.extractEmbeddedCoverDataUrl(item.path);
+            if (embedded && embedded.startsWith('data:image/')) {
+              coverUrl = embedded;
+            }
+          } catch {}
+        }
 
         tracks.push({
           id: `android-${item.id}-${fileName}`,
@@ -562,5 +615,35 @@ export const NativeBridge = {
     try {
       window?.AuraSubNative?.nativeSetDspConfig?.(JSON.stringify(config));
     } catch {}
+  },
+
+  extractEmbeddedCoverDataUrl(filePath?: string): string | undefined {
+    if (!filePath || typeof window === 'undefined' || !window.AuraSubNative?.extractEmbeddedCoverDataUrl) {
+      return undefined;
+    }
+    try {
+      const res = window.AuraSubNative.extractEmbeddedCoverDataUrl(filePath);
+      return res && res.startsWith('data:image/') ? res : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+
+  fetchOnlineCoverNative(
+    title: string,
+    artist?: string
+  ): { coverUrl: string; artist?: string; album?: string; title?: string } | null {
+    if (typeof window === 'undefined' || !window.AuraSubNative?.fetchOnlineCoverNative) {
+      return null;
+    }
+    try {
+      const raw = window.AuraSubNative.fetchOnlineCoverNative(title, artist || '');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.coverUrl === 'string' && parsed.coverUrl.length > 0) {
+        return parsed;
+      }
+    } catch {}
+    return null;
   },
 };

@@ -32,6 +32,7 @@ import {
 import { MusicDatabase } from './utils/musicDatabase';
 import { parseLrcLyrics } from './utils/lyricsParser';
 import { NativeBridge } from './utils/nativeBridge';
+import { isUsableCoverUrl, searchOnlineMetadata } from './utils/metadataFetcher';
 
 export default function App() {
   const [tracks, setTracks] = useState<AudioTrack[]>(DEFAULT_DEMO_TRACKS);
@@ -432,6 +433,72 @@ export default function App() {
     });
   }, [tracks, currentTrack, isShuffle, repeatMode]);
 
+  // Automatically resolve embedded or online 1000x1000 album cover if missing or unrenderable
+  const attemptedCoverTrackIds = React.useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const track = currentTrack;
+    if (!track || track.sourceType === 'demo') return;
+    if (isUsableCoverUrl(track.coverUrl)) return;
+    if (attemptedCoverTrackIds.current.has(track.id)) return;
+    attemptedCoverTrackIds.current.add(track.id);
+
+    let cancelled = false;
+    (async () => {
+      // 1. Try native embedded picture inside local FLAC/MP3 first
+      let resolvedUrl = track.nativePath
+        ? NativeBridge.extractEmbeddedCoverDataUrl(track.nativePath)
+        : undefined;
+      let resolvedArtist: string | undefined;
+      let resolvedAlbum: string | undefined;
+
+      // 2. Fallback to online iTunes / Deezer high-res artwork lookup
+      if (!resolvedUrl) {
+        const meta = await searchOnlineMetadata(track.title, track.artist);
+        if (meta?.coverUrl) {
+          resolvedUrl = meta.coverUrl;
+          resolvedArtist = meta.artist;
+          resolvedAlbum = meta.album;
+        }
+      }
+
+      if (cancelled || !resolvedUrl) return;
+
+      const patch: Partial<AudioTrack> = { coverUrl: resolvedUrl };
+      if (
+        resolvedArtist &&
+        (!track.artist ||
+          track.artist === 'Bilinmeyen Sanatçı' ||
+          track.artist === '<unknown>')
+      ) {
+        patch.artist = resolvedArtist;
+      }
+      if (
+        resolvedAlbum &&
+        (!track.album ||
+          track.album === 'Telefon Hafızası' ||
+          track.album === 'Bilinmeyen Albüm')
+      ) {
+        patch.album = resolvedAlbum;
+      }
+
+      setTracks((prev) =>
+        prev.map((t) => (t.id === track.id ? { ...t, ...patch } : t))
+      );
+      setCurrentTrack((prev) =>
+        prev && prev.id === track.id ? { ...prev, ...patch } : prev
+      );
+      audioEngine.updateCurrentTrackMetadata(track.id, patch);
+
+      if (track.sourceType === 'file') {
+        await MusicDatabase.saveTracks([{ ...track, ...patch }]);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, currentTrack?.coverUrl]);
+
   const handleAddFiles = async (fileList: FileList) => {
     const newTracks: AudioTrack[] = [];
     for (let i = 0; i < fileList.length; i++) {
@@ -523,6 +590,7 @@ export default function App() {
     setTracks(updated);
     if (currentTrack?.id === trackId) {
       setCurrentTrack({ ...currentTrack, coverUrl });
+      audioEngine.updateCurrentTrackMetadata(trackId, { coverUrl });
     }
     const target = updated.find((t) => t.id === trackId);
     if (target && target.sourceType === 'file') {
