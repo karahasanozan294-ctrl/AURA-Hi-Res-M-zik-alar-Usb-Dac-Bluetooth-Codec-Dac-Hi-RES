@@ -77,6 +77,21 @@ export interface NativeMeterTelemetry {
   spectrum: number[];
 }
 
+export interface NativeDspConfig {
+  subEnabled: boolean;
+  subGainDb: number;
+  cutoffHz: number;
+  resonanceQ: number;
+  phaseInvert: boolean;
+  dynamicBassEnabled: boolean;
+  dynamicBassLevel: number;
+  dynamicBassPunch: number;
+  dynamicThresholdDb: number;
+  preAmpDb: number;
+  limiterEnabled: boolean;
+  eqGains: number[];
+}
+
 interface AuraSubNativeInterface {
   getPermissionStatus(): string;
   requestAllPermissions(): void;
@@ -96,6 +111,7 @@ interface AuraSubNativeInterface {
   nativeSetRoutingPreference?(route: string, bypassMixer: boolean): void;
   nativeGetPlaybackState?(): string;
   getNativeMeterTelemetry?(): string;
+  nativeSetDspConfig?(configJson: string): void;
 }
 
 declare global {
@@ -540,5 +556,11 @@ export const NativeBridge = {
       } catch {}
     }
     return null;
+  },
+
+  nativeSetDspConfig(config: NativeDspConfig): void {
+    try {
+      window?.AuraSubNative?.nativeSetDspConfig?.(JSON.stringify(config));
+    } catch {}
   },
 };

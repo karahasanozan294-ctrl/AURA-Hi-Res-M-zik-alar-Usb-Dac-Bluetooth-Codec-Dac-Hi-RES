@@ -124,7 +124,286 @@ public class MainActivity extends BridgeActivity {
     private volatile float meterLeftPeak = 0f;
     private volatile float meterRightPeak = 0f;
     private volatile float meterSubEnergy = 0f;
+    private volatile float lastSubBranchRms = 0f;
     private final float[] meterSpectrum = new float[32];
+
+    // Native Real-Time DSP Engine State (Subwoofer, Dynamic Bass, 10-Band EQ, PreAmp, Limiter)
+    private static final double[] EQ_FREQS = {31.0, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0};
+    private volatile boolean dspSubEnabled = true;
+    private volatile double dspSubGainDb = 8.0;
+    private volatile double dspCutoffHz = 80.0;
+    private volatile double dspResonanceQ = 1.1;
+    private volatile boolean dspPhaseInvert = false;
+    private volatile boolean dspDynamicBassEnabled = true;
+    private volatile double dspDynamicBassLevel = 6.0;
+    private volatile double dspDynamicBassPunch = 65.0;
+    private volatile double dspDynamicThresholdDb = -18.0;
+    private volatile double dspPreAmpDb = 0.0;
+    private volatile boolean dspLimiterEnabled = true;
+    private final double[] dspEqGains = new double[10];
+    private volatile boolean dspDirty = true;
+
+    private int dspLastSampleRate = 0;
+    private final Biquad dspSubLp1 = new Biquad();
+    private final Biquad dspSubLp2 = new Biquad();
+    private final Biquad[] dspEqBiquads = new Biquad[10];
+    private double dspDynEnv = 0.0;
+
+    {
+        for (int i = 0; i < dspEqBiquads.length; i++) {
+            dspEqBiquads[i] = new Biquad();
+        }
+    }
+
+    private static final class Biquad {
+        double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
+        double z1L = 0.0, z2L = 0.0, z1R = 0.0, z2R = 0.0;
+
+        void reset() {
+            z1L = 0.0;
+            z2L = 0.0;
+            z1R = 0.0;
+            z2R = 0.0;
+        }
+
+        void setLowPass(double sr, double freq, double q) {
+            double f = Math.max(20.0, Math.min(freq, sr * 0.45));
+            double qClamped = Math.max(0.3, Math.min(q, 12.0));
+            double w0 = 2.0 * Math.PI * f / sr;
+            double cosW0 = Math.cos(w0);
+            double alpha = Math.sin(w0) / (2.0 * qClamped);
+            double a0 = 1.0 + alpha;
+            b0 = ((1.0 - cosW0) * 0.5) / a0;
+            b1 = (1.0 - cosW0) / a0;
+            b2 = ((1.0 - cosW0) * 0.5) / a0;
+            a1 = (-2.0 * cosW0) / a0;
+            a2 = (1.0 - alpha) / a0;
+        }
+
+        void setLowShelf(double sr, double freq, double gainDb) {
+            if (Math.abs(gainDb) < 0.01) {
+                b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0;
+                return;
+            }
+            double f = Math.max(20.0, Math.min(freq, sr * 0.45));
+            double A = Math.pow(10.0, gainDb / 40.0);
+            double w0 = 2.0 * Math.PI * f / sr;
+            double cosW0 = Math.cos(w0);
+            double sinW0 = Math.sin(w0);
+            double alpha = sinW0 * 0.7071067811865475;
+            double twoSqrtAAlpha = 2.0 * Math.sqrt(A) * alpha;
+            double a0 = (A + 1.0) + (A - 1.0) * cosW0 + twoSqrtAAlpha;
+            b0 = (A * ((A + 1.0) - (A - 1.0) * cosW0 + twoSqrtAAlpha)) / a0;
+            b1 = (2.0 * A * ((A - 1.0) - (A + 1.0) * cosW0)) / a0;
+            b2 = (A * ((A + 1.0) - (A - 1.0) * cosW0 - twoSqrtAAlpha)) / a0;
+            a1 = (-2.0 * ((A - 1.0) + (A + 1.0) * cosW0)) / a0;
+            a2 = ((A + 1.0) + (A - 1.0) * cosW0 - twoSqrtAAlpha) / a0;
+        }
+
+        void setHighShelf(double sr, double freq, double gainDb) {
+            if (Math.abs(gainDb) < 0.01) {
+                b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0;
+                return;
+            }
+            double f = Math.max(20.0, Math.min(freq, sr * 0.45));
+            double A = Math.pow(10.0, gainDb / 40.0);
+            double w0 = 2.0 * Math.PI * f / sr;
+            double cosW0 = Math.cos(w0);
+            double sinW0 = Math.sin(w0);
+            double alpha = sinW0 * 0.7071067811865475;
+            double twoSqrtAAlpha = 2.0 * Math.sqrt(A) * alpha;
+            double a0 = (A + 1.0) - (A - 1.0) * cosW0 + twoSqrtAAlpha;
+            b0 = (A * ((A + 1.0) + (A - 1.0) * cosW0 + twoSqrtAAlpha)) / a0;
+            b1 = (-2.0 * A * ((A - 1.0) + (A + 1.0) * cosW0)) / a0;
+            b2 = (A * ((A + 1.0) + (A - 1.0) * cosW0 - twoSqrtAAlpha)) / a0;
+            a1 = (2.0 * ((A - 1.0) - (A + 1.0) * cosW0)) / a0;
+            a2 = ((A + 1.0) - (A - 1.0) * cosW0 - twoSqrtAAlpha) / a0;
+        }
+
+        void setPeaking(double sr, double freq, double q, double gainDb) {
+            if (Math.abs(gainDb) < 0.01) {
+                b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0;
+                return;
+            }
+            double f = Math.max(20.0, Math.min(freq, sr * 0.45));
+            double A = Math.pow(10.0, gainDb / 40.0);
+            double w0 = 2.0 * Math.PI * f / sr;
+            double cosW0 = Math.cos(w0);
+            double alpha = Math.sin(w0) / (2.0 * Math.max(0.3, q));
+            double a0 = 1.0 + alpha / A;
+            b0 = (1.0 + alpha * A) / a0;
+            b1 = (-2.0 * cosW0) / a0;
+            b2 = (1.0 - alpha * A) / a0;
+            a1 = (-2.0 * cosW0) / a0;
+            a2 = (1.0 - alpha / A) / a0;
+        }
+
+        double processL(double in) {
+            double out = b0 * in + z1L;
+            z1L = b1 * in - a1 * out + z2L;
+            z2L = b2 * in - a2 * out;
+            return out;
+        }
+
+        double processR(double in) {
+            double out = b0 * in + z1R;
+            z1R = b1 * in - a1 * out + z2R;
+            z2R = b2 * in - a2 * out;
+            return out;
+        }
+    }
+
+    private void resetAllDspFilters() {
+        dspSubLp1.reset();
+        dspSubLp2.reset();
+        for (Biquad bq : dspEqBiquads) {
+            bq.reset();
+        }
+        dspDynEnv = 0.0;
+        lastSubBranchRms = 0f;
+    }
+
+    private void refreshDspCoefficientsIfNeeded(int sampleRate) {
+        if (!dspDirty && dspLastSampleRate == sampleRate) return;
+        dspLastSampleRate = sampleRate;
+        dspDirty = false;
+        double sr = Math.max(8000.0, (double) sampleRate);
+        dspSubLp1.setLowPass(sr, dspCutoffHz, dspResonanceQ);
+        dspSubLp2.setLowPass(sr, dspCutoffHz, dspResonanceQ);
+        for (int i = 0; i < 10; i++) {
+            double gainDb = dspEqGains[i];
+            if (i == 0) {
+                dspEqBiquads[i].setLowShelf(sr, EQ_FREQS[i], gainDb);
+            } else if (i == 9) {
+                dspEqBiquads[i].setHighShelf(sr, EQ_FREQS[i], gainDb);
+            } else {
+                dspEqBiquads[i].setPeaking(sr, EQ_FREQS[i], 1.4, gainDb);
+            }
+        }
+    }
+
+    private void processPcmWithDsp(byte[] pcm, int sizeBytes, int channels, int encoding, int sampleRate) {
+        if (pcm == null || sizeBytes <= 0 || channels <= 0) return;
+        refreshDspCoefficientsIfNeeded(sampleRate);
+
+        final boolean subOn = dspSubEnabled;
+        final double preAmpLin = Math.pow(10.0, dspPreAmpDb / 20.0);
+        final double mainHeadroom = subOn ? 0.78 : 1.0;
+        final double punchNorm = dspDynamicBassEnabled ? (dspDynamicBassPunch / 100.0) : 0.0;
+        final double preDrive = 1.0 + punchNorm * 3.5;
+        final double drive = 1.0 + punchNorm * 3.0;
+        final double normTanh = punchNorm > 0.03 ? Math.tanh(drive) : 1.0;
+        final double dynLevelLin = dspDynamicBassEnabled ? Math.pow(10.0, dspDynamicBassLevel / 20.0) : 1.0;
+        final double subGainLin = subOn ? Math.pow(10.0, dspSubGainDb / 20.0) * (dspPhaseInvert ? -1.0 : 1.0) : 0.0;
+        final double thresholdLin = Math.pow(10.0, dspDynamicThresholdDb / 20.0);
+        final double ratio = 1.8 + punchNorm * 2.2;
+        final boolean limiterOn = dspLimiterEnabled;
+
+        final double sr = Math.max(8000.0, (double) sampleRate);
+        final double attCoeff = 1.0 - Math.exp(-1.0 / (0.004 * sr));
+        final double relCoeff = 1.0 - Math.exp(-1.0 / (0.090 * sr));
+
+        final boolean isFloat = (encoding == AudioFormat.ENCODING_PCM_FLOAT);
+        final int bytesPerSample = isFloat ? 4 : 2;
+        final int bytesPerFrame = channels * bytesPerSample;
+        if (bytesPerFrame <= 0) return;
+        final int frameCount = sizeBytes / bytesPerFrame;
+        if (frameCount <= 0) return;
+
+        ByteBuffer bb = ByteBuffer.wrap(pcm, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
+        double subSqSum = 0.0;
+
+        for (int f = 0; f < frameCount; f++) {
+            int base = f * bytesPerFrame;
+            double inL;
+            double inR;
+
+            if (isFloat) {
+                inL = bb.getFloat(base);
+                inR = channels > 1 ? bb.getFloat(base + 4) : inL;
+            } else {
+                inL = bb.getShort(base) / 32768.0;
+                inR = channels > 1 ? (bb.getShort(base + 2) / 32768.0) : inL;
+            }
+
+            double eqL = inL * preAmpLin;
+            double eqR = inR * preAmpLin;
+            for (int b = 0; b < 10; b++) {
+                Biquad bq = dspEqBiquads[b];
+                eqL = bq.processL(eqL);
+                if (channels > 1) {
+                    eqR = bq.processR(eqR);
+                } else {
+                    eqR = eqL;
+                }
+            }
+
+            double outL = eqL * mainHeadroom;
+            double outR = eqR * mainHeadroom;
+
+            if (subOn) {
+                double subL = dspSubLp2.processL(dspSubLp1.processL(eqL));
+                double subR = channels > 1 ? dspSubLp2.processR(dspSubLp1.processR(eqR)) : subL;
+
+                if (punchNorm > 0.03) {
+                    double dL = Math.max(-1.5, Math.min(1.5, subL * preDrive));
+                    subL = Math.tanh(dL * drive + 0.22 * punchNorm * dL * dL) / normTanh;
+                    if (channels > 1) {
+                        double dR = Math.max(-1.5, Math.min(1.5, subR * preDrive));
+                        subR = Math.tanh(dR * drive + 0.22 * punchNorm * dR * dR) / normTanh;
+                    } else {
+                        subR = subL;
+                    }
+                }
+
+                double envIn = Math.max(Math.abs(subL), Math.abs(subR));
+                dspDynEnv += (envIn > dspDynEnv ? attCoeff : relCoeff) * (envIn - dspDynEnv);
+                double compGain = 1.0;
+                if (dspDynEnv > thresholdLin && dspDynEnv > 1e-6) {
+                    double overDb = 20.0 * Math.log10(dspDynEnv / thresholdLin);
+                    double reducedDb = overDb * (1.0 - 1.0 / ratio);
+                    compGain = Math.pow(10.0, -reducedDb / 20.0);
+                }
+
+                double subOutL = subL * compGain * dynLevelLin * subGainLin;
+                double subOutR = subR * compGain * dynLevelLin * subGainLin;
+                subSqSum += 0.5 * (subOutL * subOutL + subOutR * subOutR);
+
+                outL += subOutL;
+                outR += subOutR;
+            }
+
+            if (limiterOn) {
+                double aL = Math.abs(outL);
+                if (aL > 0.85) {
+                    outL = Math.signum(outL) * (0.85 + 0.14 * Math.tanh((aL - 0.85) / 0.15));
+                }
+                double aR = Math.abs(outR);
+                if (aR > 0.85) {
+                    outR = Math.signum(outR) * (0.85 + 0.14 * Math.tanh((aR - 0.85) / 0.15));
+                }
+            }
+
+            outL = Math.max(-0.999, Math.min(0.999, outL));
+            outR = Math.max(-0.999, Math.min(0.999, outR));
+
+            if (isFloat) {
+                bb.putFloat(base, (float) outL);
+                if (channels > 1) {
+                    bb.putFloat(base + 4, (float) outR);
+                }
+            } else {
+                short sL = (short) Math.max(-32768, Math.min(32767, Math.round(outL * 32767.0)));
+                bb.putShort(base, sL);
+                if (channels > 1) {
+                    short sR = (short) Math.max(-32768, Math.min(32767, Math.round(outR * 32767.0)));
+                    bb.putShort(base + 2, sR);
+                }
+            }
+        }
+
+        lastSubBranchRms = subOn ? (float) Math.min(1.2, Math.sqrt(subSqSum / frameCount)) : 0f;
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -332,13 +611,15 @@ public class MainActivity extends BridgeActivity {
             meterRightRms = Math.min(1.0f, rRms * 1.45f);
             meterLeftPeak = Math.min(1.2f, lPeak);
             meterRightPeak = Math.min(1.2f, rPeak);
-            float energy = Math.min(1.0f, (lRms + rRms) * 0.85f);
-            meterSubEnergy = meterSubEnergy * 0.55f + energy * 0.45f;
+            float rawSub = dspSubEnabled ? Math.min(1.0f, lastSubBranchRms * 1.25f) : Math.min(1.0f, (lRms + rRms) * 0.65f);
+            meterSubEnergy = meterSubEnergy * 0.45f + rawSub * 0.55f;
 
+            float energy = Math.min(1.0f, (lRms + rRms) * 0.85f);
             for (int i = 0; i < meterSpectrum.length; i++) {
+                float lowBoost = i < 5 && dspSubEnabled ? Math.min(1.6f, 1.0f + lastSubBranchRms * 1.4f) : 1.0f;
                 float rolloff = 1.0f - (i / (float) meterSpectrum.length) * 0.62f;
                 float mod = (float) (0.78 + 0.22 * Math.sin(i * 0.85 + nativeCurrentTimeSec * 9.0));
-                float target = Math.min(255f, energy * 245f * rolloff * mod);
+                float target = Math.min(255f, energy * 245f * rolloff * mod * lowBoost);
                 meterSpectrum[i] = meterSpectrum[i] * 0.45f + target * 0.55f;
             }
         }
@@ -508,6 +789,7 @@ public class MainActivity extends BridgeActivity {
             if (!file.exists() || !file.canRead()) return false;
 
             stopNativePlayback();
+            resetAllDspFilters();
 
             stopRequested = false;
             nativePaused = false;
@@ -579,6 +861,7 @@ public class MainActivity extends BridgeActivity {
                             extractor.seekTo((long) (seekTarget * 1_000_000.0), MediaExtractor.SEEK_TO_CLOSEST_SYNC);
                             codec.flush();
                             if (track != null) track.flush();
+                            resetAllDspFilters();
                             inputDone = false;
                             nativeCurrentTimeSec = seekTarget;
                         }
@@ -673,6 +956,7 @@ public class MainActivity extends BridgeActivity {
                                     tempBuf = new byte[info.size];
                                 }
                                 outBuf.get(tempBuf, 0, info.size);
+                                processPcmWithDsp(tempBuf, info.size, ch, pcmEncoding, sr);
                                 updatePcmTelemetry(tempBuf, info.size, ch, pcmEncoding);
                                 ByteBuffer writeBuf = ByteBuffer.wrap(tempBuf, 0, info.size);
                                 track.write(writeBuf, info.size, AudioTrack.WRITE_BLOCKING);
@@ -742,6 +1026,33 @@ public class MainActivity extends BridgeActivity {
             if (tr != null) {
                 try { tr.setVolume(nativeVolume); } catch (Exception ignored) {}
             }
+        }
+
+        @JavascriptInterface
+        public void nativeSetDspConfig(String configJson) {
+            if (configJson == null || configJson.isEmpty()) return;
+            try {
+                JSONObject cfg = new JSONObject(configJson);
+                dspSubEnabled = cfg.optBoolean("subEnabled", true);
+                dspSubGainDb = cfg.optDouble("subGainDb", 8.0);
+                dspCutoffHz = cfg.optDouble("cutoffHz", 80.0);
+                dspResonanceQ = cfg.optDouble("resonanceQ", 1.1);
+                dspPhaseInvert = cfg.optBoolean("phaseInvert", false);
+                dspDynamicBassEnabled = cfg.optBoolean("dynamicBassEnabled", true);
+                dspDynamicBassLevel = cfg.optDouble("dynamicBassLevel", 6.0);
+                dspDynamicBassPunch = cfg.optDouble("dynamicBassPunch", 65.0);
+                dspDynamicThresholdDb = cfg.optDouble("dynamicThresholdDb", -18.0);
+                dspPreAmpDb = cfg.optDouble("preAmpDb", 0.0);
+                dspLimiterEnabled = cfg.optBoolean("limiterEnabled", true);
+
+                JSONArray eqArr = cfg.optJSONArray("eqGains");
+                if (eqArr != null) {
+                    for (int i = 0; i < 10 && i < eqArr.length(); i++) {
+                        dspEqGains[i] = eqArr.optDouble(i, 0.0);
+                    }
+                }
+                dspDirty = true;
+            } catch (Exception ignored) {}
         }
 
         @JavascriptInterface

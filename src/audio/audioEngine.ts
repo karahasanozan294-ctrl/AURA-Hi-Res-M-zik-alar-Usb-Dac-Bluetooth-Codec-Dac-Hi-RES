@@ -95,12 +95,13 @@ class AudioEngine {
   // Subwoofer Branch
   private subFilter1: BiquadFilterNode | null = null;
   private subFilter2: BiquadFilterNode | null = null;
+  private subPreDriveGain: GainNode | null = null;
   private subWaveShaper: WaveShaperNode | null = null;
   private subCompressor: DynamicsCompressorNode | null = null;
   private subDynamicLevelGain: GainNode | null = null;
   private subGain: GainNode | null = null;
   private subAnalyser: AnalyserNode | null = null;
-  
+
   // Main Branch
   private mainBranchGain: GainNode | null = null;
   
@@ -499,9 +500,9 @@ class AudioEngine {
     }
     const eqOutputNode = lastNode;
 
-    // 4. Main Branch Gain
+    // 4. Main Branch Gain (leave headroom when subwoofer branch is active to prevent limiter pumping)
     this.mainBranchGain = this.ctx.createGain();
-    this.mainBranchGain.gain.value = 1.0;
+    this.mainBranchGain.gain.value = this.subConfig.enabled ? 0.78 : 1.0;
     eqOutputNode.connect(this.mainBranchGain);
 
     // 5. Subwoofer Branch (Linkwitz-Riley 24dB/octave low-pass)
@@ -515,17 +516,23 @@ class AudioEngine {
     this.subFilter2.frequency.value = this.subConfig.cutoffHz;
     this.subFilter2.Q.value = this.subConfig.resonanceQ;
 
-    // Dynamic Bass WaveShaper (Harmonic Exciter)
+    // Pre-Shaper Drive Gain so sub-bass enters harmonic saturation knee reliably
+    this.subPreDriveGain = this.ctx.createGain();
+    const punchFactor = this.subConfig.dynamicBassEnabled ? this.subConfig.dynamicBassPunch / 100 : 0;
+    this.subPreDriveGain.gain.value = 1.0 + punchFactor * 3.5;
+
+    // Dynamic Bass WaveShaper (2nd + 3rd Harmonic Tube Exciter)
     this.subWaveShaper = this.ctx.createWaveShaper();
+    this.subWaveShaper.oversample = '2x';
     this.updateWaveShaperCurve();
 
-    // Dedicated Subwoofer Compressor
+    // Dedicated Subwoofer Compressor (fast punch shaping without crushing dynamics)
     this.subCompressor = this.ctx.createDynamicsCompressor();
     this.subCompressor.threshold.value = this.subConfig.dynamicThresholdDb;
-    this.subCompressor.knee.value = 12;
-    this.subCompressor.ratio.value = 4.5;
-    this.subCompressor.attack.value = 0.003;
-    this.subCompressor.release.value = 0.08;
+    this.subCompressor.knee.value = 10;
+    this.subCompressor.ratio.value = 1.8 + punchFactor * 2.2;
+    this.subCompressor.attack.value = 0.004;
+    this.subCompressor.release.value = 0.09;
 
     // Dynamic Bass Level Gain Node (0 to +18 dB boost)
     this.subDynamicLevelGain = this.ctx.createGain();
@@ -547,7 +554,8 @@ class AudioEngine {
     // Chain Subwoofer Branch
     eqOutputNode.connect(this.subFilter1);
     this.subFilter1.connect(this.subFilter2);
-    this.subFilter2.connect(this.subWaveShaper);
+    this.subFilter2.connect(this.subPreDriveGain);
+    this.subPreDriveGain.connect(this.subWaveShaper);
     this.subWaveShaper.connect(this.subCompressor);
     this.subCompressor.connect(this.subDynamicLevelGain);
     this.subDynamicLevelGain.connect(this.subGain);
@@ -595,6 +603,7 @@ class AudioEngine {
 
     // 10. Destination
     this.masterGain.connect(this.ctx.destination);
+    this.syncNativeDspConfig();
   }
 
   private updateWaveShaperCurve() {
@@ -602,17 +611,36 @@ class AudioEngine {
     const n = 2048;
     const curve = new Float32Array(n);
     const punch = this.subConfig.dynamicBassEnabled ? this.subConfig.dynamicBassPunch / 100 : 0;
-    const drive = 1 + punch * 2.5;
+    const drive = 1 + punch * 3.0;
 
     for (let i = 0; i < n; i++) {
       const x = (i * 2) / n - 1;
-      if (punch <= 0.05) {
+      if (punch <= 0.03) {
         curve[i] = x;
       } else {
-        curve[i] = Math.tanh(x * drive) / Math.tanh(drive);
+        // Odd + even warm tube harmonics so sub frequencies generate audible punch
+        const saturated = Math.tanh(x * drive + 0.22 * punch * x * x) / Math.tanh(drive);
+        curve[i] = Math.max(-1, Math.min(1, saturated));
       }
     }
     this.subWaveShaper.curve = curve;
+  }
+
+  public syncNativeDspConfig() {
+    NativeBridge.nativeSetDspConfig({
+      subEnabled: this.subConfig.enabled,
+      subGainDb: this.subConfig.gainDb,
+      cutoffHz: this.subConfig.cutoffHz,
+      resonanceQ: this.subConfig.resonanceQ,
+      phaseInvert: this.subConfig.phaseInvert,
+      dynamicBassEnabled: this.subConfig.dynamicBassEnabled,
+      dynamicBassLevel: this.subConfig.dynamicBassLevel,
+      dynamicBassPunch: this.subConfig.dynamicBassPunch,
+      dynamicThresholdDb: this.subConfig.dynamicThresholdDb,
+      preAmpDb: this.preAmpGainDb,
+      limiterEnabled: this.limiterEnabled,
+      eqGains: this.eqBands.map((b) => b.gain),
+    });
   }
 
   // --- Playlist Context & Buffer-Ahead Preloading ---
@@ -1013,6 +1041,7 @@ class AudioEngine {
         return;
       }
 
+      this.syncNativeDspConfig();
       const started = NativeBridge.nativeLoadAndPlay(
         this.currentTrack.nativePath,
         this.dacConfig.usbDacMode,
@@ -1191,6 +1220,7 @@ class AudioEngine {
       const linear = Math.pow(10, gainDb / 20);
       this.preAmpGain.gain.setTargetAtTime(linear, this.ctx.currentTime, 0.02);
     }
+    this.syncNativeDspConfig();
     this.notify();
   }
 
@@ -1202,6 +1232,7 @@ class AudioEngine {
       if (filter && this.ctx) {
         filter.gain.setTargetAtTime(gainDb, this.ctx.currentTime, 0.02);
       }
+      this.syncNativeDspConfig();
       this.notify();
     }
   }
@@ -1219,6 +1250,7 @@ class AudioEngine {
       }
     });
     saveStoredConfig(STORAGE_KEYS.EQ, this.eqBands);
+    this.syncNativeDspConfig();
     this.notify();
   }
 
@@ -1239,12 +1271,22 @@ class AudioEngine {
     if (this.ctx) {
       const t = this.ctx.currentTime;
 
+      if (this.mainBranchGain) {
+        this.mainBranchGain.gain.setTargetAtTime(this.subConfig.enabled ? 0.78 : 1.0, t, 0.02);
+      }
+
       // Cutoff
       if (this.subFilter1 && this.subFilter2) {
         this.subFilter1.frequency.setTargetAtTime(this.subConfig.cutoffHz, t, 0.02);
         this.subFilter2.frequency.setTargetAtTime(this.subConfig.cutoffHz, t, 0.02);
         this.subFilter1.Q.setTargetAtTime(this.subConfig.resonanceQ, t, 0.02);
         this.subFilter2.Q.setTargetAtTime(this.subConfig.resonanceQ, t, 0.02);
+      }
+
+      // Pre-Shaper Drive
+      if (this.subPreDriveGain) {
+        const punchFactor = this.subConfig.dynamicBassEnabled ? this.subConfig.dynamicBassPunch / 100 : 0;
+        this.subPreDriveGain.gain.setTargetAtTime(1.0 + punchFactor * 3.5, t, 0.02);
       }
 
       // Gain & Phase
@@ -1264,7 +1306,8 @@ class AudioEngine {
       // Dynamic Compression
       if (this.subCompressor) {
         this.subCompressor.threshold.setTargetAtTime(this.subConfig.dynamicThresholdDb, t, 0.02);
-        const dynamicRatio = 2 + (this.subConfig.dynamicBassPunch / 100) * 5;
+        const punchFactor = this.subConfig.dynamicBassEnabled ? this.subConfig.dynamicBassPunch / 100 : 0;
+        const dynamicRatio = 1.8 + punchFactor * 2.2;
         this.subCompressor.ratio.setTargetAtTime(dynamicRatio, t, 0.02);
       }
 
@@ -1272,6 +1315,7 @@ class AudioEngine {
       this.updateWaveShaperCurve();
     }
 
+    this.syncNativeDspConfig();
     this.notify();
   }
 
@@ -1298,6 +1342,7 @@ class AudioEngine {
     if (this.limiterNode && this.ctx) {
       this.limiterNode.threshold.setTargetAtTime(enabled ? -0.4 : 0, this.ctx.currentTime, 0.02);
     }
+    this.syncNativeDspConfig();
     this.notify();
   }
 
@@ -1562,7 +1607,48 @@ class AudioEngine {
   }
 
   public getDynamicBassAnalysis(): DynamicBassAnalysis {
-    if (!this.subAnalyser || !this.isPlaying || !this.subConfig.enabled) {
+    if (!this.isPlaying || !this.subConfig.enabled) {
+      return {
+        subBassEnergy: 0,
+        midBassEnergy: 0,
+        upperBassEnergy: 0,
+        bassCrestFactorDb: 0,
+        dynamicCompressionDb: 0,
+        harmonicSaturation: 0,
+      };
+    }
+
+    if (this.isNativeDirectPlaying) {
+      const m = NativeBridge.getNativeMeterTelemetry();
+      if (m) {
+        const subE = Math.min(100, Math.round((m.subEnergy || 0) * 100 * (1 + this.subConfig.dynamicBassLevel / 14)));
+        const spec0 = m.spectrum?.[0] || 0;
+        const spec2 = m.spectrum?.[2] || 0;
+        const spec4 = m.spectrum?.[4] || 0;
+        const midE = Math.min(100, Math.round((spec2 / 255) * 95 * (1 + this.subConfig.dynamicBassPunch / 120)));
+        const upperE = Math.min(100, Math.round((spec4 / 255) * 90));
+        const peak = Math.max(m.leftPeak || 0.01, m.rightPeak || 0.01);
+        const rms = Math.max(0.01, ((m.leftRms || 0.01) + (m.rightRms || 0.01)) * 0.5);
+        const crestDb = Math.min(24, Math.max(2, Math.round(20 * Math.log10(peak / rms) * 10) / 10));
+        const punchNorm = this.subConfig.dynamicBassEnabled ? this.subConfig.dynamicBassPunch : 0;
+        const sat = Math.min(100, Math.round(punchNorm * 0.85 + (this.subConfig.dynamicBassLevel / 18) * 25));
+        const compEst =
+          m.subEnergy > 0.35 && this.subConfig.dynamicBassEnabled
+            ? Math.round(((m.subEnergy - 0.35) * 6 + spec0 / 255) * 10) / 10
+            : 0;
+
+        return {
+          subBassEnergy: subE,
+          midBassEnergy: midE,
+          upperBassEnergy: upperE,
+          bassCrestFactorDb: crestDb,
+          dynamicCompressionDb: compEst,
+          harmonicSaturation: sat,
+        };
+      }
+    }
+
+    if (!this.subAnalyser) {
       return {
         subBassEnergy: 0,
         midBassEnergy: 0,
