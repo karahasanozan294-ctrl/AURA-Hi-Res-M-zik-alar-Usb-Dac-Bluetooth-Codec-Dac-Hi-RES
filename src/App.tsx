@@ -31,6 +31,7 @@ import {
 } from './types/audio';
 import { MusicDatabase } from './utils/musicDatabase';
 import { parseLrcLyrics } from './utils/lyricsParser';
+import { NativeBridge } from './utils/nativeBridge';
 
 export default function App() {
   const [tracks, setTracks] = useState<AudioTrack[]>(DEFAULT_DEMO_TRACKS);
@@ -160,6 +161,14 @@ export default function App() {
         audioEngine.setTrack(savedTracks[0]);
       }
     });
+
+    // 2b. If running inside Capacitor Android APK, request runtime Notification & Storage permissions cleanly
+    if (NativeBridge.isNativeApk()) {
+      const perms = NativeBridge.getPermissionStatus();
+      if (!perms.notificationsGranted || !perms.storageGranted) {
+        NativeBridge.requestAllPermissions();
+      }
+    }
 
     // 3. Online/Offline network listeners
     const handleOnline = () => setIsOffline(false);
@@ -439,11 +448,18 @@ export default function App() {
   };
 
   const handleTracksScanned = (scannedTracks: AudioTrack[]) => {
-    setTracks((prev) => [...scannedTracks, ...prev]);
-    setSavedCount((c) => c + scannedTracks.length);
-    if (scannedTracks.length > 0) {
-      handleSelectTrack(scannedTracks[0]);
-    }
+    if (scannedTracks.length === 0) return;
+    setTracks((prev) => {
+      const byId = new Map<string, AudioTrack>();
+      for (const t of scannedTracks) byId.set(t.id, t);
+      for (const t of prev) {
+        if (!byId.has(t.id)) byId.set(t.id, t);
+      }
+      const merged = Array.from(byId.values());
+      setSavedCount(merged.filter((t) => t.sourceType === 'file').length);
+      return merged;
+    });
+    handleSelectTrack(scannedTracks[0]);
   };
 
   const handleClearLibrary = async () => {
@@ -667,6 +683,7 @@ export default function App() {
         onToggleUsbDacMode={(enabled) => audioEngine.setUsbDacMode(enabled)}
         onSelectUsbDevice={(device) => audioEngine.setUsbDacDevice(device)}
         hardwareSampleRate={audioEngine.getHardwareSampleRate()}
+        audioDiagnostics={audioEngine.getContextDiagnostics()}
         transitionConfig={transitionConfig}
         onTransitionConfigChange={(updates) => audioEngine.setTransitionConfig(updates)}
         eqBands={eqBands}
@@ -684,6 +701,8 @@ export default function App() {
         onExtendSleepTimer={handleExtendSleepTimer}
         onUpdateSleepTimerOptions={handleUpdateSleepTimerOptions}
         onTriggerPowerSavingNow={handleTriggerPowerSavingNow}
+        onOpenMusicScanner={() => setIsScannerOpen(true)}
+        onInternalTracksAdded={handleTracksScanned}
       />
 
       {/* Synchronized Lyrics & Fullscreen Editor Modal */}

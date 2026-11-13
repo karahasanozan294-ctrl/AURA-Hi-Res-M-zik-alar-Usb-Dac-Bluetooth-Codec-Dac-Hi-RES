@@ -17,6 +17,7 @@ import {
   generateCyberpunkSynthTrack,
   generateSubwooferTestTrack,
 } from './audioSynthesizer';
+import { NativeBridge, NativePlaybackState } from '../utils/nativeBridge';
 
 export const EQ_FREQUENCIES = [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
@@ -117,6 +118,9 @@ class AudioEngine {
   // State
   private currentTrack: AudioTrack | null = null;
   public isPlaying = false;
+  public isNativeDirectPlaying = false;
+  private nativeLoadedTrackId = '';
+  public nativeDirectState: NativePlaybackState | null = null;
   public currentTime = 0;
   public duration = 0;
   public volume = loadStoredConfig<number>(STORAGE_KEYS.VOLUME, 0.85);
@@ -210,6 +214,7 @@ class AudioEngine {
   );
 
   private updateListeners: Array<() => void> = [];
+  private lastNotificationStateKey = '';
 
   constructor() {
     this.createAudioElements();
@@ -392,8 +397,26 @@ class AudioEngine {
     };
   }
 
+  private syncNativePlaybackNotification() {
+    if (!this.currentTrack) return;
+    const key = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.isPlaying}`;
+    if (key === this.lastNotificationStateKey) return;
+    this.lastNotificationStateKey = key;
+
+    const spec = `${this.currentTrack.format} · ${this.currentTrack.bitDepth}-Bit · ${(
+      this.currentTrack.sampleRate / 1000
+    ).toFixed(1)} kHz`;
+    NativeBridge.showPlaybackNotification(
+      this.currentTrack.title,
+      this.currentTrack.artist,
+      spec,
+      this.isPlaying
+    );
+  }
+
   private notify() {
     this.updateMediaSession();
+    this.syncNativePlaybackNotification();
     for (const listener of this.updateListeners) {
       listener();
     }
@@ -688,6 +711,32 @@ class AudioEngine {
     this.highResTicker = window.setInterval(() => {
       if (!this.isPlaying) return;
 
+      if (this.isNativeDirectPlaying) {
+        const st = NativeBridge.nativeGetPlaybackState();
+        if (st) {
+          this.nativeDirectState = st;
+          this.currentTime = st.currentTime;
+          if (st.duration > 0) this.duration = st.duration;
+          if (st.ended) {
+            this.nativeLoadedTrackId = '';
+            this.isPlaying = false;
+            if (this.repeatMode === 'one' && this.currentTrack) {
+              this.currentTime = 0;
+              this.play();
+              return;
+            }
+            if (this.mediaCallbacks.onNext) {
+              this.mediaCallbacks.onNext();
+            } else {
+              this.notify();
+            }
+            return;
+          }
+          this.notify();
+        }
+        return;
+      }
+
       if (this.isBufferPlaying && this.ctx && this.currentBuffer) {
         const elapsed = this.ctx.currentTime - this.bufferStartTime;
         this.currentTime = elapsed % this.currentBuffer.duration;
@@ -911,6 +960,7 @@ class AudioEngine {
     if (standbyGain && this.ctx) standbyGain.gain.setValueAtTime(0.0, this.ctx.currentTime);
 
     if (track.sourceType === 'demo') {
+      this.isNativeDirectPlaying = false;
       this.isBufferPlaying = true;
       if (track.id === 'demo-sub') {
         this.currentBuffer = generateSubwooferTestTrack(this.ctx!);
@@ -920,7 +970,18 @@ class AudioEngine {
         this.currentBuffer = generateAcousticBassTrack(this.ctx!);
       }
       this.duration = this.currentBuffer.duration;
+    } else if (
+      NativeBridge.nativeSupportsDirectAudioTrack() &&
+      track.nativePath &&
+      (this.dacConfig.hardwareBypassEnabled || this.dacConfig.usbDacMode)
+    ) {
+      this.isBufferPlaying = false;
+      this.currentBuffer = null;
+      this.isNativeDirectPlaying = true;
+      this.nativeLoadedTrackId = '';
+      this.duration = track.duration || 0;
     } else {
+      this.isNativeDirectPlaying = false;
       this.isBufferPlaying = false;
       this.currentBuffer = null;
       if (activeEl) {
@@ -942,6 +1003,41 @@ class AudioEngine {
 
   public async play() {
     await this.initContext();
+
+    if (this.isNativeDirectPlaying && this.currentTrack?.nativePath) {
+      if (this.nativeLoadedTrackId === this.currentTrack.id) {
+        NativeBridge.nativeResume();
+        this.isPlaying = true;
+        this.notify();
+        this.startHighResTicker();
+        return;
+      }
+
+      const started = NativeBridge.nativeLoadAndPlay(
+        this.currentTrack.nativePath,
+        this.dacConfig.usbDacMode,
+        this.bluetoothConfig.isHardwareBypassed || this.bluetoothConfig.codec !== 'AAC',
+        this.dacConfig.hardwareBypassEnabled
+      );
+
+      if (started) {
+        NativeBridge.nativeSetVolume(this.isMuted ? 0 : Math.pow(this.volume, 2));
+        this.nativeLoadedTrackId = this.currentTrack.id;
+        this.isPlaying = true;
+        this.nativeDirectState = NativeBridge.nativeGetPlaybackState();
+        this.notify();
+        this.startHighResTicker();
+        return;
+      }
+
+      // Fallback cleanly to HTML audio element if native extractor declines the format
+      this.isNativeDirectPlaying = false;
+      const activeEl = this.activeAudioElement;
+      if (activeEl && this.currentTrack.objectUrl) {
+        activeEl.src = this.currentTrack.objectUrl;
+        activeEl.load();
+      }
+    }
 
     if (this.isBufferPlaying) {
       if (this.isPlaying) return;
@@ -1008,6 +1104,9 @@ class AudioEngine {
   }
 
   public pause() {
+    if (this.isNativeDirectPlaying) {
+      NativeBridge.nativePause();
+    }
     if (this.deckA) this.deckA.pause();
     if (this.deckB) this.deckB.pause();
 
@@ -1038,6 +1137,8 @@ class AudioEngine {
 
   private stopAllAudio() {
     this.pause();
+    NativeBridge.nativeStop();
+    this.nativeLoadedTrackId = '';
     this.currentTime = 0;
     if (this.deckA) {
       this.deckA.currentTime = 0;
@@ -1049,7 +1150,9 @@ class AudioEngine {
 
   public seek(seconds: number) {
     this.currentTime = Math.max(0, Math.min(seconds, this.duration));
-    if (this.isBufferPlaying) {
+    if (this.isNativeDirectPlaying) {
+      NativeBridge.nativeSeek(this.currentTime);
+    } else if (this.isBufferPlaying) {
       if (this.isPlaying) {
         this.startBufferPlayback(this.currentTime);
       }
@@ -1065,8 +1168,11 @@ class AudioEngine {
   public setVolume(vol: number) {
     this.volume = Math.max(0, Math.min(1, vol));
     saveStoredConfig(STORAGE_KEYS.VOLUME, this.volume);
+    const val = this.isMuted ? 0 : Math.pow(this.volume, 2);
+    if (this.isNativeDirectPlaying) {
+      NativeBridge.nativeSetVolume(val);
+    }
     if (this.masterGain && this.ctx) {
-      const val = this.isMuted ? 0 : Math.pow(this.volume, 2);
       this.masterGain.gain.setTargetAtTime(val, this.ctx.currentTime, 0.02);
     }
     this.notify();
@@ -1198,7 +1304,15 @@ class AudioEngine {
   // --- Real-time Telemetry & Metering ---
 
   public getSubExcursion(): number {
-    if (!this.subAnalyser || !this.isPlaying || !this.subConfig.enabled) return 0;
+    if (!this.isPlaying || !this.subConfig.enabled) return 0;
+    if (this.isNativeDirectPlaying) {
+      const m = NativeBridge.getNativeMeterTelemetry();
+      if (m) {
+        const subGainMultiplier = Math.pow(10, this.subConfig.gainDb / 40);
+        return Math.min(16, (m.subEnergy || 0) * 14 * subGainMultiplier);
+      }
+    }
+    if (!this.subAnalyser) return 0;
     const data = new Uint8Array(this.subAnalyser.frequencyBinCount);
     this.subAnalyser.getByteFrequencyData(data);
 
@@ -1214,7 +1328,21 @@ class AudioEngine {
   }
 
   public getStereoLevels(): { leftRms: number; rightRms: number; leftPeak: number; rightPeak: number } {
-    if (!this.leftAnalyser || !this.rightAnalyser || !this.isPlaying) {
+    if (!this.isPlaying) {
+      return { leftRms: 0, rightRms: 0, leftPeak: 0, rightPeak: 0 };
+    }
+    if (this.isNativeDirectPlaying) {
+      const m = NativeBridge.getNativeMeterTelemetry();
+      if (m) {
+        return {
+          leftRms: Math.min(1, m.leftRms || 0),
+          rightRms: Math.min(1, m.rightRms || 0),
+          leftPeak: Math.min(1.2, m.leftPeak || 0),
+          rightPeak: Math.min(1.2, m.rightPeak || 0),
+        };
+      }
+    }
+    if (!this.leftAnalyser || !this.rightAnalyser) {
       return { leftRms: 0, rightRms: 0, leftPeak: 0, rightPeak: 0 };
     }
 
@@ -1249,6 +1377,18 @@ class AudioEngine {
   }
 
   public getFrequencyData(array: Uint8Array<ArrayBuffer>): void {
+    if (this.isNativeDirectPlaying && this.isPlaying) {
+      const m = NativeBridge.getNativeMeterTelemetry();
+      if (m && Array.isArray(m.spectrum) && m.spectrum.length > 0) {
+        const len = array.length;
+        const specLen = m.spectrum.length;
+        for (let i = 0; i < len; i++) {
+          const idx = Math.min(specLen - 1, Math.floor((i / len) * specLen));
+          array[i] = Math.min(255, Math.max(0, Math.round(m.spectrum[idx])));
+        }
+        return;
+      }
+    }
     if (this.masterAnalyser) {
       this.masterAnalyser.getByteFrequencyData(array);
     }
@@ -1266,7 +1406,25 @@ class AudioEngine {
   }
 
   public getHardwareSampleRate(): number {
+    if (this.isNativeDirectPlaying && this.nativeDirectState?.sampleRate) {
+      return this.nativeDirectState.sampleRate;
+    }
     return this.ctx ? this.ctx.sampleRate : 48000;
+  }
+
+  public getNativeDirectStatus(): NativePlaybackState | null {
+    return this.nativeDirectState;
+  }
+
+  public getContextDiagnostics(): { sampleRate: number; baseLatency: number; outputLatency: number } {
+    return {
+      sampleRate: this.ctx ? this.ctx.sampleRate : 48000,
+      baseLatency: this.ctx && 'baseLatency' in this.ctx ? this.ctx.baseLatency || 0 : 0,
+      outputLatency:
+        this.ctx && 'outputLatency' in this.ctx
+          ? (this.ctx as AudioContext & { outputLatency?: number }).outputLatency || 0
+          : 0,
+    };
   }
 
   public setBluetoothCodec(codec: BluetoothCodec) {
@@ -1335,6 +1493,7 @@ class AudioEngine {
     this.setDacConfig({
       hardwareBypassEnabled: enabled,
     });
+    NativeBridge.nativeSetRoutingPreference(this.dacConfig.usbDacMode ? 'usbdac' : 'bluetooth', enabled);
     this.notify();
   }
 
@@ -1344,6 +1503,10 @@ class AudioEngine {
       hardwareBypassEnabled: enabled || this.dacConfig.hardwareBypassEnabled,
       bitPerfectTransfer: enabled,
     });
+    NativeBridge.nativeSetRoutingPreference(
+      enabled ? 'usbdac' : 'bluetooth',
+      enabled || this.dacConfig.hardwareBypassEnabled
+    );
     this.notify();
   }
 
@@ -1354,6 +1517,7 @@ class AudioEngine {
       hardwareBypassEnabled: true,
       bitPerfectTransfer: true,
     });
+    NativeBridge.nativeSetRoutingPreference('usbdac', true);
     this.notify();
   }
 

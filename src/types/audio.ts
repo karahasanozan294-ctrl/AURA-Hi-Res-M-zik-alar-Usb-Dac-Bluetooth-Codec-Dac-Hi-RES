@@ -39,6 +39,7 @@ export interface AudioTrack {
   sourceType: 'demo' | 'file';
   file?: File;
   objectUrl?: string;
+  nativePath?: string; // Absolute device storage path for native Android AudioTrack Direct Bypass
   buffer?: AudioBuffer;
   coverColor?: string;
   coverUrl?: string; // Album cover image (base64 data URL, blob URL, or embedded ID3 art)

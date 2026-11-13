@@ -27,9 +27,16 @@ import {
   Moon,
   Clock,
   Disc3,
+  Cpu,
+  Bell,
+  HardDrive,
+  Smartphone,
+  RefreshCw,
+  FolderSearch,
 } from 'lucide-react';
 import {
   AppTheme,
+  AudioTrack,
   BluetoothCodec,
   BluetoothCodecConfig,
   DacConfig,
@@ -41,7 +48,13 @@ import {
   ThemeId,
   UsbDacDevice,
 } from '../types/audio';
-import { EQ_PRESETS } from '../audio/audioEngine';
+import { audioEngine, EQ_PRESETS } from '../audio/audioEngine';
+import {
+  AudioHardwareInfo,
+  NativeBridge,
+  NativePermissionStatus,
+} from '../utils/nativeBridge';
+import { MusicDatabase } from '../utils/musicDatabase';
 
 export const APP_THEMES: AppTheme[] = [
   {
@@ -110,6 +123,7 @@ export type SettingsTabId =
   | 'subwoofer'
   | 'dynamicbass'
   | 'output'
+  | 'hardware'
   | 'equalizer'
   | 'transitions'
   | 'sleeptimer'
@@ -133,6 +147,7 @@ interface SettingsModalProps {
   onToggleUsbDacMode: (enabled: boolean) => void;
   onSelectUsbDevice: (device: UsbDacDevice) => void;
   hardwareSampleRate: number;
+  audioDiagnostics?: { sampleRate: number; baseLatency: number; outputLatency: number };
   transitionConfig: PlaybackTransitionConfig;
   onTransitionConfigChange: (updates: Partial<PlaybackTransitionConfig>) => void;
   eqBands?: EqualizerBand[];
@@ -150,6 +165,8 @@ interface SettingsModalProps {
   onExtendSleepTimer?: (additionalMinutes: number) => void;
   onUpdateSleepTimerOptions?: (options: Partial<SleepTimerConfig>) => void;
   onTriggerPowerSavingNow?: () => void;
+  onOpenMusicScanner?: () => void;
+  onInternalTracksAdded?: (newTracks: AudioTrack[]) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -169,6 +186,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleUsbDacMode,
   onSelectUsbDevice,
   hardwareSampleRate,
+  audioDiagnostics,
   transitionConfig,
   onTransitionConfigChange,
   eqBands = [],
@@ -186,11 +204,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onExtendSleepTimer,
   onUpdateSleepTimerOptions,
   onTriggerPowerSavingNow,
+  onOpenMusicScanner,
+  onInternalTracksAdded,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [selectedDurationMins, setSelectedDurationMins] = useState<number>(() => {
     return sleepTimerConfig?.durationMinutes || 30;
   });
+
+  // Audio Hardware & Android Permissions state
+  const [hardwareInfo, setHardwareInfo] = useState<AudioHardwareInfo | null>(null);
+  const [isLoadingHw, setIsLoadingHw] = useState(false);
+  const [permissionStatus, setPermissionStatus] = useState<NativePermissionStatus>(() =>
+    NativeBridge.getPermissionStatus()
+  );
+  const [hwStatusMessage, setHwStatusMessage] = useState<string | null>(null);
+  const [isScanningInternalFromSettings, setIsScanningInternalFromSettings] = useState(false);
+
+  const refreshHardwareAndPermissions = async () => {
+    setIsLoadingHw(true);
+    try {
+      const perms = NativeBridge.getPermissionStatus();
+      setPermissionStatus(perms);
+      const info = await NativeBridge.getAudioHardwareInfo(
+        audioDiagnostics?.sampleRate || hardwareSampleRate,
+        audioDiagnostics?.baseLatency
+      );
+      setHardwareInfo(info);
+    } catch (e) {
+      console.warn('Hardware inspection failed:', e);
+    } finally {
+      setIsLoadingHw(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'hardware') {
+      refreshHardwareAndPermissions();
+    }
+  }, [isOpen, activeTab, hardwareSampleRate]);
 
   useEffect(() => {
     if (isOpen && initialTab) {
@@ -241,6 +293,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCopiedShare(true);
       setTimeout(() => setCopiedShare(false), 2500);
     } catch {}
+  };
+
+  const handleRequestNotifPermission = async () => {
+    const granted = await NativeBridge.requestNotificationPermission();
+    const updated = NativeBridge.getPermissionStatus();
+    setPermissionStatus(updated);
+    if (granted) {
+      NativeBridge.showPlaybackNotification(
+        'AuraSub Bildirim Testi',
+        'Hi-Res Ses Motoru Hazır',
+        `${hardwareInfo?.nativeSampleRateHz || hardwareSampleRate} Hz · 24-Bit`,
+        true
+      );
+      setHwStatusMessage('Bildirim izni verildi ve durum çubuğuna test bildirimi gönderildi.');
+    } else {
+      setHwStatusMessage(
+        'Bildirim izni henüz onaylanmadı. Telefon Ayarları > Uygulamalar > AuraSub bölümünden de kontrol edebilirsiniz.'
+      );
+    }
+  };
+
+  const handleRequestStorageAndScan = async () => {
+    if (!NativeBridge.isNativeApk()) {
+      onClose();
+      if (onOpenMusicScanner) onOpenMusicScanner();
+      return;
+    }
+
+    setIsScanningInternalFromSettings(true);
+    setHwStatusMessage(null);
+    const result = await NativeBridge.scanInternalStorageMusic();
+    setIsScanningInternalFromSettings(false);
+    setPermissionStatus(NativeBridge.getPermissionStatus());
+
+    if (result.permissionDenied) {
+      setHwStatusMessage('Dahili depolama izni verilmediği için müzik taraması başlatılamadı.');
+      return;
+    }
+
+    if (result.tracks.length > 0) {
+      await MusicDatabase.saveTracks(result.tracks);
+      if (onInternalTracksAdded) {
+        onInternalTracksAdded(result.tracks);
+      }
+      setHwStatusMessage(
+        `Telefon dahili depolamasından ${result.tracks.length} şarkı ve ${result.matchedLyricsCount} adet .LRC söz dosyası kütüphaneye eklendi!`
+      );
+    } else {
+      setHwStatusMessage('Telefonun dahili depolamasında ses dosyası bulunamadı.');
+    }
   };
 
   if (!isOpen) return null;
@@ -365,6 +467,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <Radio className="w-3.5 h-3.5" />
             <span>Tüm Ses Çıkışları</span>
+          </button>
+
+          {/* TAB: PHONE AUDIO HARDWARE & PERMISSIONS */}
+          <button
+            onClick={() => setActiveTab('hardware')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'hardware'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-cyan-400/90 hover:text-cyan-300 hover:bg-neutral-900'
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5" />
+            <span>Ses Donanımı & İzinler</span>
           </button>
 
           {/* TAB: EQUALIZER */}
@@ -741,6 +856,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={route.id}
                         onClick={() => {
                           setAudioRouting(route.id as any);
+                          NativeBridge.nativeSetRoutingPreference(route.id as any, dacConfig.hardwareBypassEnabled);
                           if (route.id === 'usbdac') {
                             onToggleUsbDacMode(true);
                           }
@@ -891,6 +1007,393 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                       <div className="text-[10px] text-neutral-500 mt-1">{s.sublabel}</div>
                     </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 3B. TELEFON SES DONANIMI & İZİNLER PANELİ                */}
+          {/* ========================================================= */}
+          {activeTab === 'hardware' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* Top Device & Rescan Hero Card */}
+              <div className="bg-gradient-to-br from-[#17171a] via-[#121215] to-[#17171a] p-4 sm:p-5 rounded-2xl border border-cyan-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
+                    <Cpu className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-neutral-100 flex items-center gap-2">
+                      Telefon Ses Donanımı & Sistem İzinleri
+                    </h3>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      {hardwareInfo
+                        ? `${hardwareInfo.deviceManufacturer} ${hardwareInfo.deviceModel} · ${hardwareInfo.osVersion}`
+                        : 'Cihaz ses donanımı okunuyor...'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-[10px] font-mono px-2.5 py-1 rounded-full border font-bold ${
+                      hardwareInfo?.isNativeApk
+                        ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                    }`}
+                  >
+                    {hardwareInfo?.isNativeApk ? 'ANDROID APK NATIVE' : 'WEB AUDIO API'}
+                  </span>
+                  <button
+                    onClick={refreshHardwareAndPermissions}
+                    disabled={isLoadingHw}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold border border-neutral-700 transition-colors disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isLoadingHw ? 'animate-spin' : ''}`} />
+                    <span>Donanımı Tara</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Live Status Message Banner */}
+              {hwStatusMessage && (
+                <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-xl text-xs text-emerald-300 flex items-center gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>{hwStatusMessage}</span>
+                </div>
+              )}
+
+              {/* Live Native Direct AudioTrack Bypass, Bluetooth Codec & USB DAC Status */}
+              {(() => {
+                const nativeDirect = audioEngine.getNativeDirectStatus();
+                const bt = hardwareInfo?.activeBluetooth;
+                const usb = hardwareInfo?.activeUsbDac;
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Active Bluetooth Live Codec Card */}
+                    <div className="bg-[#17171a] p-4 rounded-2xl border border-blue-500/30 flex flex-col justify-between gap-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Radio className="w-4 h-4 text-blue-400" />
+                          <span className="text-xs font-bold text-neutral-100">
+                            Bluetooth Canlı Kodek & Aktarım
+                          </span>
+                        </div>
+                        <span
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold border ${
+                            bt?.connected
+                              ? 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                              : 'bg-neutral-900 text-neutral-500 border-neutral-800'
+                          }`}
+                        >
+                          {bt?.connected ? bt.codecName : 'BAĞLI DEĞİL'}
+                        </span>
+                      </div>
+
+                      {bt?.connected ? (
+                        <div className="text-[11px] font-mono text-neutral-300 bg-neutral-950 p-3 rounded-xl border border-neutral-800 flex flex-col gap-1">
+                          <div className="flex justify-between">
+                            <span className="text-neutral-500">Kulaklık:</span>
+                            <span className="text-neutral-100 font-bold truncate max-w-[180px]">{bt.deviceName}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-neutral-500">Aktif Kodek:</span>
+                            <span className="text-blue-400 font-bold">{bt.codecName}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-neutral-500">Çözünürlük:</span>
+                            <span className="text-cyan-400 font-bold">
+                              {(bt.sampleRateHz / 1000).toFixed(1)} kHz / {bt.bitsPerSample}-Bit
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-neutral-500">Bit Hızı:</span>
+                            <span className="text-amber-400">{bt.bitrateLabel}</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-neutral-400 leading-relaxed">
+                          Şu anda bağlı bir Bluetooth A2DP kulaklık yok. Bağlandığında telefonunuzun kullandığı gerçek LDAC / LHDC / aptX / AAC kodek ve bit hızı burada okunur.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Active USB DAC & Native Direct AudioTrack Bypass Card */}
+                    <div className="bg-[#17171a] p-4 rounded-2xl border border-emerald-500/30 flex flex-col justify-between gap-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Usb className="w-4 h-4 text-emerald-400" />
+                          <span className="text-xs font-bold text-neutral-100">
+                            USB DAC & Native Direct Bypass
+                          </span>
+                        </div>
+                        <span
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold border ${
+                            nativeDirect?.active && nativeDirect.isDirectBypassActive
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : usb?.connected
+                              ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                              : 'bg-neutral-900 text-neutral-400 border-neutral-800'
+                          }`}
+                        >
+                          {nativeDirect?.active && nativeDirect.isDirectBypassActive
+                            ? 'DIRECT BYPASS AKTİF'
+                            : usb?.connected
+                            ? 'USB DAC BAĞLI'
+                            : dacConfig.hardwareBypassEnabled
+                            ? 'BYPASS HAZIR'
+                            : 'STANDART MİKSER'}
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] font-mono text-neutral-300 bg-neutral-950 p-3 rounded-xl border border-neutral-800 flex flex-col gap-1">
+                        <div className="flex justify-between">
+                          <span className="text-neutral-500">USB OTG DAC:</span>
+                          <span className={usb?.connected ? 'text-emerald-400 font-bold' : 'text-neutral-400'}>
+                            {usb?.connected ? usb.deviceName : 'Bağlı USB DAC Yok'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-neutral-500">Aktif Çıkış Motoru:</span>
+                          <span className="text-amber-400 font-bold">
+                            {nativeDirect?.active
+                              ? `Native AudioTrack (${(nativeDirect.sampleRate / 1000).toFixed(1)}kHz / ${nativeDirect.pcmBits}-Bit)`
+                              : 'WebAudio 32-Bit DSP'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-neutral-500">Yönlendirme:</span>
+                          <span className="text-cyan-400 truncate max-w-[180px]">
+                            {nativeDirect?.activeDeviceName || (usb?.connected ? usb.deviceName : 'Otomatik Donanım Seçimi')}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Permissions & Quick Actions Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Notification Permission Card */}
+                <div className="bg-[#17171a] p-4 rounded-2xl border border-[#f2efeb]/15 flex flex-col justify-between gap-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-amber-400/10 border border-amber-400/30 flex items-center justify-center text-amber-400 shrink-0">
+                        <Bell className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-neutral-100">Bildirim & Kilit Ekranı İzni</div>
+                        <div className="text-[11px] text-neutral-400">
+                          Durum çubuğunda çalan müzik kontrolleri
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold border ${
+                        permissionStatus.notificationsGranted
+                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                          : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                      }`}
+                    >
+                      {permissionStatus.notificationsGranted ? 'İZİN VERİLDİ' : 'İZİN GEREKLİ'}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-neutral-400 leading-relaxed">
+                    Android 13+ cihazlarda bildirim çubuğunda müzik oynatıcının görünmesi için <code className="text-amber-300">POST_NOTIFICATIONS</code> çalışma zamanı izni gerekir.
+                  </p>
+
+                  <button
+                    onClick={handleRequestNotifPermission}
+                    className="w-full py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs flex items-center justify-center gap-2 transition-all"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    <span>Bildirim İzni İste & Test Bildirimi Gönder</span>
+                  </button>
+                </div>
+
+                {/* Internal Storage Permission & Scan Card */}
+                <div className="bg-[#17171a] p-4 rounded-2xl border border-[#f2efeb]/15 flex flex-col justify-between gap-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                        <HardDrive className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-neutral-100">Dahili Depolama Müzik Erişimi</div>
+                        <div className="text-[11px] text-neutral-400">
+                          Telefon hafızasındaki müzik & .LRC dosyaları
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold border ${
+                        permissionStatus.storageGranted
+                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                          : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                      }`}
+                    >
+                      {permissionStatus.storageGranted ? 'İZİN VERİLDİ' : 'İZİN GEREKLİ'}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-neutral-400 leading-relaxed">
+                    Telefonunuzdaki FLAC, MP3, WAV, M4A müzikleri ve eşleşen `.lrc` şarkı sözü dosyalarını dahili depolamadan otomatik okur.
+                  </p>
+
+                  <div className="flex gap-2">
+                    {NativeBridge.isNativeApk() && !permissionStatus.storageGranted && (
+                      <button
+                        onClick={async () => {
+                          await NativeBridge.requestStoragePermission();
+                          setPermissionStatus(NativeBridge.getPermissionStatus());
+                        }}
+                        className="px-3 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-bold text-xs border border-neutral-700"
+                      >
+                        İzin Ver
+                      </button>
+                    )}
+                    <button
+                      onClick={handleRequestStorageAndScan}
+                      disabled={isScanningInternalFromSettings}
+                      className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold text-xs flex items-center justify-center gap-2 transition-all disabled:opacity-50"
+                    >
+                      <FolderSearch className="w-3.5 h-3.5" />
+                      <span>
+                        {isScanningInternalFromSettings
+                          ? 'Dahili Hafıza Taranıyor...'
+                          : 'Dahili Depolamadan Müzik & .LRC Tara'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Hardware Telemetry Metrics Grid */}
+              <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-cyan-400" />
+                    Donanım DAC & AudioFlinger Teknik Ölçümleri
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {hardwareInfo?.supportsHiRes24Bit && (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-400/15 text-amber-400 border border-amber-400/30 font-bold">
+                        24-BIT HI-RES
+                      </span>
+                    )}
+                    {hardwareInfo?.supportsDirectUsbDac && (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-bold">
+                        USB DAC
+                      </span>
+                    )}
+                    {hardwareInfo?.supportsBluetoothLdac && (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-500/30 font-bold">
+                        BT A2DP / LDAC
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono">
+                  <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800">
+                    <span className="text-[10px] text-neutral-500 block">DOĞAL ÖRNEKLEME HIZI</span>
+                    <span className="text-sm sm:text-base font-bold text-cyan-400 mt-0.5 block">
+                      {hardwareInfo
+                        ? `${(hardwareInfo.nativeSampleRateHz / 1000).toFixed(1)} kHz`
+                        : `${(hardwareSampleRate / 1000).toFixed(1)} kHz`}
+                    </span>
+                    <span className="text-[10px] text-neutral-500">
+                      {hardwareInfo?.nativeSampleRateHz || hardwareSampleRate} Hz
+                    </span>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800">
+                    <span className="text-[10px] text-neutral-500 block">TAMPON (BUFFER) BOYUTU</span>
+                    <span className="text-sm sm:text-base font-bold text-amber-400 mt-0.5 block">
+                      {hardwareInfo ? `${hardwareInfo.framesPerBuffer} Frame` : '192 Frame'}
+                    </span>
+                    <span className="text-[10px] text-neutral-500">AudioManager Buffer</span>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800">
+                    <span className="text-[10px] text-neutral-500 block">DONANIM GECİKMESİ</span>
+                    <span className="text-sm sm:text-base font-bold text-emerald-400 mt-0.5 block">
+                      {hardwareInfo ? `${hardwareInfo.estimatedLatencyMs} ms` : '4.0 ms'}
+                    </span>
+                    <span className="text-[10px] text-neutral-500">Çıkış Pipeline Latency</span>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800">
+                    <span className="text-[10px] text-neutral-500 block">MAKSİMUM KANAL</span>
+                    <span className="text-sm sm:text-base font-bold text-purple-400 mt-0.5 block">
+                      {hardwareInfo ? `${hardwareInfo.maxChannels} Kanal` : '2 Kanal'}
+                    </span>
+                    <span className="text-[10px] text-neutral-500">Stereo / Multi-Ch</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Detected Output Hardware Devices List */}
+              <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
+                    <Smartphone className="w-4 h-4 text-amber-400" />
+                    Algılanan Ses Çıkış Aygıtları ({hardwareInfo?.outputDevices.length || 0})
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-2.5">
+                  {hardwareInfo?.outputDevices.map((dev, idx) => (
+                    <div
+                      key={`${dev.id}-${idx}`}
+                      className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex flex-col gap-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Speaker className="w-4 h-4 text-cyan-400 shrink-0" />
+                          <span className="text-xs font-bold text-neutral-100 truncate">{dev.name}</span>
+                        </div>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-neutral-900 text-amber-400 border border-neutral-800 shrink-0">
+                          {dev.type}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                        <span className="text-neutral-500">Desteklenen Hızlar:</span>
+                        {dev.sampleRates.length > 0 ? (
+                          dev.sampleRates.map((sr) => (
+                            <span
+                              key={sr}
+                              className="px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20"
+                            >
+                              {sr >= 1000 ? `${sr / 1000}kHz` : `${sr}Hz`}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-neutral-400">Standart (48kHz)</span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                        <span className="text-neutral-500">Ses Formatları:</span>
+                        {dev.encodings.length > 0 ? (
+                          dev.encodings.map((enc) => (
+                            <span
+                              key={enc}
+                              className="px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-300 border border-purple-500/20"
+                            >
+                              {enc}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-neutral-400">PCM 16/24-Bit</span>
+                        )}
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>

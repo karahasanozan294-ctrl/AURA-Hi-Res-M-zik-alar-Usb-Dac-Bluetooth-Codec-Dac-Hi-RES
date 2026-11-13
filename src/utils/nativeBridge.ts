@@ -1,0 +1,544 @@
+import { AudioFormat, AudioTrack, BitDepth } from '../types/audio';
+import { parseLrcLyrics } from './lyricsParser';
+import { normalizeSongKey } from './folderScanner';
+
+export interface AudioOutputDeviceInfo {
+  id: number | string;
+  name: string;
+  type: string;
+  sampleRates: number[];
+  encodings: string[];
+  channels: number[];
+  isActive?: boolean;
+}
+
+export interface ActiveBluetoothInfo {
+  connected: boolean;
+  deviceName: string;
+  codecName: string;
+  sampleRateHz: number;
+  bitsPerSample: number;
+  bitrateLabel: string;
+}
+
+export interface ActiveUsbDacInfo {
+  connected: boolean;
+  deviceName: string;
+  maxSampleRateHz: number;
+  maxBits: number;
+  isDirectRoutingActive: boolean;
+}
+
+export interface AudioHardwareInfo {
+  isNativeApk: boolean;
+  deviceManufacturer: string;
+  deviceModel: string;
+  osVersion: string;
+  nativeSampleRateHz: number;
+  framesPerBuffer: number;
+  estimatedLatencyMs: number;
+  maxChannels: number;
+  supportsHiRes24Bit: boolean;
+  supportsDirectUsbDac: boolean;
+  supportsBluetoothLdac: boolean;
+  activeBluetooth?: ActiveBluetoothInfo;
+  activeUsbDac?: ActiveUsbDacInfo;
+  outputDevices: AudioOutputDeviceInfo[];
+  rawNotes?: string;
+}
+
+export interface NativePermissionStatus {
+  isNativeApk: boolean;
+  notificationsGranted: boolean;
+  storageGranted: boolean;
+  notificationApiSupported: boolean;
+}
+
+export interface NativePlaybackState {
+  active: boolean;
+  isPlaying: boolean;
+  ended: boolean;
+  currentTime: number;
+  duration: number;
+  sampleRate: number;
+  channelCount: number;
+  pcmBits: number;
+  activeDeviceName: string;
+  activeDeviceType: string;
+  isDirectBypassActive: boolean;
+}
+
+export interface NativeMeterTelemetry {
+  leftRms: number;
+  rightRms: number;
+  leftPeak: number;
+  rightPeak: number;
+  subEnergy: number;
+  spectrum: number[];
+}
+
+interface AuraSubNativeInterface {
+  getPermissionStatus(): string;
+  requestAllPermissions(): void;
+  requestNotificationPermission(): void;
+  requestStoragePermission(): void;
+  getAudioHardwareInfo(): string;
+  scanInternalMusic(): string;
+  readLyricText(filePath: string): string;
+  showPlaybackNotification(title: string, artist: string, audioSpec: string, isPlaying: boolean): void;
+  hidePlaybackNotification(): void;
+  nativeLoadAndPlay?(filePath: string, preferUsb: boolean, preferBluetooth: boolean, bypassMixer: boolean): boolean;
+  nativePause?(): void;
+  nativeResume?(): void;
+  nativeSeek?(seconds: number): void;
+  nativeStop?(): void;
+  nativeSetVolume?(volume: number): void;
+  nativeSetRoutingPreference?(route: string, bypassMixer: boolean): void;
+  nativeGetPlaybackState?(): string;
+  getNativeMeterTelemetry?(): string;
+}
+
+declare global {
+  interface Window {
+    AuraSubNative?: AuraSubNativeInterface;
+    Capacitor?: {
+      isNativePlatform?: () => boolean;
+      convertFileSrc?: (filePath: string) => string;
+    };
+  }
+}
+
+function convertNativeFilePathToUrl(filePath: string): string {
+  if (!filePath) return '';
+  if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('content://')) {
+    return filePath;
+  }
+  if (window.Capacitor?.convertFileSrc) {
+    return window.Capacitor.convertFileSrc(filePath);
+  }
+  // Standard Capacitor Android WebViewLocalServer prefix
+  const clean = filePath.startsWith('/') ? filePath : `/${filePath}`;
+  return `https://localhost/_capacitor_file_${encodeURI(clean)}`;
+}
+
+function detectFormatFromPathOrMime(filePath: string, mime: string): AudioFormat {
+  const lower = (filePath || '').toLowerCase();
+  if (lower.endsWith('.flac') || mime.includes('flac')) return 'FLAC';
+  if (lower.endsWith('.alac')) return 'ALAC';
+  if (lower.endsWith('.wav') || mime.includes('wav')) return 'WAV';
+  if (lower.endsWith('.aac') || mime.includes('aac')) return 'AAC';
+  if (lower.endsWith('.ogg') || lower.endsWith('.oga') || lower.endsWith('.opus') || mime.includes('ogg')) return 'OGG';
+  if (lower.endsWith('.mp4') || lower.endsWith('.m4a') || mime.includes('mp4')) return 'MP4';
+  return 'MP3';
+}
+
+export const NativeBridge = {
+  isNativeApk(): boolean {
+    return typeof window !== 'undefined' && !!window.AuraSubNative;
+  },
+
+  getPermissionStatus(): NativePermissionStatus {
+    if (typeof window !== 'undefined' && window.AuraSubNative) {
+      try {
+        const parsed = JSON.parse(window.AuraSubNative.getPermissionStatus());
+        return {
+          isNativeApk: true,
+          notificationsGranted: !!parsed.notificationsGranted,
+          storageGranted: !!parsed.storageGranted,
+          notificationApiSupported: true,
+        };
+      } catch {}
+    }
+
+    const notifSupported = typeof window !== 'undefined' && 'Notification' in window;
+    const notifGranted = notifSupported && Notification.permission === 'granted';
+    return {
+      isNativeApk: false,
+      notificationsGranted: notifGranted,
+      storageGranted: true, // Browser uses explicit File/Folder picker
+      notificationApiSupported: notifSupported,
+    };
+  },
+
+  async requestNotificationPermission(): Promise<boolean> {
+    if (typeof window !== 'undefined' && window.AuraSubNative) {
+      try {
+        window.AuraSubNative.requestNotificationPermission();
+        // Give Android dialog time to settle
+        await new Promise((r) => setTimeout(r, 800));
+        return this.getPermissionStatus().notificationsGranted;
+      } catch {}
+    }
+
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      try {
+        const res = await Notification.requestPermission();
+        return res === 'granted';
+      } catch {}
+    }
+    return false;
+  },
+
+  async requestStoragePermission(): Promise<boolean> {
+    if (typeof window !== 'undefined' && window.AuraSubNative) {
+      try {
+        window.AuraSubNative.requestStoragePermission();
+        await new Promise((r) => setTimeout(r, 800));
+        return this.getPermissionStatus().storageGranted;
+      } catch {}
+    }
+    return true;
+  },
+
+  async requestAllPermissions(): Promise<NativePermissionStatus> {
+    if (typeof window !== 'undefined' && window.AuraSubNative) {
+      try {
+        window.AuraSubNative.requestAllPermissions();
+        await new Promise((r) => setTimeout(r, 1000));
+      } catch {}
+    } else if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+      try {
+        await Notification.requestPermission();
+      } catch {}
+    }
+    return this.getPermissionStatus();
+  },
+
+  showPlaybackNotification(title: string, artist: string, audioSpec: string, isPlaying: boolean): void {
+    if (typeof window === 'undefined') return;
+
+    if (window.AuraSubNative) {
+      try {
+        window.AuraSubNative.showPlaybackNotification(
+          title || 'AuraSub',
+          artist || 'Hi-Res Audio',
+          audioSpec || '24-Bit Lossless',
+          isPlaying
+        );
+        return;
+      } catch (e) {
+        console.warn('Native notification failed:', e);
+      }
+    }
+
+    // Web Notification fallback when granted
+    if ('Notification' in window && Notification.permission === 'granted' && isPlaying) {
+      try {
+        new Notification(`${title} — ${artist}`, {
+          body: `▶ Çalıyor · ${audioSpec}`,
+          icon: '/pwa-192x192.png',
+          tag: 'aurasub-now-playing',
+          silent: true,
+        });
+      } catch {}
+    }
+  },
+
+  hidePlaybackNotification(): void {
+    if (typeof window !== 'undefined' && window.AuraSubNative) {
+      try {
+        window.AuraSubNative.hidePlaybackNotification();
+      } catch {}
+    }
+  },
+
+  async getAudioHardwareInfo(ctxSampleRate?: number, ctxBaseLatency?: number): Promise<AudioHardwareInfo> {
+    // 1. Native Android APK Hardware Readout via AudioManager
+    if (typeof window !== 'undefined' && window.AuraSubNative) {
+      try {
+        const raw = window.AuraSubNative.getAudioHardwareInfo();
+        const data = JSON.parse(raw);
+        const devices: AudioOutputDeviceInfo[] = Array.isArray(data.outputDevices) ? data.outputDevices : [];
+
+        const supportsHiRes24 = devices.some(
+          (d) =>
+            d.encodings.some((e) => e.includes('24') || e.includes('32') || e.includes('FLOAT')) ||
+            d.sampleRates.some((r) => r >= 96000)
+        );
+        const supportsUsb = devices.some((d) => d.type.toLowerCase().includes('usb'));
+        const supportsBt = devices.some((d) => d.type.toLowerCase().includes('bluetooth'));
+
+        const sampleRate = data.nativeSampleRateHz || ctxSampleRate || 48000;
+        const frames = data.framesPerBuffer || 192;
+        const latencyMs = sampleRate > 0 ? Math.round((frames / sampleRate) * 1000 * 10) / 10 : 4.0;
+
+        return {
+          isNativeApk: true,
+          deviceManufacturer: data.manufacturer || 'Android',
+          deviceModel: data.model || 'Cihaz',
+          osVersion: `Android ${data.androidVersion || ''}`,
+          nativeSampleRateHz: sampleRate,
+          framesPerBuffer: frames,
+          estimatedLatencyMs: latencyMs,
+          maxChannels: data.maxChannels || 2,
+          supportsHiRes24Bit: supportsHiRes24 || sampleRate >= 48000,
+          supportsDirectUsbDac: supportsUsb || !!data.activeUsbDac?.connected,
+          supportsBluetoothLdac: supportsBt || !!data.activeBluetooth?.connected,
+          activeBluetooth: data.activeBluetooth || undefined,
+          activeUsbDac: data.activeUsbDac || undefined,
+          outputDevices: devices,
+        };
+      } catch (e) {
+        console.warn('Native hardware read error:', e);
+      }
+    }
+
+    // 2. Web / PWA Browser Audio Hardware Inspection fallback
+    const outputDevices: AudioOutputDeviceInfo[] = [];
+    try {
+      if (navigator.mediaDevices?.enumerateDevices) {
+        const mediaDevices = await navigator.mediaDevices.enumerateDevices();
+        const audioOutputs = mediaDevices.filter((d) => d.kind === 'audiooutput');
+        audioOutputs.forEach((d, idx) => {
+          const label = d.label || `Ses Çıkışı #${idx + 1}`;
+          const lower = label.toLowerCase();
+          const type = lower.includes('bluetooth')
+            ? 'Bluetooth A2DP'
+            : lower.includes('usb') || lower.includes('dac')
+            ? 'USB Audio DAC'
+            : lower.includes('headphone') || lower.includes('kulaklık')
+            ? 'Kablolu Kulaklık'
+            : 'Sistem Ses Çıkışı';
+
+          outputDevices.push({
+            id: d.deviceId || `web-${idx}`,
+            name: label,
+            type,
+            sampleRates: [44100, ctxSampleRate || 48000, 96000],
+            encodings: ['PCM 16-Bit', 'PCM 24-Bit / Float32 WebAudio'],
+            channels: [2],
+            isActive: d.deviceId === 'default' || idx === 0,
+          });
+        });
+      }
+    } catch {}
+
+    if (outputDevices.length === 0) {
+      outputDevices.push({
+        id: 'default',
+        name: 'Dahili Web Audio Donanım Çıkışı',
+        type: 'Sistem Hoparlörü / Kulaklık',
+        sampleRates: [44100, ctxSampleRate || 48000],
+        encodings: ['32-Bit Float DSP'],
+        channels: [2],
+        isActive: true,
+      });
+    }
+
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const isAndroid = /android/i.test(ua);
+    const sr = ctxSampleRate || 48000;
+    const lat = ctxBaseLatency ? Math.round(ctxBaseLatency * 1000 * 10) / 10 : Math.round((256 / sr) * 1000 * 10) / 10;
+
+    return {
+      isNativeApk: false,
+      deviceManufacturer: isAndroid ? 'Android Tarayıcı' : 'Web Platformu',
+      deviceModel: isAndroid ? 'Mobil Cihaz' : 'Masaüstü / Mobil',
+      osVersion: typeof navigator !== 'undefined' ? navigator.platform || 'Web' : 'Web',
+      nativeSampleRateHz: sr,
+      framesPerBuffer: Math.round((lat / 1000) * sr) || 256,
+      estimatedLatencyMs: lat,
+      maxChannels: 2,
+      supportsHiRes24Bit: true,
+      supportsDirectUsbDac: outputDevices.some((d) => d.type.includes('USB')),
+      supportsBluetoothLdac: outputDevices.some((d) => d.type.includes('Bluetooth')),
+      outputDevices,
+    };
+  },
+
+  async scanInternalStorageMusic(): Promise<{
+    tracks: AudioTrack[];
+    matchedLyricsCount: number;
+    permissionDenied: boolean;
+  }> {
+    if (typeof window === 'undefined' || !window.AuraSubNative) {
+      return { tracks: [], matchedLyricsCount: 0, permissionDenied: false };
+    }
+
+    const status = this.getPermissionStatus();
+    if (!status.storageGranted) {
+      const granted = await this.requestStoragePermission();
+      if (!granted) {
+        return { tracks: [], matchedLyricsCount: 0, permissionDenied: true };
+      }
+    }
+
+    try {
+      const rawJson = window.AuraSubNative.scanInternalMusic();
+      const parsed = JSON.parse(rawJson);
+      const audioItems: Array<{
+        id: string;
+        title: string;
+        artist: string;
+        album: string;
+        durationMs: number;
+        path: string;
+        mimeType: string;
+        sizeBytes: number;
+        albumId?: string;
+      }> = Array.isArray(parsed.audio) ? parsed.audio : [];
+
+      const lrcItems: Array<{
+        name: string;
+        path: string;
+      }> = Array.isArray(parsed.lyrics) ? parsed.lyrics : [];
+
+      // Index .lrc files by normalized stem and folder
+      const lrcMap = new Map<string, { name: string; path: string }>();
+      for (const lrc of lrcItems) {
+        const key = normalizeSongKey(lrc.name);
+        if (key) lrcMap.set(key, lrc);
+      }
+
+      const tracks: AudioTrack[] = [];
+      let matchedLyricsCount = 0;
+
+      for (const item of audioItems) {
+        const fileName = item.path.split('/').pop() || item.title || 'Bilinmeyen Parça';
+        const format = detectFormatFromPathOrMime(item.path, item.mimeType || '');
+        const durationSec = Math.max(1, Math.round((item.durationMs || 0) / 1000));
+        const bitrateKbps =
+          durationSec > 0 && item.sizeBytes > 0
+            ? Math.round((item.sizeBytes * 8) / durationSec / 1000)
+            : format === 'FLAC' || format === 'WAV' || format === 'ALAC'
+            ? 1050
+            : 320;
+        const bitDepth: BitDepth = format === 'FLAC' || format === 'WAV' || format === 'ALAC' ? '24' : '16';
+
+        // Match individual separate LRC file if present
+        const fileKey = normalizeSongKey(fileName);
+        const titleKey = normalizeSongKey(item.title);
+        const artistTitleKey = normalizeSongKey(`${item.artist} ${item.title}`);
+
+        let matchedLrc = lrcMap.get(fileKey) || lrcMap.get(titleKey) || lrcMap.get(artistTitleKey);
+        if (!matchedLrc && titleKey.length >= 3) {
+          for (const [k, candidate] of lrcMap.entries()) {
+            if (k.includes(titleKey) || titleKey.includes(k)) {
+              matchedLrc = candidate;
+              break;
+            }
+          }
+        }
+
+        let lyricsText: string | undefined;
+        let syncedLyrics = undefined;
+        let lrcFileName: string | undefined;
+
+        if (matchedLrc) {
+          try {
+            const text = window.AuraSubNative.readLyricText(matchedLrc.path);
+            if (text && text.trim().length > 0) {
+              lyricsText = text;
+              syncedLyrics = parseLrcLyrics(text);
+              lrcFileName = matchedLrc.name;
+              matchedLyricsCount++;
+            }
+          } catch {}
+        }
+
+        const coverUrl = item.albumId ? `content://media/external/audio/albumart/${item.albumId}` : undefined;
+
+        tracks.push({
+          id: `android-${item.id}-${fileName}`,
+          title: item.title || fileName.replace(/\.[^/.]+$/, ''),
+          artist: item.artist && item.artist !== '<unknown>' ? item.artist : 'Bilinmeyen Sanatçı',
+          album: item.album && item.album !== '<unknown>' ? item.album : 'Telefon Hafızası',
+          duration: durationSec,
+          format,
+          sampleRate: format === 'FLAC' || format === 'WAV' || format === 'ALAC' ? 96000 : 48000,
+          bitDepth,
+          bitrateKbps,
+          sourceType: 'file',
+          objectUrl: convertNativeFilePathToUrl(item.path),
+          nativePath: item.path,
+          coverUrl,
+          lyrics: lyricsText,
+          syncedLyrics,
+          lrcFileName,
+          hasSeparateLrc: !!lrcFileName,
+        });
+      }
+
+      return { tracks, matchedLyricsCount, permissionDenied: false };
+    } catch (e) {
+      console.error('scanInternalStorageMusic error:', e);
+      return { tracks: [], matchedLyricsCount: 0, permissionDenied: false };
+    }
+  },
+
+  nativeSupportsDirectAudioTrack(): boolean {
+    return typeof window !== 'undefined' && typeof window.AuraSubNative?.nativeLoadAndPlay === 'function';
+  },
+
+  nativeLoadAndPlay(
+    filePath: string,
+    preferUsb: boolean,
+    preferBluetooth: boolean,
+    bypassMixer: boolean
+  ): boolean {
+    if (typeof window !== 'undefined' && window.AuraSubNative?.nativeLoadAndPlay) {
+      try {
+        return !!window.AuraSubNative.nativeLoadAndPlay(filePath, preferUsb, preferBluetooth, bypassMixer);
+      } catch (e) {
+        console.warn('nativeLoadAndPlay failed:', e);
+      }
+    }
+    return false;
+  },
+
+  nativePause(): void {
+    try {
+      window?.AuraSubNative?.nativePause?.();
+    } catch {}
+  },
+
+  nativeResume(): void {
+    try {
+      window?.AuraSubNative?.nativeResume?.();
+    } catch {}
+  },
+
+  nativeSeek(seconds: number): void {
+    try {
+      window?.AuraSubNative?.nativeSeek?.(seconds);
+    } catch {}
+  },
+
+  nativeStop(): void {
+    try {
+      window?.AuraSubNative?.nativeStop?.();
+    } catch {}
+  },
+
+  nativeSetVolume(volume: number): void {
+    try {
+      window?.AuraSubNative?.nativeSetVolume?.(Math.max(0, Math.min(1, volume)));
+    } catch {}
+  },
+
+  nativeSetRoutingPreference(route: 'speaker' | 'headphones' | 'bluetooth' | 'usbdac', bypassMixer: boolean): void {
+    try {
+      window?.AuraSubNative?.nativeSetRoutingPreference?.(route, bypassMixer);
+    } catch {}
+  },
+
+  nativeGetPlaybackState(): NativePlaybackState | null {
+    if (typeof window !== 'undefined' && window.AuraSubNative?.nativeGetPlaybackState) {
+      try {
+        const raw = window.AuraSubNative.nativeGetPlaybackState();
+        return JSON.parse(raw) as NativePlaybackState;
+      } catch {}
+    }
+    return null;
+  },
+
+  getNativeMeterTelemetry(): NativeMeterTelemetry | null {
+    if (typeof window !== 'undefined' && window.AuraSubNative?.getNativeMeterTelemetry) {
+      try {
+        const raw = window.AuraSubNative.getNativeMeterTelemetry();
+        return JSON.parse(raw) as NativeMeterTelemetry;
+      } catch {}
+    }
+    return null;
+  },
+};

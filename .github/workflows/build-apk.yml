@@ -43,7 +43,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Apply AuraSub Icons & Audio Permissions to Android
+      - name: Apply AuraSub Icons, Permissions & Native Android Bridge
         run: |
           for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
             dir="android/app/src/main/res/mipmap-$density"
@@ -53,10 +53,7 @@ jobs:
               cp public/pwa-512x512.png "$dir/ic_launcher_foreground.png"
             fi
           done
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ]; then
-            sed -i '0,/<application/{s|<application|<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <application|}' "$MANIFEST"
-          fi
+          node .github/scripts/inject-android-native.mjs
 
       - name: Build Direct-Install APK & Play Store AAB
         working-directory: android

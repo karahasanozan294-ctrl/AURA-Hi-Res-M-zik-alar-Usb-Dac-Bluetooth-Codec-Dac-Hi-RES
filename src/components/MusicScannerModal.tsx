@@ -18,6 +18,7 @@ import {
   Check,
   Search,
   AlertCircle,
+  Smartphone,
 } from 'lucide-react';
 import {
   processScannedFileList,
@@ -26,6 +27,7 @@ import {
 } from '../utils/folderScanner';
 import { batchEnrichTracksMetadata, searchOnlineMetadata } from '../utils/metadataFetcher';
 import { MusicDatabase } from '../utils/musicDatabase';
+import { NativeBridge } from '../utils/nativeBridge';
 import { AudioTrack } from '../types/audio';
 
 interface MusicScannerModalProps {
@@ -53,13 +55,63 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
   const [matchedLyricsCount, setMatchedLyricsCount] = useState(0);
   const [scanComplete, setScanComplete] = useState(false);
   const [scanMessage, setScanMessage] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [matchedDetails, setMatchedDetails] = useState<Array<{ trackTitle: string; lrcFileName: string }>>([]);
+  const isNativeApk = NativeBridge.isNativeApk();
 
   const folderInputRef = useRef<HTMLInputElement>(null);
   const multiFileInputRef = useRef<HTMLInputElement>(null);
   const lrcFileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
+
+  // 0. Direct Android Internal Storage Scan (MediaStore Audio + .LRC Lyrics)
+  const handleInternalStorageScan = async () => {
+    if (!NativeBridge.isNativeApk()) {
+      await handleNativeDirScan();
+      return;
+    }
+
+    setIsScanning(true);
+    setScanComplete(false);
+    setScanError(null);
+    setFoundCount(0);
+    setMatchedLyricsCount(0);
+    setScanMessage(null);
+    setCurrentStatusText('Telefonun dahili depolaması & müzik klasörleri taranıyor...');
+
+    try {
+      const result = await NativeBridge.scanInternalStorageMusic();
+      setIsScanning(false);
+
+      if (result.permissionDenied) {
+        setScanError(
+          'Dahili depolama izni verilmedi. Lütfen Android izin penceresinden "Müzik ve Ses" erişimine izin verip tekrar deneyin.'
+        );
+        return;
+      }
+
+      setScanComplete(true);
+      setFoundCount(result.tracks.length);
+      setMatchedLyricsCount(result.matchedLyricsCount);
+
+      if (result.tracks.length > 0) {
+        await MusicDatabase.saveTracks(result.tracks);
+        onTracksAdded(result.tracks);
+        setScanMessage(
+          `Telefon hafızasından ${result.tracks.length} müzik ve ${result.matchedLyricsCount} adet .LRC şarkı sözü dosyası otomatik okunup eklendi!`
+        );
+      } else {
+        setScanMessage(
+          'Telefonun dahili depolamasında yeni ses dosyası bulunamadı. Müzik dosyalarınızın Music veya Download klasöründe olduğundan emin olun.'
+        );
+      }
+    } catch (err) {
+      console.warn('Internal storage scan failed:', err);
+      setIsScanning(false);
+      setScanError('Dahili depolama taranırken beklenmeyen bir hata oluştu.');
+    }
+  };
 
   // 1. Scan Directory via modern File System Access API (Music + Lyrics + Covers)
   const handleNativeDirScan = async () => {
@@ -209,7 +261,8 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
         }
         setScanMessage(`"${track.title}" için 1000x1000 24-bit albüm kapağı bulundu ve eklendi!`);
       } else {
-        alert(`"${track.title}" için internette uygun albüm kapağı bulunamadı.`);
+        setScanComplete(true);
+        setScanMessage(`"${track.title}" için internette uygun albüm kapağı bulunamadı.`);
       }
     } catch (e) {
       console.warn('Single cover fetch error:', e);
@@ -273,6 +326,17 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
           </div>
         )}
 
+        {/* Error Banner */}
+        {scanError && !isScanning && (
+          <div className="bg-rose-500/10 border border-rose-500/30 p-3.5 rounded-2xl flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+            <div className="flex flex-col gap-1">
+              <div className="text-xs font-bold text-rose-300">İzin veya Tarama Uyarısı</div>
+              <div className="text-[11px] text-neutral-300 leading-relaxed">{scanError}</div>
+            </div>
+          </div>
+        )}
+
         {/* Success Message Banner */}
         {scanComplete && !isScanning && scanMessage && (
           <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-2xl flex items-start gap-3">
@@ -325,6 +389,25 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
 
         {/* Action Buttons Grid */}
         <div className="flex flex-col gap-2.5">
+          {/* Action 0: Native Android Internal Storage Auto-Scan */}
+          <button
+            onClick={handleInternalStorageScan}
+            disabled={isScanning}
+            className="flex items-center justify-between w-full py-3.5 px-4 bg-gradient-to-r from-emerald-500 to-amber-400 hover:brightness-110 text-neutral-950 font-extrabold rounded-xl text-xs transition-all shadow-lg shadow-emerald-500/15 active:scale-98 disabled:opacity-50"
+          >
+            <div className="flex items-center gap-2.5 text-left">
+              <Smartphone className="w-4 h-4 shrink-0" />
+              <span>
+                {isNativeApk
+                  ? 'Telefonun Dahili Depolamasını Otomatik Tara (Müzik + .LRC)'
+                  : 'Telefon Hafızasından Müzik Klasörünü Seç & Otomatik Tara'}
+              </span>
+            </div>
+            <span className="text-[10px] font-mono bg-neutral-950/20 px-2 py-0.5 rounded shrink-0 ml-2">
+              {isNativeApk ? 'APK Tam Tarama' : 'Depolama'}
+            </span>
+          </button>
+
           {/* Action 1: Scan Music Folder (Audio + LRC + Covers) */}
           <button
             onClick={handleNativeDirScan}
