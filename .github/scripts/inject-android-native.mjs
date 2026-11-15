@@ -51,6 +51,7 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
@@ -70,12 +71,18 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -428,9 +435,49 @@ public class MainActivity extends BridgeActivity {
         lastSubBranchRms = subOn ? (float) Math.min(1.2, Math.sqrt(subSqSum / frameCount)) : 0f;
     }
 
+    private void setupSystemBarInsets() {
+        try {
+            WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+            applySystemBarTheme(false);
+            View rootView = findViewById(android.R.id.content);
+            if (rootView != null) {
+                ViewCompat.setOnApplyWindowInsetsListener(rootView, (v, windowInsets) -> {
+                    Insets insets = windowInsets.getInsets(
+                            WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                    );
+                    v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+                    return WindowInsetsCompat.CONSUMED;
+                });
+                ViewCompat.requestApplyInsets(rootView);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void applySystemBarTheme(final boolean isLight) {
+        try {
+            int barColor = Color.parseColor(isLight ? "#f3f4f6" : "#111113");
+            getWindow().setStatusBarColor(barColor);
+            getWindow().setNavigationBarColor(barColor);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                getWindow().setNavigationBarContrastEnforced(false);
+            }
+            View rootView = findViewById(android.R.id.content);
+            if (rootView != null) {
+                rootView.setBackgroundColor(barColor);
+            }
+            View decor = getWindow().getDecorView();
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), decor);
+            if (controller != null) {
+                controller.setAppearanceLightStatusBars(isLight);
+                controller.setAppearanceLightNavigationBars(isLight);
+            }
+        } catch (Exception ignored) {}
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setupSystemBarInsets();
         createNotificationChannel();
         initBluetoothProfileProxy();
         initMediaSessionAndReceiver();
@@ -1851,6 +1898,11 @@ public class MainActivity extends BridgeActivity {
                 if (!res.isEmpty()) return res;
             }
             return "";
+        }
+
+        @JavascriptInterface
+        public void setSystemBarTheme(final boolean isLight) {
+            runOnUiThread(() -> applySystemBarTheme(isLight));
         }
     }
 }

@@ -124,6 +124,7 @@ interface AuraSubNativeInterface {
   nativeSetDspConfig?(configJson: string): void;
   extractEmbeddedCoverDataUrl?(filePath: string): string;
   fetchOnlineCoverNative?(title: string, artist: string): string;
+  setSystemBarTheme?(isLight: boolean): void;
 }
 
 declare global {
@@ -645,5 +646,11 @@ export const NativeBridge = {
       }
     } catch {}
     return null;
+  },
+
+  setSystemBarTheme(isLight: boolean): void {
+    try {
+      window?.AuraSubNative?.setSystemBarTheme?.(isLight);
+    } catch {}
   },
 };

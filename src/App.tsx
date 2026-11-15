@@ -132,10 +132,11 @@ export default function App() {
   });
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Sync colorMode and theme attributes on <html> and browser theme-color meta tag
+  // Sync colorMode and theme attributes on <html>, Android native bars, and browser theme-color meta tag
   useEffect(() => {
     document.documentElement.setAttribute('data-color-mode', colorMode);
     document.documentElement.setAttribute('data-theme', currentTheme);
+    NativeBridge.setSystemBarTheme(colorMode === 'light');
     const metaThemeColor = document.querySelector('meta[name="theme-color"]');
     if (metaThemeColor) {
       metaThemeColor.setAttribute('content', colorMode === 'light' ? '#f3f4f6' : '#111113');
@@ -668,7 +669,7 @@ export default function App() {
       data-color-mode={colorMode}
       className={`bg-[#111113] text-[#f2efeb] dot-grid flex flex-col w-full max-w-full overflow-x-hidden transition-colors duration-300 relative ${
         activeView === 'player'
-          ? 'h-[100dvh] overflow-hidden pb-[54px] lg:h-auto lg:min-h-screen lg:overflow-visible lg:pb-24'
+          ? 'h-[100dvh] overflow-hidden pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:h-auto lg:min-h-screen lg:overflow-visible lg:pb-24'
           : 'min-h-screen pb-36'
       }`}
     >

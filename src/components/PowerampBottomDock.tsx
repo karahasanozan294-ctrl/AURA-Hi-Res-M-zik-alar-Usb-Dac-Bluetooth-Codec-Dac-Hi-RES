@@ -18,7 +18,7 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
   return (
     <nav
       aria-label="Alt gezinti çubuğu"
-      className="fixed bottom-0 inset-x-0 z-40 bg-[#111113]/95 backdrop-blur-xl border-t border-white/10 px-2 py-0.5"
+      className="fixed bottom-0 inset-x-0 z-40 bg-[#111113]/95 backdrop-blur-xl border-t border-white/10 px-2 pt-0.5 pb-[calc(0.25rem+env(safe-area-inset-bottom))]"
     >
       <div className="max-w-lg mx-auto grid grid-cols-4 items-center">
         {/* 1. Kitaplık (Library) */}

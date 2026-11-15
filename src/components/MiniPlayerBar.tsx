@@ -34,7 +34,7 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = ({
     !currentTrack.coverUrl.startsWith('content://media/external/audio/albumart');
 
   return (
-    <div className="fixed bottom-[76px] inset-x-0 z-30 px-3 sm:px-6 pointer-events-none">
+    <div className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] inset-x-0 z-30 px-3 sm:px-6 pointer-events-none">
       <div
         onClick={onOpenPlayer}
         role="button"
