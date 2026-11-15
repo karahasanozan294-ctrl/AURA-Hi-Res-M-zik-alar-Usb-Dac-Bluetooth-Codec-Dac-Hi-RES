@@ -1118,10 +1118,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span className="text-neutral-500">Bit Hızı:</span>
                             <span className="text-amber-400">{bt.bitrateLabel}</span>
                           </div>
+                          <p className="text-[10px] font-sans text-neutral-400 mt-1.5 pt-1.5 border-t border-neutral-800/80 leading-relaxed">
+                            Bluetooth kodeği Android sistem ayarlarından (LDAC / 96 kHz / 24-32 Bit) seçilir; AuraSub dahili sesi 32-Bit Float AudioTrack hattıyla kayıpsız aktarır.
+                          </p>
                         </div>
                       ) : (
                         <p className="text-[11px] text-neutral-400 leading-relaxed">
-                          Şu anda bağlı bir Bluetooth A2DP kulaklık yok. Bağlandığında telefonunuzun kullandığı gerçek LDAC / LHDC / aptX / AAC kodek ve bit hızı burada okunur.
+                          Şu anda bağlı bir Bluetooth A2DP kulaklık yok. Bağlandığında telefonunuzun kullandığı gerçek LDAC / LHDC / aptX / AAC kodek ve 24/32-bit hızı burada okunur.
                         </p>
                       )}
                     </div>
@@ -1149,7 +1152,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : usb?.connected
                             ? 'USB DAC BAĞLI'
                             : dacConfig.hardwareBypassEnabled
-                            ? 'BYPASS HAZIR'
+                            ? 'BYPASS HAZIR (APK)'
                             : 'STANDART MİKSER'}
                         </span>
                       </div>
@@ -1165,7 +1168,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <span className="text-neutral-500">Aktif Çıkış Motoru:</span>
                           <span className="text-amber-400 font-bold">
                             {nativeDirect?.active
-                              ? `Native AudioTrack (${(nativeDirect.sampleRate / 1000).toFixed(1)}kHz / ${nativeDirect.pcmBits}-Bit)`
+                              ? `Native AudioTrack (${(nativeDirect.sampleRate / 1000).toFixed(1)}kHz / ${nativeDirect.pcmBits}-Bit${nativeDirect.pcmBits === 32 ? ' Float' : ''})`
                               : 'WebAudio 32-Bit DSP'}
                           </span>
                         </div>

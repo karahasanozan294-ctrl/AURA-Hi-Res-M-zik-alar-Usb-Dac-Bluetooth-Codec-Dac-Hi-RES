@@ -1112,6 +1112,73 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        private int convertPcmToFloat(byte[] src, int sizeBytes, int srcEncoding, byte[] dstFloat) {
+            if (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                System.arraycopy(src, 0, dstFloat, 0, sizeBytes);
+                return sizeBytes;
+            }
+            ByteBuffer dst = ByteBuffer.wrap(dstFloat).order(ByteOrder.LITTLE_ENDIAN);
+            if (srcEncoding == 21) { // AudioFormat.ENCODING_PCM_24BIT_PACKED
+                int samples = sizeBytes / 3;
+                for (int i = 0; i < samples; i++) {
+                    int off = i * 3;
+                    int val = (src[off] & 0xFF) | ((src[off + 1] & 0xFF) << 8) | (src[off + 2] << 16);
+                    dst.putFloat(val / 8388608.0f);
+                }
+                return samples * 4;
+            }
+            if (srcEncoding == 22) { // AudioFormat.ENCODING_PCM_32BIT
+                ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
+                int samples = sizeBytes / 4;
+                for (int i = 0; i < samples; i++) {
+                    dst.putFloat(sbb.getInt() / 2147483648.0f);
+                }
+                return samples * 4;
+            }
+            // Default: AudioFormat.ENCODING_PCM_16BIT
+            ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
+            int samples = sizeBytes / 2;
+            for (int i = 0; i < samples; i++) {
+                dst.putFloat(sbb.getShort() / 32768.0f);
+            }
+            return samples * 4;
+        }
+
+        private int convertPcmTo16Bit(byte[] src, int sizeBytes, int srcEncoding, byte[] dst16) {
+            if (srcEncoding == AudioFormat.ENCODING_PCM_16BIT) {
+                System.arraycopy(src, 0, dst16, 0, sizeBytes);
+                return sizeBytes;
+            }
+            ByteBuffer dst = ByteBuffer.wrap(dst16).order(ByteOrder.LITTLE_ENDIAN);
+            if (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
+                int samples = sizeBytes / 4;
+                for (int i = 0; i < samples; i++) {
+                    float f = Math.max(-1.0f, Math.min(1.0f, sbb.getFloat()));
+                    dst.putShort((short) Math.round(f * 32767.0f));
+                }
+                return samples * 2;
+            }
+            if (srcEncoding == 21) {
+                int samples = sizeBytes / 3;
+                for (int i = 0; i < samples; i++) {
+                    int off = i * 3;
+                    int s = (src[off + 1] & 0xFF) | (src[off + 2] << 8);
+                    dst.putShort((short) s);
+                }
+                return samples * 2;
+            }
+            if (srcEncoding == 22) {
+                ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
+                int samples = sizeBytes / 4;
+                for (int i = 0; i < samples; i++) {
+                    dst.putShort((short) (sbb.getInt() >> 16));
+                }
+                return samples * 2;
+            }
+            return 0;
+        }
+
         @JavascriptInterface
         public boolean nativeLoadAndPlay(String filePath, boolean preferUsb, boolean preferBluetooth, boolean bypassMixer) {
             if (filePath == null || filePath.isEmpty() || !isStorageGranted()) return false;
@@ -1165,14 +1232,29 @@ public class MainActivity extends BridgeActivity {
                     nativeDurationSec = durUs / 1_000_000.0;
 
                     codec = MediaCodec.createDecoderByType(mime);
-                    codec.configure(format, null, null, 0);
+                    boolean configuredFloat = false;
+                    if (Build.VERSION.SDK_INT >= 24 && bypassMixer) {
+                        try {
+                            format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT);
+                            codec.configure(format, null, null, 0);
+                            configuredFloat = true;
+                        } catch (Exception ignored) {
+                            try { codec.release(); } catch (Exception ignored2) {}
+                            codec = MediaCodec.createDecoderByType(mime);
+                        }
+                    }
+                    if (!configuredFloat) {
+                        codec.configure(format, null, null, 0);
+                    }
                     codec.start();
 
-                    int pcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+                    int codecPcmEncoding = configuredFloat ? AudioFormat.ENCODING_PCM_FLOAT : AudioFormat.ENCODING_PCM_16BIT;
+                    int trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
                     MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                     boolean inputDone = false;
                     boolean outputDone = false;
                     byte[] tempBuf = new byte[65536];
+                    byte[] dspWorkBuf = new byte[131072];
 
                     while (!stopRequested && !outputDone) {
                         if (nativePaused) {
@@ -1224,7 +1306,9 @@ public class MainActivity extends BridgeActivity {
                                 ch = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
                             }
                             if (Build.VERSION.SDK_INT >= 24 && outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
-                                pcmEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING);
+                                codecPcmEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING);
+                            } else {
+                                codecPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
                             }
                             if (track != null) {
                                 try { track.stop(); track.release(); } catch (Exception ignored) {}
@@ -1233,32 +1317,86 @@ public class MainActivity extends BridgeActivity {
                             }
                         } else if (outIdx >= 0) {
                             if (track == null) {
+                                try {
+                                    MediaFormat curFmt = codec.getOutputFormat();
+                                    if (curFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                                        sr = curFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                                    }
+                                    if (curFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                                        ch = curFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                                    }
+                                    if (Build.VERSION.SDK_INT >= 24 && curFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                                        codecPcmEncoding = curFmt.getInteger(MediaFormat.KEY_PCM_ENCODING);
+                                    } else {
+                                        codecPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+                                    }
+                                } catch (Exception ignored) {}
                                 nativeSampleRate = sr;
                                 nativeChannels = Math.max(1, Math.min(2, ch));
-                                nativePcmBits = pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT ? 32 : 16;
                                 int channelMask = nativeChannels == 1
                                         ? AudioFormat.CHANNEL_OUT_MONO
                                         : AudioFormat.CHANNEL_OUT_STEREO;
-                                int minBuf = AudioTrack.getMinBufferSize(sr, channelMask, pcmEncoding);
-                                int bufSize = Math.max(minBuf * 2, 16384);
 
                                 AudioAttributes attrs = new AudioAttributes.Builder()
                                         .setUsage(AudioAttributes.USAGE_MEDIA)
                                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                                         .build();
-                                AudioFormat af = new AudioFormat.Builder()
-                                        .setSampleRate(sr)
-                                        .setChannelMask(channelMask)
-                                        .setEncoding(pcmEncoding)
-                                        .build();
 
-                                track = new AudioTrack(
-                                        attrs,
-                                        af,
-                                        bufSize,
-                                        AudioTrack.MODE_STREAM,
-                                        AudioManager.AUDIO_SESSION_ID_GENERATE
-                                );
+                                // Prefer 32-Bit Float AudioTrack when Bypass is active or source is Hi-Res (24/32-bit)
+                                boolean wantFloatTrack = bypassMixer
+                                        || codecPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
+                                        || codecPcmEncoding == 21
+                                        || codecPcmEncoding == 22;
+
+                                trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+                                if (wantFloatTrack && Build.VERSION.SDK_INT >= 21) {
+                                    int floatMinBuf = AudioTrack.getMinBufferSize(sr, channelMask, AudioFormat.ENCODING_PCM_FLOAT);
+                                    if (floatMinBuf > 0) {
+                                        try {
+                                            AudioFormat floatAf = new AudioFormat.Builder()
+                                                    .setSampleRate(sr)
+                                                    .setChannelMask(channelMask)
+                                                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                                                    .build();
+                                            track = new AudioTrack(
+                                                    attrs,
+                                                    floatAf,
+                                                    Math.max(floatMinBuf * 2, 32768),
+                                                    AudioTrack.MODE_STREAM,
+                                                    AudioManager.AUDIO_SESSION_ID_GENERATE
+                                            );
+                                            if (track.getState() == AudioTrack.STATE_INITIALIZED) {
+                                                trackPcmEncoding = AudioFormat.ENCODING_PCM_FLOAT;
+                                            } else {
+                                                try { track.release(); } catch (Exception ignored) {}
+                                                track = null;
+                                            }
+                                        } catch (Exception ignored) {
+                                            track = null;
+                                        }
+                                    }
+                                }
+
+                                if (track == null) {
+                                    trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+                                    int minBuf = AudioTrack.getMinBufferSize(sr, channelMask, trackPcmEncoding);
+                                    int bufSize = Math.max(minBuf * 2, 16384);
+                                    AudioFormat af = new AudioFormat.Builder()
+                                            .setSampleRate(sr)
+                                            .setChannelMask(channelMask)
+                                            .setEncoding(trackPcmEncoding)
+                                            .build();
+                                    track = new AudioTrack(
+                                            attrs,
+                                            af,
+                                            bufSize,
+                                            AudioTrack.MODE_STREAM,
+                                            AudioManager.AUDIO_SESSION_ID_GENERATE
+                                    );
+                                }
+
+                                nativePcmBits = (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT || trackPcmEncoding == 22)
+                                        ? 32 : (trackPcmEncoding == 21 ? 24 : 16);
                                 currentAudioTrack = track;
 
                                 AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -1286,10 +1424,24 @@ public class MainActivity extends BridgeActivity {
                                     tempBuf = new byte[info.size];
                                 }
                                 outBuf.get(tempBuf, 0, info.size);
-                                processPcmWithDsp(tempBuf, info.size, ch, pcmEncoding, sr);
-                                updatePcmTelemetry(tempBuf, info.size, ch, pcmEncoding);
-                                ByteBuffer writeBuf = ByteBuffer.wrap(tempBuf, 0, info.size);
-                                track.write(writeBuf, info.size, AudioTrack.WRITE_BLOCKING);
+
+                                int neededWorkBytes = trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
+                                        ? Math.max(info.size * 2, (info.size / 2) * 4)
+                                        : info.size;
+                                if (dspWorkBuf.length < neededWorkBytes) {
+                                    dspWorkBuf = new byte[neededWorkBytes];
+                                }
+
+                                int workSize = trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
+                                        ? convertPcmToFloat(tempBuf, info.size, codecPcmEncoding, dspWorkBuf)
+                                        : convertPcmTo16Bit(tempBuf, info.size, codecPcmEncoding, dspWorkBuf);
+
+                                if (workSize > 0) {
+                                    processPcmWithDsp(dspWorkBuf, workSize, ch, trackPcmEncoding, sr);
+                                    updatePcmTelemetry(dspWorkBuf, workSize, ch, trackPcmEncoding);
+                                    ByteBuffer writeBuf = ByteBuffer.wrap(dspWorkBuf, 0, workSize);
+                                    track.write(writeBuf, workSize, AudioTrack.WRITE_BLOCKING);
+                                }
                                 nativeCurrentTimeSec = info.presentationTimeUs / 1_000_000.0;
                             }
 
@@ -1518,6 +1670,10 @@ public class MainActivity extends BridgeActivity {
                     result.put("outputDevices", devicesArr);
                 } else {
                     result.put("outputDevices", new JSONArray());
+                }
+
+                if (mBluetoothA2dp == null) {
+                    initBluetoothProfileProxy();
                 }
 
                 // Enrich Bluetooth Info with live negotiated A2DP codec via reflection if available
