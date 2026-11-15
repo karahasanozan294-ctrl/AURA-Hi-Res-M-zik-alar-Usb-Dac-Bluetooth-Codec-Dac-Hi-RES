@@ -96,7 +96,6 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
       setMatchedLyricsCount(result.matchedLyricsCount);
 
       if (result.tracks.length > 0) {
-        await MusicDatabase.saveTracks(result.tracks);
         onTracksAdded(result.tracks);
         setScanMessage(
           `Telefon hafızasından ${result.tracks.length} müzik ve ${result.matchedLyricsCount} adet .LRC şarkı sözü dosyası otomatik okunup eklendi!`

@@ -21,6 +21,7 @@ interface StoredTrackRecord {
   fileBlob?: Blob;
   fileName?: string;
   nativePath?: string;
+  contentUri?: string;
   objectUrl?: string;
   coverColor?: string;
   coverUrl?: string;
@@ -70,19 +71,21 @@ export class MusicDatabase {
 
       const existingRaw = localStorage.getItem(NATIVE_BACKUP_KEY);
       const existingList: StoredTrackRecord[] = existingRaw ? JSON.parse(existingRaw) : [];
-      const byId = new Map<string, StoredTrackRecord>();
+      const byPathOrId = new Map<string, StoredTrackRecord>();
       for (const item of existingList) {
-        if (item?.id) byId.set(item.id, item);
+        const key = (item?.nativePath || item?.id || '').toLowerCase();
+        if (key) byPathOrId.set(key, item);
       }
 
       for (const track of nativeTracks) {
-        // Keep HTTP cover URLs in localStorage backup; skip huge inline base64 blobs to stay well within quota
+        const key = (track.nativePath || track.id).toLowerCase();
+        const prev = byPathOrId.get(key);
         const safeCover =
           track.coverUrl && !track.coverUrl.startsWith('data:image/')
             ? track.coverUrl
-            : byId.get(track.id)?.coverUrl;
+            : prev?.coverUrl;
 
-        byId.set(track.id, {
+        byPathOrId.set(key, {
           id: track.id,
           title: track.title,
           artist: track.artist,
@@ -93,6 +96,7 @@ export class MusicDatabase {
           bitDepth: track.bitDepth,
           bitrateKbps: track.bitrateKbps,
           nativePath: track.nativePath,
+          contentUri: track.contentUri || prev?.contentUri,
           coverColor: track.coverColor,
           coverUrl: safeCover,
           lrcFileName: track.lrcFileName,
@@ -100,7 +104,7 @@ export class MusicDatabase {
         });
       }
 
-      localStorage.setItem(NATIVE_BACKUP_KEY, JSON.stringify(Array.from(byId.values())));
+      localStorage.setItem(NATIVE_BACKUP_KEY, JSON.stringify(Array.from(byPathOrId.values())));
     } catch (e) {
       console.warn('Could not sync native library backup:', e);
     }
@@ -147,6 +151,7 @@ export class MusicDatabase {
             fileBlob: track.file,
             fileName: track.file?.name || track.nativePath?.split('/').pop(),
             nativePath: track.nativePath,
+            contentUri: track.contentUri,
             objectUrl: track.nativePath ? undefined : track.objectUrl,
             coverColor: track.coverColor,
             coverUrl: track.coverUrl,
@@ -258,6 +263,7 @@ export class MusicDatabase {
       sourceType: 'file',
       file,
       nativePath: r.nativePath,
+      contentUri: r.contentUri,
       objectUrl,
       coverColor: r.coverColor || '#d97706',
       coverUrl: r.coverUrl,

@@ -552,18 +552,54 @@ export default function App() {
 
   const handleTracksScanned = async (scannedTracks: AudioTrack[]) => {
     if (scannedTracks.length === 0) return;
-    await MusicDatabase.saveTracks(scannedTracks);
-    setTracks((prev) => {
-      const byId = new Map<string, AudioTrack>();
-      for (const t of scannedTracks) byId.set(t.id, t);
-      for (const t of prev) {
-        if (!byId.has(t.id)) byId.set(t.id, t);
+
+    const keyFor = (t: AudioTrack) => (t.nativePath || t.contentUri || t.id).toLowerCase();
+    const mergedMap = new Map<string, AudioTrack>();
+    for (const existing of tracks) {
+      mergedMap.set(keyFor(existing), existing);
+    }
+
+    const nextList: AudioTrack[] = [];
+    const seenKeys = new Set<string>();
+
+    for (const incoming of scannedTracks) {
+      const k = keyFor(incoming);
+      if (seenKeys.has(k)) continue;
+      seenKeys.add(k);
+
+      const prevTrack = mergedMap.get(k);
+      if (prevTrack) {
+        nextList.push({
+          ...prevTrack,
+          ...incoming,
+          coverUrl: incoming.coverUrl || prevTrack.coverUrl,
+          lyrics: incoming.lyrics || prevTrack.lyrics,
+          syncedLyrics:
+            incoming.syncedLyrics && incoming.syncedLyrics.length > 0
+              ? incoming.syncedLyrics
+              : prevTrack.syncedLyrics,
+          lrcFileName: incoming.lrcFileName || prevTrack.lrcFileName,
+          hasSeparateLrc: incoming.hasSeparateLrc || prevTrack.hasSeparateLrc,
+          duration: incoming.duration > 0 ? incoming.duration : prevTrack.duration,
+        });
+      } else {
+        nextList.push(incoming);
       }
-      const merged = Array.from(byId.values());
-      setSavedCount(merged.filter((t) => t.sourceType === 'file').length);
-      return merged;
-    });
-    handleSelectTrack(scannedTracks[0]);
+    }
+
+    for (const existing of tracks) {
+      const k = keyFor(existing);
+      if (!seenKeys.has(k)) {
+        seenKeys.add(k);
+        nextList.push(existing);
+      }
+    }
+
+    setTracks(nextList);
+    const fileTracks = nextList.filter((t) => t.sourceType === 'file');
+    setSavedCount(fileTracks.length);
+    await MusicDatabase.saveTracks(fileTracks.length > 0 ? fileTracks : scannedTracks);
+    handleSelectTrack(nextList[0] || scannedTracks[0]);
   };
 
   const handleClearLibrary = async () => {

@@ -493,7 +493,10 @@ class AudioEngine {
     }
 
     if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
+      await Promise.race([
+        this.ctx.resume().catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 120)),
+      ]);
     }
     return this.ctx;
   }
@@ -818,6 +821,12 @@ class AudioEngine {
             }
             return;
           }
+          if (!st.active && !st.isPlaying) {
+            this.nativeLoadedTrackId = '';
+            this.isPlaying = false;
+            this.notify();
+            return;
+          }
           this.notify();
         }
         return;
@@ -1058,8 +1067,7 @@ class AudioEngine {
       this.duration = this.currentBuffer.duration;
     } else if (
       NativeBridge.nativeSupportsDirectAudioTrack() &&
-      track.nativePath &&
-      (this.dacConfig.hardwareBypassEnabled || this.dacConfig.usbDacMode)
+      (track.nativePath || track.contentUri)
     ) {
       this.isBufferPlaying = false;
       this.currentBuffer = null;
@@ -1097,7 +1105,7 @@ class AudioEngine {
   public async play() {
     await this.initContext();
 
-    if (this.isNativeDirectPlaying && this.currentTrack?.nativePath) {
+    if (this.isNativeDirectPlaying && (this.currentTrack?.nativePath || this.currentTrack?.contentUri)) {
       if (this.nativeLoadedTrackId === this.currentTrack.id) {
         NativeBridge.nativeResume();
         this.isPlaying = true;
@@ -1108,10 +1116,11 @@ class AudioEngine {
 
       this.syncNativeDspConfig();
       const started = NativeBridge.nativeLoadAndPlay(
-        this.currentTrack.nativePath,
+        this.currentTrack.nativePath || '',
         this.dacConfig.usbDacMode,
         this.bluetoothConfig.isHardwareBypassed || this.bluetoothConfig.codec !== 'AAC',
-        this.dacConfig.hardwareBypassEnabled
+        this.dacConfig.hardwareBypassEnabled,
+        this.currentTrack.contentUri || ''
       );
 
       if (started) {
@@ -1127,8 +1136,9 @@ class AudioEngine {
       // Fallback cleanly to HTML audio element if native extractor declines the format
       this.isNativeDirectPlaying = false;
       const activeEl = this.activeAudioElement;
-      if (activeEl && this.currentTrack.objectUrl) {
-        activeEl.src = this.currentTrack.objectUrl;
+      const fallbackUrl = this.currentTrack.objectUrl || this.currentTrack.contentUri || '';
+      if (activeEl && fallbackUrl) {
+        activeEl.src = fallbackUrl;
         activeEl.load();
       }
     }

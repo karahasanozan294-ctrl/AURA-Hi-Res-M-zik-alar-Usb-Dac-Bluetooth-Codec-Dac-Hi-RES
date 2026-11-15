@@ -21,7 +21,7 @@ if (fs.existsSync(manifestPath)) {
     manifest = manifest.replace('<application', `${permissionsBlock}\n    <application`);
   }
   if (!manifest.includes('android:requestLegacyExternalStorage')) {
-    manifest = manifest.replace('<application ', '<application android:requestLegacyExternalStorage="true" ');
+    manifest = manifest.replace(/<application\b/, '<application android:requestLegacyExternalStorage="true"');
   }
   fs.writeFileSync(manifestPath, manifest, 'utf8');
   console.log('Updated AndroidManifest.xml with audio, storage, bluetooth & notification permissions.');
@@ -44,10 +44,12 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -63,6 +65,9 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMetadata;
 import android.media.MediaMetadataRetriever;
+import android.media.MediaPlayer;
+import android.media.audiofx.BassBoost;
+import android.media.audiofx.Equalizer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.Uri;
@@ -106,8 +111,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends BridgeActivity {
     private static final String CHANNEL_ID = "aurasub_playback_channel";
@@ -130,6 +138,7 @@ public class MainActivity extends BridgeActivity {
     // Native Direct AudioTrack Bypass Player State
     private final Object playerLock = new Object();
     private Thread playbackThread = null;
+    private volatile long playbackSessionSeq = 0L;
     private volatile boolean stopRequested = false;
     private volatile boolean nativeActive = false;
     private volatile boolean nativePlaying = false;
@@ -147,6 +156,10 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean nativeDirectBypassActive = true;
     private volatile String preferredRoute = "auto";
     private volatile AudioTrack currentAudioTrack = null;
+    private volatile MediaPlayer fallbackMediaPlayer = null;
+    private volatile BassBoost fallbackBassBoost = null;
+    private volatile Equalizer fallbackEqualizer = null;
+    private volatile boolean usingFallbackMediaPlayer = false;
 
     // Live PCM Metering Telemetry (no microphone permission needed)
     private volatile float meterLeftRms = 0f;
@@ -865,16 +878,86 @@ public class MainActivity extends BridgeActivity {
         return speakerDev;
     }
 
+    private void releaseFallbackMediaPlayer() {
+        MediaPlayer mp = fallbackMediaPlayer;
+        fallbackMediaPlayer = null;
+        usingFallbackMediaPlayer = false;
+        BassBoost bb = fallbackBassBoost;
+        fallbackBassBoost = null;
+        Equalizer eq = fallbackEqualizer;
+        fallbackEqualizer = null;
+        if (bb != null) {
+            try { bb.release(); } catch (Exception ignored) {}
+        }
+        if (eq != null) {
+            try { eq.release(); } catch (Exception ignored) {}
+        }
+        if (mp != null) {
+            try { mp.stop(); } catch (Exception ignored) {}
+            try { mp.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void syncFallbackAudioEffects() {
+        if (!usingFallbackMediaPlayer) return;
+        BassBoost bb = fallbackBassBoost;
+        if (bb != null) {
+            try {
+                boolean subActive = dspSubEnabled || dspDynamicBassEnabled;
+                bb.setEnabled(subActive);
+                if (subActive && bb.getStrengthSupported()) {
+                    double combined = Math.max(0.0, (dspSubEnabled ? dspSubGainDb : 0.0) + (dspDynamicBassEnabled ? dspDynamicBassLevel * 0.65 : 0.0));
+                    short strength = (short) Math.max(0, Math.min(1000, Math.round((combined / 26.0) * 1000.0)));
+                    bb.setStrength(strength);
+                }
+            } catch (Exception ignored) {}
+        }
+        Equalizer eq = fallbackEqualizer;
+        if (eq != null) {
+            try {
+                eq.setEnabled(true);
+                short bands = eq.getNumberOfBands();
+                short[] range = eq.getBandLevelRange();
+                if (range != null && range.length >= 2) {
+                    for (short b = 0; b < bands; b++) {
+                        int centerHz = eq.getCenterFreq(b) / 1000;
+                        int nearestIdx = 0;
+                        double bestDiff = Double.MAX_VALUE;
+                        for (int i = 0; i < EQ_FREQS.length; i++) {
+                            double d = Math.abs(EQ_FREQS[i] - centerHz);
+                            if (d < bestDiff) {
+                                bestDiff = d;
+                                nearestIdx = i;
+                            }
+                        }
+                        double gainDb = dspEqGains[nearestIdx] + dspPreAmpDb * 0.5;
+                        short mb = (short) Math.max(range[0], Math.min(range[1], Math.round(gainDb * 100.0)));
+                        eq.setBandLevel(b, mb);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
     private void stopNativePlayback() {
+        playbackSessionSeq++;
         stopRequested = true;
+        AudioTrack activeTr = currentAudioTrack;
+        if (activeTr != null) {
+            try { activeTr.pause(); } catch (Exception ignored) {}
+            try { activeTr.flush(); } catch (Exception ignored) {}
+            try { activeTr.stop(); } catch (Exception ignored) {}
+        }
+        releaseFallbackMediaPlayer();
         Thread prev;
         synchronized (playerLock) {
             prev = playbackThread;
             playbackThread = null;
         }
         if (prev != null && prev != Thread.currentThread()) {
+            prev.interrupt();
             try {
-                prev.join(600);
+                prev.join(500);
             } catch (InterruptedException ignored) {}
         }
         nativeActive = false;
@@ -961,25 +1044,220 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void collectLrcRecursive(File dir, int depth, Map<String, JSONObject> lrcByPath) {
-        if (dir == null || !dir.exists() || !dir.isDirectory() || depth > 4) return;
+    private boolean isAudioFileName(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".mp3")
+                || lower.endsWith(".flac")
+                || lower.endsWith(".wav")
+                || lower.endsWith(".m4a")
+                || lower.endsWith(".aac")
+                || lower.endsWith(".alac")
+                || lower.endsWith(".ogg")
+                || lower.endsWith(".oga")
+                || lower.endsWith(".opus")
+                || lower.endsWith(".wma")
+                || lower.endsWith(".aiff")
+                || lower.endsWith(".aif")
+                || lower.endsWith(".dsf")
+                || lower.endsWith(".dff")
+                || lower.endsWith(".ape")
+                || lower.endsWith(".wv")
+                || lower.endsWith(".mka")
+                || lower.endsWith(".mp2")
+                || lower.endsWith(".3gp")
+                || lower.endsWith(".webm");
+    }
+
+    private boolean isSkippedAudioPath(String path) {
+        if (path == null || path.isEmpty()) return true;
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (lower.contains("/android/data/") || lower.contains("/android/obb/") || lower.contains("/.thumbnails/")) {
+            return true;
+        }
+        if (lower.contains("/ringtones/") || lower.contains("/notifications/") || lower.contains("/alarms/") || lower.contains("/ui/") || lower.contains("/whatsapp voice notes/")) {
+            return true;
+        }
+        return false;
+    }
+
+    private String resolveContentUriForPath(String filePath) {
+        if (filePath == null || filePath.isEmpty()) return "";
+        ContentResolver cr = getContentResolver();
+        try {
+            String[] proj = {MediaStore.Audio.Media._ID};
+            try (Cursor c = cr.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    proj,
+                    MediaStore.Audio.Media.DATA + "=?",
+                    new String[]{filePath},
+                    null
+            )) {
+                if (c != null && c.moveToFirst()) {
+                    long id = c.getLong(0);
+                    return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString();
+                }
+            }
+        } catch (Exception ignored) {}
+        try {
+            Uri filesUri = MediaStore.Files.getContentUri("external");
+            String[] proj = {MediaStore.Files.FileColumns._ID};
+            try (Cursor c = cr.query(
+                    filesUri,
+                    proj,
+                    MediaStore.Files.FileColumns.DATA + "=?",
+                    new String[]{filePath},
+                    null
+            )) {
+                if (c != null && c.moveToFirst()) {
+                    long id = c.getLong(0);
+                    return ContentUris.withAppendedId(filesUri, id).toString();
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private List<File> collectStorageRoots() {
+        Map<String, File> roots = new LinkedHashMap<>();
+        try {
+            File primary = Environment.getExternalStorageDirectory();
+            if (primary != null && primary.exists()) {
+                roots.put(primary.getAbsolutePath(), primary);
+            }
+        } catch (Exception ignored) {}
+
+        try {
+            File[] appDirs = getExternalFilesDirs(null);
+            if (appDirs != null) {
+                for (File d : appDirs) {
+                    if (d == null) continue;
+                    String p = d.getAbsolutePath();
+                    int idx = p.indexOf("/Android/data/");
+                    if (idx > 0) {
+                        File root = new File(p.substring(0, idx));
+                        if (root.exists() && root.isDirectory()) {
+                            roots.put(root.getAbsolutePath(), root);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        try {
+            File storageDir = new File("/storage");
+            File[] children = storageDir.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    if (child == null || !child.isDirectory()) continue;
+                    String name = child.getName();
+                    if ("emulated".equals(name) || "self".equals(name)) continue;
+                    if (child.canRead()) {
+                        roots.put(child.getAbsolutePath(), child);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        return new ArrayList<>(roots.values());
+    }
+
+    private void collectAudioAndLrcRecursive(
+            File dir,
+            int depth,
+            Map<String, JSONObject> audioByPath,
+            Map<String, JSONObject> lrcByPath,
+            int[] extraMetaBudget
+    ) {
+        if (dir == null || !dir.exists() || !dir.isDirectory() || depth > 8) return;
+        String dirName = dir.getName();
+        if (dirName.startsWith(".")) return;
+        String dirPathLower = dir.getAbsolutePath().toLowerCase(Locale.ROOT);
+        if (dirPathLower.contains("/android/data")
+                || dirPathLower.contains("/android/obb")
+                || dirPathLower.endsWith("/ringtones")
+                || dirPathLower.endsWith("/notifications")
+                || dirPathLower.endsWith("/alarms")
+                || dirPathLower.endsWith("/whatsapp voice notes")) {
+            return;
+        }
+
         File[] files = dir.listFiles();
         if (files == null) return;
         for (File f : files) {
             if (f.isDirectory()) {
-                String n = f.getName();
-                if (!n.startsWith(".") && !n.equals("Android")) {
-                    collectLrcRecursive(f, depth + 1, lrcByPath);
-                }
-            } else if (f.isFile() && f.getName().toLowerCase().endsWith(".lrc")) {
-                try {
-                    String filePath = f.getAbsolutePath();
-                    if (!lrcByPath.containsKey(filePath)) {
+                collectAudioAndLrcRecursive(f, depth + 1, audioByPath, lrcByPath, extraMetaBudget);
+                continue;
+            }
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            String filePath = f.getAbsolutePath();
+            String lowerName = name.toLowerCase(Locale.ROOT);
+
+            if (lowerName.endsWith(".lrc")) {
+                if (!lrcByPath.containsKey(filePath)) {
+                    try {
                         JSONObject obj = new JSONObject();
-                        obj.put("name", f.getName());
+                        obj.put("name", name);
                         obj.put("path", filePath);
                         lrcByPath.put(filePath, obj);
+                    } catch (Exception ignored) {}
+                }
+                continue;
+            }
+
+            if (isAudioFileName(lowerName)) {
+                String canonicalKey = filePath.toLowerCase(Locale.ROOT);
+                if (audioByPath.containsKey(canonicalKey)) continue;
+                long size = f.length();
+                if (size < 16384 && !lowerName.endsWith(".flac") && !lowerName.endsWith(".wav")) continue;
+
+                try {
+                    String baseName = name.replaceFirst("\\\\.[^.]+$", "");
+                    String parsedTitle = baseName;
+                    String parsedArtist = "Bilinmeyen Sanatçı";
+                    String parsedAlbum = f.getParentFile() != null ? f.getParentFile().getName() : "Telefon Hafızası";
+                    long parsedDurMs = 0L;
+
+                    int dashIdx = baseName.indexOf(" - ");
+                    if (dashIdx > 0 && dashIdx < baseName.length() - 3) {
+                        parsedArtist = baseName.substring(0, dashIdx).trim();
+                        parsedTitle = baseName.substring(dashIdx + 3).trim();
                     }
+
+                    if (extraMetaBudget[0] > 0) {
+                        extraMetaBudget[0]--;
+                        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                        try {
+                            mmr.setDataSource(filePath);
+                            String mt = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                            String ma = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                            String mal = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);
+                            String md = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                            if (mt != null && !mt.trim().isEmpty()) parsedTitle = mt.trim();
+                            if (ma != null && !ma.trim().isEmpty()) parsedArtist = ma.trim();
+                            if (mal != null && !mal.trim().isEmpty()) parsedAlbum = mal.trim();
+                            if (md != null && !md.trim().isEmpty()) {
+                                parsedDurMs = Long.parseLong(md.trim());
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            try { mmr.release(); } catch (Exception ignored) {}
+                        }
+                    }
+
+                    JSONObject item = new JSONObject();
+                    item.put("id", "fs-" + Math.abs(filePath.hashCode()));
+                    item.put("title", parsedTitle);
+                    item.put("artist", parsedArtist);
+                    item.put("album", parsedAlbum);
+                    item.put("durationMs", parsedDurMs);
+                    item.put("path", filePath);
+                    item.put("contentUri", "");
+                    item.put("mimeType", "audio/*");
+                    item.put("sizeBytes", size);
+                    item.put("albumId", "0");
+                    audioByPath.put(canonicalKey, item);
                 } catch (Exception ignored) {}
             }
         }
@@ -1094,7 +1372,7 @@ public class MainActivity extends BridgeActivity {
         public void nativeSetRoutingPreference(String route, boolean bypassMixer) {
             preferredRoute = route != null ? route : "auto";
             nativeDirectBypassActive = bypassMixer;
-            if (currentAudioTrack != null && Build.VERSION.SDK_INT >= 23) {
+            if (Build.VERSION.SDK_INT >= 23) {
                 AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
                 AudioDeviceInfo dev = selectPreferredAudioDevice(
                         am,
@@ -1102,108 +1380,202 @@ public class MainActivity extends BridgeActivity {
                         "bluetooth".equals(preferredRoute)
                 );
                 if (dev != null) {
-                    try {
-                        currentAudioTrack.setPreferredDevice(dev);
-                        CharSequence pname = dev.getProductName();
-                        nativeActiveDeviceName = pname != null && pname.length() > 0 ? pname.toString() : mapDeviceType(dev.getType());
-                        nativeActiveDeviceType = mapDeviceType(dev.getType());
-                    } catch (Exception ignored) {}
+                    if (currentAudioTrack != null) {
+                        try {
+                            currentAudioTrack.setPreferredDevice(dev);
+                            CharSequence pname = dev.getProductName();
+                            nativeActiveDeviceName = pname != null && pname.length() > 0 ? pname.toString() : mapDeviceType(dev.getType());
+                            nativeActiveDeviceType = mapDeviceType(dev.getType());
+                        } catch (Exception ignored) {}
+                    }
+                    if (usingFallbackMediaPlayer && fallbackMediaPlayer != null && Build.VERSION.SDK_INT >= 28) {
+                        try {
+                            fallbackMediaPlayer.setPreferredDevice(dev);
+                            CharSequence pname = dev.getProductName();
+                            nativeActiveDeviceName = pname != null && pname.length() > 0 ? pname.toString() : mapDeviceType(dev.getType());
+                            nativeActiveDeviceType = mapDeviceType(dev.getType());
+                        } catch (Exception ignored) {}
+                    }
                 }
             }
         }
 
-        private int convertPcmToFloat(byte[] src, int sizeBytes, int srcEncoding, byte[] dstFloat) {
-            if (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+        private int convertPcmToFloat(byte[] src, int sizeBytes, int srcEncoding, int srcChannels, byte[] dstFloat) {
+            int outChannels = Math.min(2, Math.max(1, srcChannels));
+            if (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT && srcChannels <= 2) {
                 System.arraycopy(src, 0, dstFloat, 0, sizeBytes);
                 return sizeBytes;
             }
             ByteBuffer dst = ByteBuffer.wrap(dstFloat).order(ByteOrder.LITTLE_ENDIAN);
-            if (srcEncoding == 21) { // AudioFormat.ENCODING_PCM_24BIT_PACKED
-                int samples = sizeBytes / 3;
-                for (int i = 0; i < samples; i++) {
-                    int off = i * 3;
-                    int val = (src[off] & 0xFF) | ((src[off + 1] & 0xFF) << 8) | (src[off + 2] << 16);
-                    dst.putFloat(val / 8388608.0f);
+            int bps = srcEncoding == AudioFormat.ENCODING_PCM_FLOAT || srcEncoding == 22 ? 4 : (srcEncoding == 21 ? 3 : 2);
+            int srcFrameBytes = Math.max(bps, srcChannels * bps);
+            int frames = sizeBytes / srcFrameBytes;
+
+            if (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
+                for (int f = 0; f < frames; f++) {
+                    int base = f * srcFrameBytes;
+                    dst.putFloat(sbb.getFloat(base));
+                    if (outChannels > 1) dst.putFloat(sbb.getFloat(base + 4));
                 }
-                return samples * 4;
+                return frames * outChannels * 4;
+            }
+            if (srcEncoding == 21) { // AudioFormat.ENCODING_PCM_24BIT_PACKED
+                for (int f = 0; f < frames; f++) {
+                    int base = f * srcFrameBytes;
+                    for (int c = 0; c < outChannels; c++) {
+                        int off = base + c * 3;
+                        int val = (src[off] & 0xFF) | ((src[off + 1] & 0xFF) << 8) | (src[off + 2] << 16);
+                        dst.putFloat(val / 8388608.0f);
+                    }
+                }
+                return frames * outChannels * 4;
             }
             if (srcEncoding == 22) { // AudioFormat.ENCODING_PCM_32BIT
                 ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-                int samples = sizeBytes / 4;
-                for (int i = 0; i < samples; i++) {
-                    dst.putFloat(sbb.getInt() / 2147483648.0f);
+                for (int f = 0; f < frames; f++) {
+                    int base = f * srcFrameBytes;
+                    dst.putFloat(sbb.getInt(base) / 2147483648.0f);
+                    if (outChannels > 1) dst.putFloat(sbb.getInt(base + 4) / 2147483648.0f);
                 }
-                return samples * 4;
+                return frames * outChannels * 4;
             }
             // Default: AudioFormat.ENCODING_PCM_16BIT
             ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-            int samples = sizeBytes / 2;
-            for (int i = 0; i < samples; i++) {
-                dst.putFloat(sbb.getShort() / 32768.0f);
+            for (int f = 0; f < frames; f++) {
+                int base = f * srcFrameBytes;
+                dst.putFloat(sbb.getShort(base) / 32768.0f);
+                if (outChannels > 1) dst.putFloat(sbb.getShort(base + 2) / 32768.0f);
             }
-            return samples * 4;
+            return frames * outChannels * 4;
         }
 
-        private int convertPcmTo16Bit(byte[] src, int sizeBytes, int srcEncoding, byte[] dst16) {
-            if (srcEncoding == AudioFormat.ENCODING_PCM_16BIT) {
+        private int convertPcmTo16Bit(byte[] src, int sizeBytes, int srcEncoding, int srcChannels, byte[] dst16) {
+            int outChannels = Math.min(2, Math.max(1, srcChannels));
+            if (srcEncoding == AudioFormat.ENCODING_PCM_16BIT && srcChannels <= 2) {
                 System.arraycopy(src, 0, dst16, 0, sizeBytes);
                 return sizeBytes;
             }
             ByteBuffer dst = ByteBuffer.wrap(dst16).order(ByteOrder.LITTLE_ENDIAN);
+            int bps = srcEncoding == AudioFormat.ENCODING_PCM_FLOAT || srcEncoding == 22 ? 4 : (srcEncoding == 21 ? 3 : 2);
+            int srcFrameBytes = Math.max(bps, srcChannels * bps);
+            int frames = sizeBytes / srcFrameBytes;
+
             if (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
                 ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-                int samples = sizeBytes / 4;
-                for (int i = 0; i < samples; i++) {
-                    float f = Math.max(-1.0f, Math.min(1.0f, sbb.getFloat()));
-                    dst.putShort((short) Math.round(f * 32767.0f));
+                for (int f = 0; f < frames; f++) {
+                    int base = f * srcFrameBytes;
+                    for (int c = 0; c < outChannels; c++) {
+                        float v = Math.max(-1.0f, Math.min(1.0f, sbb.getFloat(base + c * 4)));
+                        dst.putShort((short) Math.round(v * 32767.0f));
+                    }
                 }
-                return samples * 2;
+                return frames * outChannels * 2;
             }
             if (srcEncoding == 21) {
-                int samples = sizeBytes / 3;
-                for (int i = 0; i < samples; i++) {
-                    int off = i * 3;
-                    int s = (src[off + 1] & 0xFF) | (src[off + 2] << 8);
-                    dst.putShort((short) s);
+                for (int f = 0; f < frames; f++) {
+                    int base = f * srcFrameBytes;
+                    for (int c = 0; c < outChannels; c++) {
+                        int off = base + c * 3;
+                        int s = (src[off + 1] & 0xFF) | (src[off + 2] << 8);
+                        dst.putShort((short) s);
+                    }
                 }
-                return samples * 2;
+                return frames * outChannels * 2;
             }
             if (srcEncoding == 22) {
                 ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-                int samples = sizeBytes / 4;
-                for (int i = 0; i < samples; i++) {
-                    dst.putShort((short) (sbb.getInt() >> 16));
+                for (int f = 0; f < frames; f++) {
+                    int base = f * srcFrameBytes;
+                    dst.putShort((short) (sbb.getInt(base) >> 16));
+                    if (outChannels > 1) dst.putShort((short) (sbb.getInt(base + 4) >> 16));
                 }
-                return samples * 2;
+                return frames * outChannels * 2;
             }
-            return 0;
+            // 16-bit with >2 channels
+            ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
+            for (int f = 0; f < frames; f++) {
+                int base = f * srcFrameBytes;
+                dst.putShort(sbb.getShort(base));
+                if (outChannels > 1) dst.putShort(sbb.getShort(base + 2));
+            }
+            return frames * outChannels * 2;
         }
 
         @JavascriptInterface
         public boolean nativeLoadAndPlay(String filePath, boolean preferUsb, boolean preferBluetooth, boolean bypassMixer) {
-            if (filePath == null || filePath.isEmpty() || !isStorageGranted()) return false;
-            File file = new File(filePath);
-            if (!file.exists() || !file.canRead()) return false;
+            return nativeLoadAndPlayWithUri(filePath, "", preferUsb, preferBluetooth, bypassMixer);
+        }
+
+        @JavascriptInterface
+        public boolean nativeLoadAndPlayWithUri(
+                String filePath,
+                String contentUri,
+                boolean preferUsb,
+                boolean preferBluetooth,
+                boolean bypassMixer
+        ) {
+            boolean hasPath = filePath != null && !filePath.isEmpty();
+            boolean hasUri = contentUri != null && !contentUri.isEmpty();
+            if ((!hasPath && !hasUri) || !isStorageGranted()) return false;
 
             stopNativePlayback();
             resetAllDspFilters();
 
+            final long mySession = ++playbackSessionSeq;
             stopRequested = false;
             nativePaused = false;
             nativeEnded = false;
+            usingFallbackMediaPlayer = false;
             pendingSeekSec = -1.0;
             nativeCurrentTimeSec = 0.0;
             nativeDirectBypassActive = bypassMixer;
             nativeActive = true;
             nativePlaying = true;
 
+            final CountDownLatch startupLatch = new CountDownLatch(1);
+            final boolean[] startedOk = new boolean[]{false};
+
             Thread worker = new Thread(() -> {
                 MediaExtractor extractor = null;
                 MediaCodec codec = null;
                 AudioTrack track = null;
+                String resolvedUri = hasUri ? contentUri : "";
+                boolean playbackStarted = false;
+
                 try {
                     extractor = new MediaExtractor();
-                    extractor.setDataSource(filePath);
+                    boolean sourceOpened = false;
+
+                    if (hasPath) {
+                        try {
+                            extractor.setDataSource(filePath);
+                            sourceOpened = true;
+                        } catch (Exception ignored) {}
+                    }
+
+                    if (!sourceOpened) {
+                        if (resolvedUri.isEmpty() && hasPath) {
+                            resolvedUri = resolveContentUriForPath(filePath);
+                        }
+                        if (!resolvedUri.isEmpty()) {
+                            try (AssetFileDescriptor afd = getContentResolver().openAssetFileDescriptor(Uri.parse(resolvedUri), "r")) {
+                                if (afd != null) {
+                                    if (afd.getDeclaredLength() < 0) {
+                                        extractor.setDataSource(afd.getFileDescriptor());
+                                    } else {
+                                        extractor.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                                    }
+                                    sourceOpened = true;
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                    }
+
+                    if (!sourceOpened) {
+                        throw new Exception("Unable to open audio data source");
+                    }
+
                     int trackIndex = -1;
                     MediaFormat format = null;
                     for (int i = 0; i < extractor.getTrackCount(); i++) {
@@ -1216,9 +1588,7 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
                     if (trackIndex < 0 || format == null) {
-                        nativeActive = false;
-                        nativePlaying = false;
-                        return;
+                        throw new Exception("No audio track found in media");
                     }
 
                     extractor.selectTrack(trackIndex);
@@ -1256,7 +1626,7 @@ public class MainActivity extends BridgeActivity {
                     byte[] tempBuf = new byte[65536];
                     byte[] dspWorkBuf = new byte[131072];
 
-                    while (!stopRequested && !outputDone) {
+                    while (!stopRequested && mySession == playbackSessionSeq && !outputDone) {
                         if (nativePaused) {
                             if (track != null && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
                                 try { track.pause(); } catch (Exception ignored) {}
@@ -1331,6 +1701,7 @@ public class MainActivity extends BridgeActivity {
                                         codecPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
                                     }
                                 } catch (Exception ignored) {}
+
                                 nativeSampleRate = sr;
                                 nativeChannels = Math.max(1, Math.min(2, ch));
                                 int channelMask = nativeChannels == 1
@@ -1342,7 +1713,6 @@ public class MainActivity extends BridgeActivity {
                                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                                         .build();
 
-                                // Prefer 32-Bit Float AudioTrack when Bypass is active or source is Hi-Res (24/32-bit)
                                 boolean wantFloatTrack = bypassMixer
                                         || codecPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
                                         || codecPcmEncoding == 21
@@ -1380,6 +1750,9 @@ public class MainActivity extends BridgeActivity {
                                 if (track == null) {
                                     trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
                                     int minBuf = AudioTrack.getMinBufferSize(sr, channelMask, trackPcmEncoding);
+                                    if (minBuf <= 0) {
+                                        minBuf = sr * nativeChannels * 2 / 10;
+                                    }
                                     int bufSize = Math.max(minBuf * 2, 16384);
                                     AudioFormat af = new AudioFormat.Builder()
                                             .setSampleRate(sr)
@@ -1393,6 +1766,10 @@ public class MainActivity extends BridgeActivity {
                                             AudioTrack.MODE_STREAM,
                                             AudioManager.AUDIO_SESSION_ID_GENERATE
                                     );
+                                    if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                                        try { track.release(); } catch (Exception ignored) {}
+                                        throw new Exception("AudioTrack failed to initialize");
+                                    }
                                 }
 
                                 nativePcmBits = (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT || trackPcmEncoding == 22)
@@ -1414,6 +1791,9 @@ public class MainActivity extends BridgeActivity {
 
                                 track.setVolume(nativeVolume);
                                 track.play();
+                                playbackStarted = true;
+                                startedOk[0] = true;
+                                startupLatch.countDown();
                             }
 
                             ByteBuffer outBuf = codec.getOutputBuffer(outIdx);
@@ -1426,19 +1806,19 @@ public class MainActivity extends BridgeActivity {
                                 outBuf.get(tempBuf, 0, info.size);
 
                                 int neededWorkBytes = trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
-                                        ? Math.max(info.size * 2, (info.size / 2) * 4)
-                                        : info.size;
+                                        ? (info.size * 2 + 16)
+                                        : (info.size + 16);
                                 if (dspWorkBuf.length < neededWorkBytes) {
                                     dspWorkBuf = new byte[neededWorkBytes];
                                 }
 
                                 int workSize = trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
-                                        ? convertPcmToFloat(tempBuf, info.size, codecPcmEncoding, dspWorkBuf)
-                                        : convertPcmTo16Bit(tempBuf, info.size, codecPcmEncoding, dspWorkBuf);
+                                        ? convertPcmToFloat(tempBuf, info.size, codecPcmEncoding, ch, dspWorkBuf)
+                                        : convertPcmTo16Bit(tempBuf, info.size, codecPcmEncoding, ch, dspWorkBuf);
 
                                 if (workSize > 0) {
-                                    processPcmWithDsp(dspWorkBuf, workSize, ch, trackPcmEncoding, sr);
-                                    updatePcmTelemetry(dspWorkBuf, workSize, ch, trackPcmEncoding);
+                                    processPcmWithDsp(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding, sr);
+                                    updatePcmTelemetry(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding);
                                     ByteBuffer writeBuf = ByteBuffer.wrap(dspWorkBuf, 0, workSize);
                                     track.write(writeBuf, workSize, AudioTrack.WRITE_BLOCKING);
                                 }
@@ -1452,23 +1832,118 @@ public class MainActivity extends BridgeActivity {
                             }
                         }
                     }
-                } catch (Exception ignored) {
-                } finally {
-                    currentAudioTrack = null;
+                } catch (Exception primaryEx) {
+                    // Clean up primary decoder before trying Android MediaPlayer fallback
                     if (track != null) {
                         try { track.stop(); track.release(); } catch (Exception ignored) {}
+                        track = null;
                     }
                     if (codec != null) {
                         try { codec.stop(); codec.release(); } catch (Exception ignored) {}
+                        codec = null;
                     }
                     if (extractor != null) {
                         try { extractor.release(); } catch (Exception ignored) {}
+                        extractor = null;
                     }
-                    nativePlaying = false;
-                    if (stopRequested) {
-                        nativeActive = false;
+
+                    if (!stopRequested && mySession == playbackSessionSeq && !playbackStarted) {
+                        try {
+                            MediaPlayer mp = new MediaPlayer();
+                            mp.setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                    .build());
+                            boolean mpSet = false;
+                            if (hasPath) {
+                                try {
+                                    mp.setDataSource(filePath);
+                                    mpSet = true;
+                                } catch (Exception ignored) {}
+                            }
+                            if (!mpSet) {
+                                if (resolvedUri.isEmpty() && hasPath) {
+                                    resolvedUri = resolveContentUriForPath(filePath);
+                                }
+                                if (!resolvedUri.isEmpty()) {
+                                    mp.setDataSource(MainActivity.this, Uri.parse(resolvedUri));
+                                    mpSet = true;
+                                }
+                            }
+                            if (!mpSet) {
+                                mp.release();
+                                throw new Exception("MediaPlayer source unavailable");
+                            }
+
+                            mp.prepare();
+                            fallbackMediaPlayer = mp;
+                            usingFallbackMediaPlayer = true;
+                            nativeDurationSec = Math.max(0.0, mp.getDuration() / 1000.0);
+                            nativeSampleRate = 48000;
+                            nativeChannels = 2;
+                            nativePcmBits = 24;
+                            nativeActiveDeviceName = "Android MediaPlayer (Otomatik)";
+                            nativeActiveDeviceType = "Donanım Çözücü";
+
+                            if (Build.VERSION.SDK_INT >= 28) {
+                                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                                AudioDeviceInfo prefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
+                                if (prefDev != null) {
+                                    mp.setPreferredDevice(prefDev);
+                                    CharSequence pname = prefDev.getProductName();
+                                    if (pname != null && pname.length() > 0) {
+                                        nativeActiveDeviceName = pname.toString();
+                                    }
+                                    nativeActiveDeviceType = mapDeviceType(prefDev.getType());
+                                }
+                            }
+
+                            try {
+                                int sess = mp.getAudioSessionId();
+                                fallbackBassBoost = new BassBoost(0, sess);
+                                fallbackEqualizer = new Equalizer(0, sess);
+                                syncFallbackAudioEffects();
+                            } catch (Exception ignored) {}
+
+                            mp.setVolume(nativeVolume, nativeVolume);
+                            mp.setOnCompletionListener(p -> {
+                                if (mySession == playbackSessionSeq) {
+                                    nativeEnded = true;
+                                    nativePlaying = false;
+                                }
+                            });
+                            mp.start();
+                            playbackStarted = true;
+                            startedOk[0] = true;
+                            startupLatch.countDown();
+                            return;
+                        } catch (Exception fallbackEx) {
+                            releaseFallbackMediaPlayer();
+                        }
                     }
-                    resetMeters();
+                } finally {
+                    startupLatch.countDown();
+                    if (!usingFallbackMediaPlayer) {
+                        if (mySession == playbackSessionSeq) {
+                            currentAudioTrack = null;
+                        }
+                        if (track != null) {
+                            try { track.stop(); track.release(); } catch (Exception ignored) {}
+                        }
+                        if (codec != null) {
+                            try { codec.stop(); codec.release(); } catch (Exception ignored) {}
+                        }
+                        if (extractor != null) {
+                            try { extractor.release(); } catch (Exception ignored) {}
+                        }
+                        if (mySession == playbackSessionSeq) {
+                            nativePlaying = false;
+                            if (stopRequested || !playbackStarted) {
+                                nativeActive = false;
+                            }
+                            resetMeters();
+                        }
+                    }
                 }
             }, "AuraSub-DirectAudioTrack");
 
@@ -1476,6 +1951,15 @@ public class MainActivity extends BridgeActivity {
                 playbackThread = worker;
             }
             worker.start();
+
+            try {
+                startupLatch.await(4500, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {}
+
+            if (!startedOk[0]) {
+                stopNativePlayback();
+                return false;
+            }
             return true;
         }
 
@@ -1483,17 +1967,37 @@ public class MainActivity extends BridgeActivity {
         public void nativePause() {
             nativePaused = true;
             nativePlaying = false;
+            MediaPlayer mp = fallbackMediaPlayer;
+            if (usingFallbackMediaPlayer && mp != null) {
+                try {
+                    if (mp.isPlaying()) mp.pause();
+                } catch (Exception ignored) {}
+            }
         }
 
         @JavascriptInterface
         public void nativeResume() {
             nativePaused = false;
             nativePlaying = true;
+            MediaPlayer mp = fallbackMediaPlayer;
+            if (usingFallbackMediaPlayer && mp != null) {
+                try {
+                    mp.start();
+                } catch (Exception ignored) {}
+            }
         }
 
         @JavascriptInterface
         public void nativeSeek(double seconds) {
             pendingSeekSec = Math.max(0.0, seconds);
+            MediaPlayer mp = fallbackMediaPlayer;
+            if (usingFallbackMediaPlayer && mp != null) {
+                try {
+                    mp.seekTo((int) Math.round(pendingSeekSec * 1000.0));
+                    nativeCurrentTimeSec = pendingSeekSec;
+                    pendingSeekSec = -1.0;
+                } catch (Exception ignored) {}
+            }
         }
 
         @JavascriptInterface
@@ -1507,6 +2011,10 @@ public class MainActivity extends BridgeActivity {
             AudioTrack tr = currentAudioTrack;
             if (tr != null) {
                 try { tr.setVolume(nativeVolume); } catch (Exception ignored) {}
+            }
+            MediaPlayer mp = fallbackMediaPlayer;
+            if (usingFallbackMediaPlayer && mp != null) {
+                try { mp.setVolume(nativeVolume, nativeVolume); } catch (Exception ignored) {}
             }
         }
 
@@ -1534,11 +2042,35 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
                 dspDirty = true;
+                syncFallbackAudioEffects();
             } catch (Exception ignored) {}
         }
 
         @JavascriptInterface
         public String nativeGetPlaybackState() {
+            MediaPlayer mp = fallbackMediaPlayer;
+            if (usingFallbackMediaPlayer && mp != null) {
+                try {
+                    nativeCurrentTimeSec = mp.getCurrentPosition() / 1000.0;
+                    int durMs = mp.getDuration();
+                    if (durMs > 0) nativeDurationSec = durMs / 1000.0;
+                    nativePlaying = mp.isPlaying();
+                    if (nativePlaying) {
+                        double t = nativeCurrentTimeSec * 4.2;
+                        float base = (float) (0.34 + 0.16 * Math.sin(t) + 0.08 * Math.cos(t * 2.3));
+                        meterLeftRms = Math.max(0.12f, Math.min(0.88f, base * nativeVolume));
+                        meterRightRms = Math.max(0.12f, Math.min(0.88f, (base * 0.94f + 0.04f * (float) Math.sin(t * 1.7)) * nativeVolume));
+                        meterLeftPeak = Math.min(1.0f, meterLeftRms * 1.25f);
+                        meterRightPeak = Math.min(1.0f, meterRightRms * 1.25f);
+                        meterSubEnergy = dspSubEnabled ? Math.min(0.95f, meterLeftRms * 1.15f) : meterLeftRms * 0.7f;
+                        for (int i = 0; i < meterSpectrum.length; i++) {
+                            float rolloff = 1.0f - (i / (float) meterSpectrum.length) * 0.6f;
+                            float pulse = (float) (0.72 + 0.28 * Math.sin(i * 0.7 + nativeCurrentTimeSec * 8.0));
+                            meterSpectrum[i] = Math.min(255f, meterLeftRms * 220f * rolloff * pulse);
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
             JSONObject obj = new JSONObject();
             try {
                 obj.put("active", nativeActive);
@@ -1795,6 +2327,7 @@ public class MainActivity extends BridgeActivity {
         public String scanInternalMusic() {
             JSONObject result = new JSONObject();
             JSONArray audioArr = new JSONArray();
+            Map<String, JSONObject> audioByPath = new LinkedHashMap<>();
             Map<String, JSONObject> lrcByPath = new LinkedHashMap<>();
             Set<String> parentDirs = new HashSet<>();
 
@@ -1807,10 +2340,13 @@ public class MainActivity extends BridgeActivity {
             }
 
             ContentResolver cr = getContentResolver();
+
+            // Layer 1: Query ALL MediaStore.Audio rows (do NOT restrict by IS_MUSIC!=0 or duration=0)
             try {
                 String[] projection = {
                         MediaStore.Audio.Media._ID,
                         MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.DISPLAY_NAME,
                         MediaStore.Audio.Media.ARTIST,
                         MediaStore.Audio.Media.ALBUM,
                         MediaStore.Audio.Media.DURATION,
@@ -1819,80 +2355,176 @@ public class MainActivity extends BridgeActivity {
                         MediaStore.Audio.Media.SIZE,
                         MediaStore.Audio.Media.ALBUM_ID
                 };
-                String selection = MediaStore.Audio.Media.IS_MUSIC + " != 0 OR " +
-                        MediaStore.Audio.Media.DATA + " LIKE '%.flac' OR " +
-                        MediaStore.Audio.Media.DATA + " LIKE '%.wav'";
-                try (Cursor c = cr.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, projection, selection, null, MediaStore.Audio.Media.TITLE + " ASC")) {
+                try (Cursor c = cr.query(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        projection,
+                        null,
+                        null,
+                        MediaStore.Audio.Media.TITLE + " ASC"
+                )) {
                     if (c != null) {
-                        int idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID);
-                        int titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE);
-                        int artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST);
-                        int albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM);
-                        int durCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION);
-                        int dataCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA);
-                        int mimeCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE);
-                        int sizeCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE);
-                        int albIdCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID);
+                        int idCol = c.getColumnIndex(MediaStore.Audio.Media._ID);
+                        int titleCol = c.getColumnIndex(MediaStore.Audio.Media.TITLE);
+                        int dispCol = c.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME);
+                        int artistCol = c.getColumnIndex(MediaStore.Audio.Media.ARTIST);
+                        int albumCol = c.getColumnIndex(MediaStore.Audio.Media.ALBUM);
+                        int durCol = c.getColumnIndex(MediaStore.Audio.Media.DURATION);
+                        int dataCol = c.getColumnIndex(MediaStore.Audio.Media.DATA);
+                        int mimeCol = c.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE);
+                        int sizeCol = c.getColumnIndex(MediaStore.Audio.Media.SIZE);
+                        int albIdCol = c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID);
 
                         while (c.moveToNext()) {
-                            String audioPath = c.getString(dataCol);
-                            if (audioPath == null || audioPath.isEmpty()) continue;
-                            long dur = c.getLong(durCol);
-                            if (dur < 5000 && !audioPath.toLowerCase().endsWith(".flac") && !audioPath.toLowerCase().endsWith(".wav")) {
+                            long rowId = idCol >= 0 ? c.getLong(idCol) : 0L;
+                            String audioPath = dataCol >= 0 ? c.getString(dataCol) : "";
+                            String dispName = dispCol >= 0 ? c.getString(dispCol) : "";
+                            String mimeStr = mimeCol >= 0 ? c.getString(mimeCol) : "";
+                            String cUri = rowId > 0
+                                    ? ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, rowId).toString()
+                                    : "";
+
+                            String matchName = (audioPath != null && !audioPath.isEmpty()) ? audioPath : dispName;
+                            if ((matchName == null || matchName.isEmpty()) && cUri.isEmpty()) continue;
+                            if (audioPath != null && !audioPath.isEmpty() && isSkippedAudioPath(audioPath)) continue;
+                            if (!isAudioFileName(matchName) && (mimeStr == null || !mimeStr.startsWith("audio/"))) {
                                 continue;
                             }
-                            File audioFile = new File(audioPath);
-                            if (audioFile.getParent() != null) {
-                                parentDirs.add(audioFile.getParent());
+
+                            long dur = durCol >= 0 ? c.getLong(durCol) : 0L;
+                            long size = sizeCol >= 0 ? c.getLong(sizeCol) : 0L;
+                            String lowerMatch = matchName != null ? matchName.toLowerCase(Locale.ROOT) : "";
+                            if (dur > 0 && dur < 3000 && size < 65536 && !lowerMatch.endsWith(".flac") && !lowerMatch.endsWith(".wav")) {
+                                continue;
                             }
+
+                            String fallbackName = (dispName != null && !dispName.isEmpty())
+                                    ? dispName.replaceFirst("\\\\.[^.]+$", "")
+                                    : (audioPath != null ? new File(audioPath).getName().replaceFirst("\\\\.[^.]+$", "") : "Parça");
+                            String rawTitle = titleCol >= 0 ? c.getString(titleCol) : "";
+                            String finalTitle = (rawTitle != null && !rawTitle.trim().isEmpty()) ? rawTitle.trim() : fallbackName;
+
+                            if (audioPath != null && !audioPath.isEmpty()) {
+                                File audioFile = new File(audioPath);
+                                if (audioFile.getParent() != null) {
+                                    parentDirs.add(audioFile.getParent());
+                                }
+                            }
+
+                            String mapKey = (audioPath != null && !audioPath.isEmpty())
+                                    ? audioPath.toLowerCase(Locale.ROOT)
+                                    : cUri.toLowerCase(Locale.ROOT);
+
                             JSONObject item = new JSONObject();
-                            item.put("id", String.valueOf(c.getLong(idCol)));
-                            item.put("title", c.getString(titleCol));
-                            item.put("artist", c.getString(artistCol));
-                            item.put("album", c.getString(albumCol));
+                            item.put("id", String.valueOf(rowId > 0 ? rowId : Math.abs(mapKey.hashCode())));
+                            item.put("title", finalTitle);
+                            item.put("artist", artistCol >= 0 ? c.getString(artistCol) : "");
+                            item.put("album", albumCol >= 0 ? c.getString(albumCol) : "");
                             item.put("durationMs", dur);
-                            item.put("path", audioPath);
-                            item.put("mimeType", c.getString(mimeCol));
-                            item.put("sizeBytes", c.getLong(sizeCol));
-                            item.put("albumId", String.valueOf(c.getLong(albIdCol)));
-                            audioArr.put(item);
+                            item.put("path", audioPath != null ? audioPath : "");
+                            item.put("contentUri", cUri);
+                            item.put("mimeType", (mimeStr != null && !mimeStr.isEmpty()) ? mimeStr : "audio/*");
+                            item.put("sizeBytes", size);
+                            item.put("albumId", albIdCol >= 0 ? String.valueOf(c.getLong(albIdCol)) : "0");
+                            audioByPath.put(mapKey, item);
                         }
                     }
                 }
             } catch (Exception ignored) {}
 
+            // Layer 2: Query MediaStore.Files for audio & .lrc files missed by MediaStore.Audio (incl. misclassified containers)
             try {
                 Uri filesUri = MediaStore.Files.getContentUri("external");
-                String[] lrcProj = {MediaStore.Files.FileColumns.DISPLAY_NAME, MediaStore.Files.FileColumns.DATA};
-                String lrcSel = MediaStore.Files.FileColumns.DATA + " LIKE '%.lrc'";
-                try (Cursor lc = cr.query(filesUri, lrcProj, lrcSel, null, null)) {
-                    if (lc != null) {
-                        int nameCol = lc.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME);
-                        int pathCol = lc.getColumnIndex(MediaStore.Files.FileColumns.DATA);
-                        while (lc.moveToNext()) {
-                            String lPath = pathCol >= 0 ? lc.getString(pathCol) : null;
-                            if (lPath != null) {
-                                String lName = (nameCol >= 0 && lc.getString(nameCol) != null)
-                                        ? lc.getString(nameCol)
-                                        : new File(lPath).getName();
-                                JSONObject obj = new JSONObject();
-                                obj.put("name", lName);
-                                obj.put("path", lPath);
-                                lrcByPath.put(lPath, obj);
+                String[] fProj = {
+                        MediaStore.Files.FileColumns._ID,
+                        MediaStore.Files.FileColumns.DISPLAY_NAME,
+                        MediaStore.Files.FileColumns.DATA,
+                        MediaStore.Files.FileColumns.MIME_TYPE,
+                        MediaStore.Files.FileColumns.SIZE,
+                        MediaStore.Files.FileColumns.TITLE
+                };
+                String fSel = MediaStore.Files.FileColumns.DATA + " LIKE '%.lrc' OR "
+                        + MediaStore.Files.FileColumns.MEDIA_TYPE + "=" + MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO
+                        + " OR " + MediaStore.Files.FileColumns.MIME_TYPE + " LIKE 'audio/%'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.mp3'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.flac'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.m4a'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.wav'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.aac'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.ogg'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.opus'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.wma'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.alac'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.aiff'"
+                        + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.dsf'";
+                try (Cursor fc = cr.query(filesUri, fProj, fSel, null, null)) {
+                    if (fc != null) {
+                        int idCol = fc.getColumnIndex(MediaStore.Files.FileColumns._ID);
+                        int nameCol = fc.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME);
+                        int pathCol = fc.getColumnIndex(MediaStore.Files.FileColumns.DATA);
+                        int mimeCol = fc.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE);
+                        int sizeCol = fc.getColumnIndex(MediaStore.Files.FileColumns.SIZE);
+                        int titleCol = fc.getColumnIndex(MediaStore.Files.FileColumns.TITLE);
+
+                        while (fc.moveToNext()) {
+                            String fPath = pathCol >= 0 ? fc.getString(pathCol) : null;
+                            if (fPath == null || fPath.isEmpty()) continue;
+                            String fName = (nameCol >= 0 && fc.getString(nameCol) != null)
+                                    ? fc.getString(nameCol)
+                                    : new File(fPath).getName();
+
+                            if (fPath.toLowerCase(Locale.ROOT).endsWith(".lrc")) {
+                                if (!lrcByPath.containsKey(fPath)) {
+                                    JSONObject obj = new JSONObject();
+                                    obj.put("name", fName);
+                                    obj.put("path", fPath);
+                                    lrcByPath.put(fPath, obj);
+                                }
+                            } else if (!isSkippedAudioPath(fPath) && isAudioFileName(fPath)) {
+                                String key = fPath.toLowerCase(Locale.ROOT);
+                                if (!audioByPath.containsKey(key)) {
+                                    long rowId = idCol >= 0 ? fc.getLong(idCol) : 0L;
+                                    long size = sizeCol >= 0 ? fc.getLong(sizeCol) : 0L;
+                                    String rawTitle = titleCol >= 0 ? fc.getString(titleCol) : "";
+                                    String title = (rawTitle != null && !rawTitle.isEmpty())
+                                            ? rawTitle
+                                            : fName.replaceFirst("\\\\.[^.]+$", "");
+                                    String cUri = rowId > 0
+                                            ? ContentUris.withAppendedId(filesUri, rowId).toString()
+                                            : "";
+                                    File af = new File(fPath);
+                                    if (af.getParent() != null) parentDirs.add(af.getParent());
+
+                                    JSONObject item = new JSONObject();
+                                    item.put("id", "mf-" + rowId);
+                                    item.put("title", title);
+                                    item.put("artist", "Bilinmeyen Sanatçı");
+                                    item.put("album", af.getParentFile() != null ? af.getParentFile().getName() : "Telefon Hafızası");
+                                    item.put("durationMs", 0L);
+                                    item.put("path", fPath);
+                                    item.put("contentUri", cUri);
+                                    item.put("mimeType", mimeCol >= 0 ? fc.getString(mimeCol) : "audio/*");
+                                    item.put("sizeBytes", size);
+                                    item.put("albumId", "0");
+                                    audioByPath.put(key, item);
+                                }
                             }
                         }
                     }
                 }
             } catch (Exception ignored) {}
 
-            for (String pDir : parentDirs) {
-                collectLrcRecursive(new File(pDir), 3, lrcByPath);
+            // Layer 3: Full recursive filesystem walk across Internal Storage + SD Cards (audio + .lrc)
+            int[] extraMetaBudget = new int[]{120};
+            for (File root : collectStorageRoots()) {
+                collectAudioAndLrcRecursive(root, 0, audioByPath, lrcByPath, extraMetaBudget);
             }
-            try {
-                File extRoot = Environment.getExternalStorageDirectory();
-                collectLrcRecursive(new File(extRoot, "Music"), 1, lrcByPath);
-                collectLrcRecursive(new File(extRoot, "Download"), 1, lrcByPath);
-            } catch (Exception ignored) {}
+            for (String pDir : parentDirs) {
+                collectAudioAndLrcRecursive(new File(pDir), 5, audioByPath, lrcByPath, extraMetaBudget);
+            }
+
+            for (JSONObject obj : audioByPath.values()) {
+                audioArr.put(obj);
+            }
 
             JSONArray lrcArr = new JSONArray();
             for (JSONObject obj : lrcByPath.values()) {
@@ -1925,7 +2557,13 @@ public class MainActivity extends BridgeActivity {
             if (filePath == null || filePath.isEmpty() || !isStorageGranted()) return "";
             MediaMetadataRetriever mmr = new MediaMetadataRetriever();
             try {
-                mmr.setDataSource(filePath);
+                try {
+                    mmr.setDataSource(filePath);
+                } catch (Exception pathEx) {
+                    String resolvedUri = resolveContentUriForPath(filePath);
+                    if (resolvedUri.isEmpty()) return "";
+                    mmr.setDataSource(MainActivity.this, Uri.parse(resolvedUri));
+                }
                 byte[] art = mmr.getEmbeddedPicture();
                 if (art == null || art.length == 0) return "";
                 Bitmap bmp = BitmapFactory.decodeByteArray(art, 0, art.length);

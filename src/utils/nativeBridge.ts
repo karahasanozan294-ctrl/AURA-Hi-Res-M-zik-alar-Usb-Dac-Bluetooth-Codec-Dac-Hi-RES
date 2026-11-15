@@ -113,6 +113,13 @@ interface AuraSubNativeInterface {
   updatePlaybackPosition?(positionMs: number, durationMs: number, isPlaying: boolean): void;
   hidePlaybackNotification(): void;
   nativeLoadAndPlay?(filePath: string, preferUsb: boolean, preferBluetooth: boolean, bypassMixer: boolean): boolean;
+  nativeLoadAndPlayWithUri?(
+    filePath: string,
+    contentUri: string,
+    preferUsb: boolean,
+    preferBluetooth: boolean,
+    bypassMixer: boolean
+  ): boolean;
   nativePause?(): void;
   nativeResume?(): void;
   nativeSeek?(seconds: number): void;
@@ -147,7 +154,11 @@ export function convertNativeFilePathToUrl(filePath: string): string {
   }
   // Standard Capacitor Android WebViewLocalServer prefix
   const clean = filePath.startsWith('/') ? filePath : `/${filePath}`;
-  return `https://localhost/_capacitor_file_${encodeURI(clean)}`;
+  const encodedPath = clean
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  return `https://localhost/_capacitor_file_${encodedPath}`;
 }
 
 function detectFormatFromPathOrMime(filePath: string, mime: string): AudioFormat {
@@ -433,6 +444,7 @@ export const NativeBridge = {
         album: string;
         durationMs: number;
         path: string;
+        contentUri?: string;
         mimeType: string;
         sizeBytes: number;
         albumId?: string;
@@ -519,8 +531,9 @@ export const NativeBridge = {
           bitDepth,
           bitrateKbps,
           sourceType: 'file',
-          objectUrl: convertNativeFilePathToUrl(item.path),
+          objectUrl: convertNativeFilePathToUrl(item.path) || item.contentUri || '',
           nativePath: item.path,
+          contentUri: item.contentUri || undefined,
           coverUrl,
           lyrics: lyricsText,
           syncedLyrics,
@@ -537,18 +550,39 @@ export const NativeBridge = {
   },
 
   nativeSupportsDirectAudioTrack(): boolean {
-    return typeof window !== 'undefined' && typeof window.AuraSubNative?.nativeLoadAndPlay === 'function';
+    return (
+      typeof window !== 'undefined' &&
+      (typeof window.AuraSubNative?.nativeLoadAndPlayWithUri === 'function' ||
+        typeof window.AuraSubNative?.nativeLoadAndPlay === 'function')
+    );
   },
 
   nativeLoadAndPlay(
     filePath: string,
     preferUsb: boolean,
     preferBluetooth: boolean,
-    bypassMixer: boolean
+    bypassMixer: boolean,
+    contentUri = ''
   ): boolean {
-    if (typeof window !== 'undefined' && window.AuraSubNative?.nativeLoadAndPlay) {
+    if (typeof window !== 'undefined' && window.AuraSubNative) {
       try {
-        return !!window.AuraSubNative.nativeLoadAndPlay(filePath, preferUsb, preferBluetooth, bypassMixer);
+        if (typeof window.AuraSubNative.nativeLoadAndPlayWithUri === 'function') {
+          return !!window.AuraSubNative.nativeLoadAndPlayWithUri(
+            filePath || '',
+            contentUri || '',
+            preferUsb,
+            preferBluetooth,
+            bypassMixer
+          );
+        }
+        if (typeof window.AuraSubNative.nativeLoadAndPlay === 'function') {
+          return !!window.AuraSubNative.nativeLoadAndPlay(
+            filePath || '',
+            preferUsb,
+            preferBluetooth,
+            bypassMixer
+          );
+        }
       } catch (e) {
         console.warn('nativeLoadAndPlay failed:', e);
       }
