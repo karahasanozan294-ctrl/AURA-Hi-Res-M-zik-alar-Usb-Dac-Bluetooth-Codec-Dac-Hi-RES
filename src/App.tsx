@@ -666,7 +666,11 @@ export default function App() {
     <div
       data-theme={currentTheme}
       data-color-mode={colorMode}
-      className="min-h-screen bg-[#111113] text-[#f2efeb] dot-grid flex flex-col pb-24 w-full max-w-full overflow-x-hidden transition-colors duration-300 relative"
+      className={`bg-[#111113] text-[#f2efeb] dot-grid flex flex-col w-full max-w-full overflow-x-hidden transition-colors duration-300 relative ${
+        activeView === 'player'
+          ? 'h-[100dvh] overflow-hidden pb-[54px] lg:h-auto lg:min-h-screen lg:overflow-visible lg:pb-24'
+          : 'min-h-screen pb-36'
+      }`}
     >
       {/* Clean 3-Zone Header */}
       <Header
@@ -679,25 +683,36 @@ export default function App() {
         onToggleColorMode={handleToggleColorMode}
       />
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-3 sm:py-5 flex flex-col gap-5">
+      <main
+        className={`flex-1 min-h-0 max-w-6xl w-full mx-auto px-3 sm:px-6 flex flex-col ${
+          activeView === 'player'
+            ? 'py-1 lg:py-5 justify-center lg:justify-start lg:gap-5'
+            : 'py-3 sm:py-5 gap-5'
+        }`}
+      >
         {activeView === 'player' ? (
           <>
-            {/* Compact DAC / Audio Status Ribbon */}
-            <StreamTelemetry
-              currentTrack={currentTrack}
-              dacConfig={dacConfig}
-              subConfig={subConfig}
-              bluetoothConfig={bluetoothConfig}
-              transitionConfig={transitionConfig}
-              hardwareSampleRate={audioEngine.getHardwareSampleRate()}
-              limiterEnabled={limiterEnabled}
-              onOpenSettings={() => handleOpenSettingsWithTab('output')}
-            />
+            {/* Desktop DAC / Audio Status Ribbon */}
+            <div className="hidden lg:block">
+              <StreamTelemetry
+                currentTrack={currentTrack}
+                dacConfig={dacConfig}
+                subConfig={subConfig}
+                bluetoothConfig={bluetoothConfig}
+                transitionConfig={transitionConfig}
+                hardwareSampleRate={audioEngine.getHardwareSampleRate()}
+                limiterEnabled={limiterEnabled}
+                onOpenSettings={() => handleOpenSettingsWithTab('output')}
+              />
+            </div>
 
-            {/* Main Stage: Now Playing Player + Visualizers */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left / Center Primary Player Stage */}
-              <section id="player" className="lg:col-span-7 w-full flex flex-col items-center justify-center">
+            {/* Main Stage: Single-Viewport Mobile Player + Desktop Side Analyzers */}
+            <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center lg:items-start">
+              {/* Primary Player Stage */}
+              <section
+                id="player"
+                className="h-full lg:h-auto lg:col-span-7 w-full flex flex-col items-center justify-center min-h-0"
+              >
                 <NowPlayingCoverCard
                   currentTrack={currentTrack}
                   isPlaying={isPlaying}
@@ -736,11 +751,14 @@ export default function App() {
                   sleepTimerRemaining={formatRemainingMmSs(sleepTimer.remainingSeconds)}
                   isLiked={currentTrack ? likedTrackIds.includes(currentTrack.id) : false}
                   onToggleLike={handleToggleLike}
+                  cutoffHz={subConfig.cutoffHz}
+                  subwooferEnabled={subConfig.enabled}
+                  isPowerSaving={isPowerSavingMode}
                 />
               </section>
 
-              {/* Right / Secondary Stage: VU Meters & FFT Spectrum */}
-              <aside className="lg:col-span-5 flex flex-col gap-4 w-full">
+              {/* Desktop Secondary Stage: VU Meters & FFT Spectrum */}
+              <aside className="hidden lg:flex lg:col-span-5 flex-col gap-4 w-full">
                 <div className="flex flex-col gap-1.5">
                   <span className="label-industrial text-[10px] text-[#f2efeb]/60 tracking-wider px-1">
                     Stereo Analog VU Metre

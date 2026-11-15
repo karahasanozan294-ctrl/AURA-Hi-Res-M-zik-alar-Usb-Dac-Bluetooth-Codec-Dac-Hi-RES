@@ -18,14 +18,14 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
   return (
     <nav
       aria-label="Alt gezinti çubuğu"
-      className="fixed bottom-0 inset-x-0 z-40 bg-[#111113]/95 backdrop-blur-xl border-t border-white/10 px-2 py-1"
+      className="fixed bottom-0 inset-x-0 z-40 bg-[#111113]/95 backdrop-blur-xl border-t border-white/10 px-2 py-0.5"
     >
       <div className="max-w-lg mx-auto grid grid-cols-4 items-center">
         {/* 1. Kitaplık (Library) */}
         <button
           type="button"
           onClick={() => onSelectView('library')}
-          className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
+          className={`min-h-[44px] py-1 flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
             activeView === 'library'
               ? 'text-amber-400 font-bold'
               : 'text-white/60 hover:text-white'
@@ -40,7 +40,7 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
         <button
           type="button"
           onClick={() => onSelectView('player')}
-          className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
+          className={`min-h-[44px] py-1 flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
             activeView === 'player'
               ? 'text-amber-400 font-bold'
               : 'text-white/60 hover:text-white'
@@ -55,7 +55,7 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
         <button
           type="button"
           onClick={() => onOpenAudioSettings('subwoofer')}
-          className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/60 hover:text-amber-400 transition-colors cursor-pointer"
+          className="min-h-[44px] py-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/60 hover:text-amber-400 transition-colors cursor-pointer"
           title="Subwoofer & Ekolayzer"
         >
           <Sliders className="w-5 h-5" />
@@ -66,7 +66,7 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
         <button
           type="button"
           onClick={onOpenScanner}
-          className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/60 hover:text-white transition-colors cursor-pointer"
+          className="min-h-[44px] py-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/60 hover:text-white transition-colors cursor-pointer"
           title="Müzik Klasörünü Tara"
         >
           <Search className="w-5 h-5" />

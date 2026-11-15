@@ -52,7 +52,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="flex items-center justify-between gap-4 px-3 sm:px-6 h-14 border-b border-white/10 bg-[#111113]/95 sticky top-0 z-40 backdrop-blur-md w-full max-w-full overflow-hidden">
+    <header className="flex items-center justify-between gap-4 px-3 sm:px-6 h-12 sm:h-14 border-b border-white/10 bg-[#111113]/95 sticky top-0 z-40 backdrop-blur-md w-full max-w-full overflow-hidden shrink-0">
       {/* Zone 1: Clean Brand Wordmark */}
       <button
         type="button"

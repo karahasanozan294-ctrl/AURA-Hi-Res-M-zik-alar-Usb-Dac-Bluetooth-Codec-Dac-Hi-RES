@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { AudioTrack, LyricLine } from '../types/audio';
 import { extract24BitRgbFromImage, RgbColorInfo } from '../utils/rgbExtractor';
+import { AnalogVuMeters } from './AnalogVuMeters';
+import { SpectrumVisualizer } from './SpectrumVisualizer';
 
 export interface NowPlayingCoverCardProps {
   currentTrack: AudioTrack | null;
@@ -42,6 +44,9 @@ export interface NowPlayingCoverCardProps {
   sleepTimerRemaining?: string;
   isLiked?: boolean;
   onToggleLike?: (trackId: string) => void;
+  cutoffHz?: number;
+  subwooferEnabled?: boolean;
+  isPowerSaving?: boolean;
 }
 
 export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
@@ -63,8 +68,11 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   sleepTimerRemaining,
   isLiked = false,
   onToggleLike,
+  cutoffHz = 80,
+  subwooferEnabled = true,
+  isPowerSaving = false,
 }) => {
-  const [viewMode, setViewMode] = useState<'cover' | 'lyrics'>('cover');
+  const [viewMode, setViewMode] = useState<'cover' | 'lyrics' | 'analyzer'>('cover');
   const [activeLineIndex, setActiveLineIndex] = useState<number>(-1);
   const [isDisliked, setIsDisliked] = useState(false);
   const [showRgbDetails, setShowRgbDetails] = useState(false);
@@ -85,7 +93,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
     totalColors: '16.777.216 (24-Bit)',
     colorGamut: 'Display-P3 (Geniş Renk Gamutu)',
     luminance: 0.48,
-    ambientGlow: '0 24px 70px rgba(194, 102, 42, 0.35), 0 0 90px rgba(194, 102, 42, 0.18)',
+    ambientGlow: '0 20px 60px rgba(194, 102, 42, 0.35), 0 0 85px rgba(194, 102, 42, 0.18)',
   });
 
   useEffect(() => {
@@ -140,9 +148,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
     }
   }, [currentTime, hasSyncedLyrics, syncedLines, activeLineIndex, viewMode]);
 
-  // Symmetric Mirror Waveform bars (distinct, unobstructed design)
   const waveformBars = useMemo(() => {
-    const barCount = 56;
+    const barCount = 52;
     const bars: number[] = [];
     const seed = (currentTrack?.title || 'aurasub')
       .split('')
@@ -188,27 +195,28 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
     !currentTrack.coverUrl.startsWith('content://media/external/audio/albumart');
 
   return (
-    <div className="relative w-full max-w-lg mx-auto flex flex-col items-center justify-between px-3 sm:px-5 pt-2 pb-4 text-white select-none">
+    <div className="relative w-full max-w-md lg:max-w-lg h-full mx-auto flex flex-col items-center justify-evenly px-3 sm:px-5 py-1 sm:py-3 text-white select-none">
       {/* Ambient Dynamic Color Aura Backdrop */}
       <div
-        className="absolute inset-x-0 -top-6 h-[420px] -z-10 pointer-events-none transition-all duration-1000 blur-3xl opacity-35"
+        className="absolute inset-x-0 top-0 h-[360px] -z-10 pointer-events-none transition-all duration-1000 blur-3xl opacity-35"
         style={{
           background: `radial-gradient(circle at 50% 35%, ${rgbInfo.hex} 0%, transparent 72%)`,
         }}
       />
 
       {/* ================================================================= */}
-      {/* 1. ARTWORK / LYRICS STAGE                                         */}
+      {/* 1. PROPORTIONAL SQUARE ARTWORK / LYRICS / LIVE ANALYZER STAGE     */}
+      {/* Fits comfortably inside a single viewport height on all devices   */}
       {/* ================================================================= */}
-      <div className="w-full flex flex-col items-center justify-center relative mt-1">
+      <div className="w-full flex flex-col items-center justify-center relative shrink-0">
         {viewMode === 'cover' ? (
           <div
             data-album-overlay="true"
-            className="relative group w-[min(78vw,310px)] sm:w-[340px] aspect-square mx-auto rounded-[28px] overflow-hidden border border-white/15 bg-black/80 shadow-2xl transition-all duration-500"
+            className="relative group w-[min(74vw,36dvh,310px)] lg:w-[min(330px,42dvh)] aspect-square mx-auto rounded-[26px] overflow-hidden border border-white/15 bg-black/80 shadow-2xl transition-all duration-500"
             style={{
               boxShadow: isPlaying
                 ? rgbInfo.ambientGlow
-                : '0 22px 52px rgba(0,0,0,0.45)',
+                : '0 20px 50px rgba(0,0,0,0.45)',
             }}
           >
             {hasRenderableCover ? (
@@ -223,7 +231,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
               />
             ) : (
               <div
-                className="w-full h-full flex flex-col items-center justify-center gap-3 px-6 text-center"
+                className="w-full h-full flex flex-col items-center justify-center gap-2.5 px-5 text-center"
                 style={{
                   background: `radial-gradient(circle at 35% 25%, ${
                     currentTrack?.coverColor || '#c2662a'
@@ -232,11 +240,11 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 }}
               >
                 <Disc3
-                  className={`w-16 h-16 opacity-70 text-white ${
+                  className={`w-14 h-14 opacity-70 text-white ${
                     isPlaying ? 'animate-spin [animation-duration:8s]' : ''
                   }`}
                 />
-                <div className="flex flex-col items-center gap-1 max-w-full">
+                <div className="flex flex-col items-center gap-0.5 max-w-full">
                   <span className="font-bold text-sm text-white/95 line-clamp-1">
                     {currentTrack?.title || 'AuraSub Hi-Res'}
                   </span>
@@ -247,13 +255,12 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
               </div>
             )}
 
-            {/* Measured Bottom Contrast Scrim for In-Cover Actions */}
-            <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
+            {/* Measured Bottom Contrast Scrim */}
+            <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
 
             {/* Clean In-Cover Action Row */}
-            <div className="absolute inset-x-0 bottom-3 px-4 flex items-center justify-between z-20">
-              {/* Like / Dislike Pair */}
-              <div className="flex items-center gap-1 bg-black/55 backdrop-blur-md px-2 py-1 rounded-full border border-white/15">
+            <div className="absolute inset-x-0 bottom-2.5 px-3.5 flex items-center justify-between z-20">
+              <div className="flex items-center gap-1 bg-black/55 backdrop-blur-md px-1.5 py-0.5 rounded-full border border-white/15">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -266,7 +273,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                   className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                     isLiked ? 'text-emerald-400' : 'text-white/75 hover:text-white'
                   }`}
-                  title="Favorilere Ekle / Beğen"
+                  title="Favorilere Ekle"
                   aria-label="Beğen"
                 >
                   <ThumbsUp className="w-3.5 h-3.5" />
@@ -291,7 +298,6 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 </button>
               </div>
 
-              {/* Cover Tools: RGB Info, Lyrics Flip, Library */}
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -299,7 +305,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                     e.stopPropagation();
                     setShowRgbDetails((v) => !v);
                   }}
-                  className={`w-9 h-9 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
                     showRgbDetails
                       ? 'bg-amber-400/25 border-amber-400/60 text-amber-300'
                       : 'bg-black/55 border-white/15 text-white/80 hover:text-white'
@@ -315,7 +321,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                     e.stopPropagation();
                     setViewMode('lyrics');
                   }}
-                  className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-amber-400 flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-amber-400 flex items-center justify-center transition-colors cursor-pointer"
                   title="Şarkı Sözleri"
                   aria-label="Şarkı Sözleri"
                 >
@@ -327,7 +333,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                     e.stopPropagation();
                     if (onOpenPlaylist) onOpenPlaylist();
                   }}
-                  className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                   title="Kitaplığı Aç"
                   aria-label="Kitaplığı Aç"
                 >
@@ -335,14 +341,36 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Subtle Popover Inside Artwork Card for RGB Details */}
+            {showRgbDetails && (
+              <div
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowRgbDetails(false);
+                }}
+                className="absolute top-3 right-3 left-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex flex-col gap-1 text-[10px] font-mono cursor-pointer"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-white/75">24-Bit TrueColor</span>
+                  <span className="text-amber-400 font-bold">{rgbInfo.hex}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 tabular-nums text-white/90">
+                  <span>R: {rgbInfo.r}</span>
+                  <span>G: {rgbInfo.g}</span>
+                  <span>B: {rgbInfo.b}</span>
+                </div>
+                <span className="text-[9px] text-white/55">{rgbInfo.colorGamut}</span>
+              </div>
+            )}
           </div>
-        ) : (
+        ) : viewMode === 'lyrics' ? (
           /* Lyrics Flip View */
           <div
             data-album-overlay="true"
-            className="w-[min(78vw,310px)] sm:w-[340px] aspect-square mx-auto rounded-[28px] overflow-hidden border border-white/15 bg-black/90 backdrop-blur-xl flex flex-col p-4 shadow-2xl relative"
+            className="w-[min(74vw,36dvh,310px)] lg:w-[min(330px,42dvh)] aspect-square mx-auto rounded-[26px] overflow-hidden border border-white/15 bg-black/90 backdrop-blur-xl flex flex-col p-3.5 shadow-2xl relative"
           >
-            <div className="flex items-center justify-between pb-2.5 mb-2 border-b border-white/10">
+            <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/10">
               <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
                 <Mic2 className="w-3.5 h-3.5" />
                 Şarkı Sözleri
@@ -359,7 +387,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
 
             <div
               ref={scrollContainerRef}
-              className="flex-1 overflow-y-auto flex flex-col gap-2 p-1.5 scroll-smooth"
+              className="flex-1 overflow-y-auto flex flex-col gap-1.5 p-1 scroll-smooth"
             >
               {hasSyncedLyrics ? (
                 syncedLines.map((line, idx) => {
@@ -369,77 +397,88 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                       key={idx}
                       ref={isActive ? activeLineRef : null}
                       onClick={() => onSeek(line.time)}
-                      className={`cursor-pointer transition-all duration-200 px-3 py-1.5 rounded-xl ${
+                      className={`cursor-pointer transition-all duration-200 px-2.5 py-1 rounded-xl ${
                         isActive
-                          ? 'bg-amber-400/20 text-amber-300 font-bold scale-[1.01]'
+                          ? 'bg-amber-400/20 text-amber-300 font-bold'
                           : 'text-white/60 hover:text-white'
                       }`}
                     >
                       <span className="text-[10px] opacity-40 font-mono mr-2 tabular-nums">
                         {formatTime(line.time)}
                       </span>
-                      <span className="text-sm">{line.text}</span>
+                      <span className="text-xs sm:text-sm">{line.text}</span>
                     </div>
                   );
                 })
               ) : currentTrack?.lyrics ? (
-                <div className="whitespace-pre-line text-sm text-white/85 leading-relaxed">
+                <div className="whitespace-pre-line text-xs sm:text-sm text-white/85 leading-relaxed">
                   {currentTrack.lyrics}
                 </div>
               ) : (
                 <div className="flex-1 flex flex-col items-center justify-center text-center p-4 gap-2 text-white/50">
-                  <FileText className="w-8 h-8 opacity-40" />
+                  <FileText className="w-7 h-7 opacity-40" />
                   <span className="text-xs">Şarkı sözü bulunamadı</span>
                 </div>
               )}
             </div>
           </div>
-        )}
-
-        {/* Expandable 24-Bit Color Analysis Panel */}
-        {showRgbDetails && (
-          <div className="w-full max-w-[340px] mt-3 p-3 rounded-2xl bg-neutral-900/90 border border-white/15 flex flex-col gap-1.5 text-[11px] font-mono">
-            <div className="flex items-center justify-between">
-              <span className="text-neutral-300">24-Bit TrueColor RGB</span>
-              <span className="text-amber-400 font-bold">{rgbInfo.hex}</span>
+        ) : (
+          /* Live VU Meter & FFT Analyzer View Inside Stage */
+          <div className="w-[min(86vw,38dvh,360px)] aspect-square mx-auto rounded-[26px] overflow-y-auto border border-white/15 bg-neutral-900/90 backdrop-blur-xl flex flex-col gap-2.5 p-2.5 shadow-2xl">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5" />
+                Canlı VU Metre & Spektrum
+              </span>
+              <button
+                type="button"
+                onClick={() => setViewMode('cover')}
+                className="text-xs text-neutral-300 hover:text-amber-400 flex items-center gap-1 cursor-pointer"
+              >
+                <Disc3 className="w-3.5 h-3.5" />
+                <span>Kapak</span>
+              </button>
             </div>
-            <div className="grid grid-cols-3 gap-2 tabular-nums">
-              <span>R: {rgbInfo.r}</span>
-              <span>G: {rgbInfo.g}</span>
-              <span>B: {rgbInfo.b}</span>
-            </div>
-            <div className="text-[10px] text-neutral-400 border-t border-white/10 pt-1 flex justify-between">
-              <span>{rgbInfo.colorGamut}</span>
-              <span>16.7M Renk</span>
-            </div>
+            <AnalogVuMeters isPowerSaving={isPowerSaving} />
+            <SpectrumVisualizer
+              cutoffHz={cutoffHz}
+              subwooferEnabled={subwooferEnabled}
+              isPowerSaving={isPowerSaving}
+            />
           </div>
         )}
       </div>
 
       {/* ================================================================= */}
-      {/* 2. TRACK TITLE & ARTIST (CLEAN UNBOXED TYPOGRAPHY)                */}
+      {/* 2. TRACK TITLE & ARTIST (SINGLE CLEAN HIERARCHY)                  */}
       {/* ================================================================= */}
-      <div className="w-full flex flex-col items-center text-center px-2 mt-4">
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-snug truncate max-w-full">
+      <div className="w-full flex flex-col items-center text-center px-2 mt-2">
+        <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight truncate max-w-full">
           {currentTrack?.title || 'İki Deli'}
         </h1>
-        <p className="text-sm sm:text-base font-medium text-white/70 mt-1 truncate max-w-full">
+        <p className="text-xs sm:text-sm font-medium text-white/70 mt-0.5 truncate max-w-full">
           {currentTrack?.artist || 'Hande Yener'}
           {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
         </p>
       </div>
 
       {/* ================================================================= */}
-      {/* 3. SECONDARY CONTROLS ROW (44px+ TOUCH TARGETS)                   */}
+      {/* 3. SECONDARY CONTROLS ROW (ANALYZER / TIMER / REPEAT / SHUFFLE)   */}
       {/* ================================================================= */}
-      <div className="w-full flex items-center justify-between px-2 mt-4">
+      <div className="w-full flex items-center justify-between px-2 mt-2">
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => onOpenSettings && onOpenSettings('subwoofer')}
-            className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 transition-all flex items-center justify-center text-amber-400 cursor-pointer"
-            title="Subwoofer & Ekolayzer"
-            aria-label="Subwoofer ve Ekolayzer"
+            onClick={() =>
+              setViewMode((prev) => (prev === 'analyzer' ? 'cover' : 'analyzer'))
+            }
+            className={`w-10 h-10 rounded-full transition-all flex items-center justify-center cursor-pointer ${
+              viewMode === 'analyzer'
+                ? 'bg-amber-400 text-black font-bold'
+                : 'bg-white/10 hover:bg-white/20 text-amber-400'
+            }`}
+            title="VU Metre ve FFT Spektrumu Göster/Gizle"
+            aria-label="VU Metre ve FFT Spektrumu"
           >
             <Activity className="w-4 h-4" />
           </button>
@@ -447,10 +486,10 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           <button
             type="button"
             onClick={() => onOpenSettings && onOpenSettings('sleeptimer')}
-            className={`h-11 transition-all flex items-center justify-center gap-1.5 px-3 rounded-full cursor-pointer ${
+            className={`h-10 transition-all flex items-center justify-center gap-1.5 px-3 rounded-full cursor-pointer ${
               sleepTimerActive
                 ? 'bg-amber-400 text-black font-mono text-xs font-bold'
-                : 'w-11 bg-white/10 hover:bg-white/20 text-white/75 hover:text-white'
+                : 'w-10 bg-white/10 hover:bg-white/20 text-white/75 hover:text-white'
             }`}
             title="Uyku Zamanlayıcısı"
             aria-label="Uyku Zamanlayıcısı"
@@ -466,7 +505,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           <button
             type="button"
             onClick={onCycleRepeat}
-            className={`w-11 h-11 rounded-full transition-all flex items-center justify-center cursor-pointer ${
+            className={`w-10 h-10 rounded-full transition-all flex items-center justify-center cursor-pointer ${
               repeatMode !== 'off'
                 ? 'bg-white/15 text-amber-400 border border-amber-400/40'
                 : 'bg-white/10 hover:bg-white/20 text-white/60 hover:text-white'
@@ -486,7 +525,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           <button
             type="button"
             onClick={onToggleShuffle}
-            className={`w-11 h-11 rounded-full transition-all flex items-center justify-center cursor-pointer ${
+            className={`w-10 h-10 rounded-full transition-all flex items-center justify-center cursor-pointer ${
               isShuffle
                 ? 'bg-white/15 text-amber-400 border border-amber-400/40'
                 : 'bg-white/10 hover:bg-white/20 text-white/60 hover:text-white'
@@ -502,11 +541,11 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
       {/* ================================================================= */}
       {/* 4. UNOBSTRUCTED SYMMETRIC MIRROR WAVEFORM SCRUBBER                */}
       {/* ================================================================= */}
-      <div className="w-full flex flex-col gap-1.5 px-1 mt-4">
+      <div className="w-full flex flex-col gap-1 px-1 mt-2">
         <div
           ref={waveformRef}
           onClick={handleWaveformClick}
-          className="w-full h-14 sm:h-16 flex items-center justify-between gap-[2px] sm:gap-[3px] py-1 cursor-pointer group"
+          className="w-full h-11 sm:h-12 flex items-center justify-between gap-[2px] sm:gap-[3px] py-0.5 cursor-pointer group"
           title="Parçada atlamak için dalga formuna dokunun"
         >
           {waveformBars.map((heightPercent, idx) => {
@@ -522,7 +561,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                   }`}
                   style={{
                     height: `${heightPercent}%`,
-                    minHeight: '6px',
+                    minHeight: '5px',
                   }}
                 />
               </div>
@@ -530,21 +569,20 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           })}
         </div>
 
-        {/* Clean Tabular Timestamps */}
-        <div className="w-full flex items-center justify-between text-xs font-mono-numbers tabular-nums px-1 text-white/75">
+        <div className="w-full flex items-center justify-between text-[11px] font-mono-numbers tabular-nums px-1 text-white/75">
           <span className="font-semibold">{formatTime(currentTime)}</span>
           <span className="text-white/55">{formatTime(duration)}</span>
         </div>
       </div>
 
       {/* ================================================================= */}
-      {/* 5. CLEAN TACTILE TRANSPORT CONTROLS (ZERO OVERLAP WITH WAVEFORM)  */}
+      {/* 5. CLEAN TACTILE TRANSPORT CONTROLS                               */}
       {/* ================================================================= */}
-      <div className="w-full flex items-center justify-center gap-3 sm:gap-5 mt-3">
+      <div className="w-full flex items-center justify-center gap-3 sm:gap-4 mt-1">
         <button
           type="button"
           onClick={() => onSeek(Math.max(0, currentTime - 10))}
-          className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
+          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
           title="10 sn Geri"
           aria-label="10 saniye geri"
         >
@@ -554,42 +592,42 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
         <button
           type="button"
           onClick={onPrevious}
-          className="w-14 h-14 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/15 shadow-lg transition-transform active:scale-95 cursor-pointer"
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/15 shadow-lg transition-transform active:scale-95 cursor-pointer"
           title="Önceki Parça"
           aria-label="Önceki parça"
         >
-          <SkipBack className="w-6 h-6 fill-current" />
+          <SkipBack className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
         </button>
 
         <button
           type="button"
           data-play-btn="true"
           onClick={onPlayPause}
-          className="w-[72px] h-[72px] sm:w-20 sm:h-20 rounded-full bg-white text-black flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-full bg-white text-black flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer"
           title={isPlaying ? 'Duraklat' : 'Oynat'}
           aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
         >
           {isPlaying ? (
-            <Pause className="w-8 h-8 fill-current" />
+            <Pause className="w-7 h-7 fill-current" />
           ) : (
-            <Play className="w-8 h-8 fill-current ml-1" />
+            <Play className="w-7 h-7 fill-current ml-0.5" />
           )}
         </button>
 
         <button
           type="button"
           onClick={onNext}
-          className="w-14 h-14 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/15 shadow-lg transition-transform active:scale-95 cursor-pointer"
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/15 shadow-lg transition-transform active:scale-95 cursor-pointer"
           title="Sonraki Parça"
           aria-label="Sonraki parça"
         >
-          <SkipForward className="w-6 h-6 fill-current" />
+          <SkipForward className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
         </button>
 
         <button
           type="button"
           onClick={() => onSeek(Math.min(duration, currentTime + 10))}
-          className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
+          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
           title="10 sn İleri"
           aria-label="10 saniye ileri"
         >
@@ -603,7 +641,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
       <button
         type="button"
         onClick={() => onOpenSettings && onOpenSettings('output')}
-        className="mt-4 px-3 py-1.5 text-[11px] font-mono-numbers tracking-wide text-white/65 hover:text-amber-400 flex items-center gap-1.5 transition-colors cursor-pointer"
+        className="mt-1 px-3 py-1 text-[11px] font-mono-numbers tracking-wide text-white/65 hover:text-amber-400 flex items-center gap-1.5 transition-colors cursor-pointer"
         title="DAC ve Ses Çıkışı Ayarları"
       >
         <span>{formatRateText}</span>
