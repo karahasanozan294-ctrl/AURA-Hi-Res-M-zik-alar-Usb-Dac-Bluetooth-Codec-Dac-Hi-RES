@@ -1,10 +1,12 @@
 import { AudioTrack } from '../types/audio';
-import { createTrackFromFile } from '../audio/defaultTracks';
 import { parseLrcLyrics } from './lyricsParser';
+import { convertNativeFilePathToUrl } from './nativeBridge';
 
 const DB_NAME = 'AuraSubAudioLibrary';
 const DB_VERSION = 1;
 const STORE_NAME = 'tracks';
+const NATIVE_BACKUP_KEY = 'aurasub_native_library_v1';
+const LAST_TRACK_KEY = 'aurasub_last_track_id';
 
 interface StoredTrackRecord {
   id: string;
@@ -18,6 +20,8 @@ interface StoredTrackRecord {
   bitrateKbps: number;
   fileBlob?: Blob;
   fileName?: string;
+  nativePath?: string;
+  objectUrl?: string;
   coverColor?: string;
   coverUrl?: string;
   lyrics?: string;
@@ -58,14 +62,78 @@ export class MusicDatabase {
     return this.dbPromise;
   }
 
+  private static syncNativeBackup(tracks: AudioTrack[]): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const nativeTracks = tracks.filter((t) => t.sourceType === 'file' && !!t.nativePath);
+      if (nativeTracks.length === 0) return;
+
+      const existingRaw = localStorage.getItem(NATIVE_BACKUP_KEY);
+      const existingList: StoredTrackRecord[] = existingRaw ? JSON.parse(existingRaw) : [];
+      const byId = new Map<string, StoredTrackRecord>();
+      for (const item of existingList) {
+        if (item?.id) byId.set(item.id, item);
+      }
+
+      for (const track of nativeTracks) {
+        // Keep HTTP cover URLs in localStorage backup; skip huge inline base64 blobs to stay well within quota
+        const safeCover =
+          track.coverUrl && !track.coverUrl.startsWith('data:image/')
+            ? track.coverUrl
+            : byId.get(track.id)?.coverUrl;
+
+        byId.set(track.id, {
+          id: track.id,
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          duration: track.duration,
+          format: track.format,
+          sampleRate: track.sampleRate,
+          bitDepth: track.bitDepth,
+          bitrateKbps: track.bitrateKbps,
+          nativePath: track.nativePath,
+          coverColor: track.coverColor,
+          coverUrl: safeCover,
+          lrcFileName: track.lrcFileName,
+          hasSeparateLrc: track.hasSeparateLrc,
+        });
+      }
+
+      localStorage.setItem(NATIVE_BACKUP_KEY, JSON.stringify(Array.from(byId.values())));
+    } catch (e) {
+      console.warn('Could not sync native library backup:', e);
+    }
+  }
+
+  public static saveLastTrackId(trackId?: string): void {
+    if (typeof window === 'undefined' || !trackId) return;
+    try {
+      localStorage.setItem(LAST_TRACK_KEY, trackId);
+    } catch {}
+  }
+
+  public static getLastTrackId(): string | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      return localStorage.getItem(LAST_TRACK_KEY);
+    } catch {
+      return null;
+    }
+  }
+
   public static async saveTracks(tracks: AudioTrack[]): Promise<void> {
+    if (!tracks || tracks.length === 0) return;
+
+    this.syncNativeBackup(tracks);
+
     try {
       const db = await this.getDB();
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
 
       for (const track of tracks) {
-        if (track.sourceType === 'file' && track.file) {
+        if (track.sourceType === 'file' && (track.file || track.nativePath || track.objectUrl)) {
           const record: StoredTrackRecord = {
             id: track.id,
             title: track.title,
@@ -77,7 +145,9 @@ export class MusicDatabase {
             bitDepth: track.bitDepth,
             bitrateKbps: track.bitrateKbps,
             fileBlob: track.file,
-            fileName: track.file.name,
+            fileName: track.file?.name || track.nativePath?.split('/').pop(),
+            nativePath: track.nativePath,
+            objectUrl: track.nativePath ? undefined : track.objectUrl,
             coverColor: track.coverColor,
             coverUrl: track.coverUrl,
             lyrics: track.lyrics,
@@ -154,63 +224,105 @@ export class MusicDatabase {
     return null;
   }
 
+  private static hydrateRecord(r: StoredTrackRecord): AudioTrack | null {
+    if (!r.fileBlob && !r.nativePath && !r.objectUrl) return null;
+
+    let file: File | undefined;
+    let objectUrl = '';
+
+    if (r.fileBlob) {
+      file = new File([r.fileBlob], r.fileName || `${r.title}.${(r.format || 'mp3').toLowerCase()}`, {
+        type: r.fileBlob.type || 'audio/*',
+      });
+      objectUrl = URL.createObjectURL(file);
+    } else if (r.nativePath) {
+      objectUrl = convertNativeFilePathToUrl(r.nativePath);
+    } else if (r.objectUrl) {
+      objectUrl = r.objectUrl;
+    }
+
+    const lyricOverride = MusicDatabase.getTrackLyric(r.id);
+    const lyrics = lyricOverride?.lyrics || r.lyrics;
+    const lrcFileName = lyricOverride?.lrcFileName || r.lrcFileName;
+
+    return {
+      id: r.id,
+      title: r.title,
+      artist: r.artist,
+      album: r.album,
+      duration: r.duration,
+      format: r.format as AudioTrack['format'],
+      sampleRate: r.sampleRate,
+      bitDepth: r.bitDepth as AudioTrack['bitDepth'],
+      bitrateKbps: r.bitrateKbps,
+      sourceType: 'file',
+      file,
+      nativePath: r.nativePath,
+      objectUrl,
+      coverColor: r.coverColor || '#d97706',
+      coverUrl: r.coverUrl,
+      lyrics,
+      syncedLyrics: lyrics ? parseLrcLyrics(lyrics) : undefined,
+      lrcFileName,
+      hasSeparateLrc: !!lrcFileName || !!r.hasSeparateLrc,
+    };
+  }
+
   public static async loadSavedTracks(): Promise<AudioTrack[]> {
+    const hydratedById = new Map<string, AudioTrack>();
+
     try {
       const db = await this.getDB();
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const request = store.getAll();
 
-      return new Promise((resolve) => {
-        request.onsuccess = () => {
-          const records: StoredTrackRecord[] = request.result || [];
-          const tracks: AudioTrack[] = records
-            .filter((r) => r.fileBlob)
-            .map((r) => {
-              const file = new File([r.fileBlob!], r.fileName || `${r.title}.${r.format.toLowerCase()}`, {
-                type: r.fileBlob?.type || 'audio/*',
-              });
-              const objectUrl = URL.createObjectURL(file);
-
-              // Check for lyric overrides
-              const lyricOverride = MusicDatabase.getTrackLyric(r.id);
-              const lyrics = lyricOverride?.lyrics || r.lyrics;
-              const lrcFileName = lyricOverride?.lrcFileName || r.lrcFileName;
-
-              return {
-                id: r.id,
-                title: r.title,
-                artist: r.artist,
-                album: r.album,
-                duration: r.duration,
-                format: r.format as any,
-                sampleRate: r.sampleRate,
-                bitDepth: r.bitDepth as any,
-                bitrateKbps: r.bitrateKbps,
-                sourceType: 'file' as const,
-                file,
-                objectUrl,
-                coverColor: r.coverColor || '#d97706',
-                coverUrl: r.coverUrl,
-                lyrics,
-                syncedLyrics: lyrics ? parseLrcLyrics(lyrics) : undefined,
-                lrcFileName,
-                hasSeparateLrc: !!lrcFileName || !!r.hasSeparateLrc,
-              };
-            });
-          resolve(tracks);
-        };
-
-        request.onerror = () => {
-          resolve([]);
-        };
+      const records: StoredTrackRecord[] = await new Promise((resolve) => {
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => resolve([]);
       });
+
+      for (const r of records) {
+        const track = this.hydrateRecord(r);
+        if (track) hydratedById.set(track.id, track);
+      }
     } catch {
-      return [];
+      // Fallback handled below
     }
+
+    // Also merge any native phone storage tracks from localStorage backup if IndexedDB missed them
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(NATIVE_BACKUP_KEY);
+        if (raw) {
+          const backupRecords: StoredTrackRecord[] = JSON.parse(raw);
+          for (const r of backupRecords) {
+            if (r?.id && !hydratedById.has(r.id)) {
+              const track = this.hydrateRecord(r);
+              if (track) hydratedById.set(track.id, track);
+            }
+          }
+        }
+      } catch {}
+    }
+
+    return Array.from(hydratedById.values());
   }
 
   public static async removeTrack(trackId: string): Promise<void> {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(NATIVE_BACKUP_KEY);
+        if (raw) {
+          const list: StoredTrackRecord[] = JSON.parse(raw);
+          localStorage.setItem(
+            NATIVE_BACKUP_KEY,
+            JSON.stringify(list.filter((item) => item.id !== trackId))
+          );
+        }
+      } catch {}
+    }
+
     try {
       const db = await this.getDB();
       const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -221,6 +333,13 @@ export class MusicDatabase {
   }
 
   public static async clearAll(): Promise<void> {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(NATIVE_BACKUP_KEY);
+        localStorage.removeItem(LAST_TRACK_KEY);
+      } catch {}
+    }
+
     try {
       const db = await this.getDB();
       const tx = db.transaction(STORE_NAME, 'readwrite');

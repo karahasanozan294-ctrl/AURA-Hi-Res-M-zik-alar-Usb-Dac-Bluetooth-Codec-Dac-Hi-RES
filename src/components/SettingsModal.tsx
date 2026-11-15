@@ -33,12 +33,14 @@ import {
   Smartphone,
   RefreshCw,
   FolderSearch,
+  Sun,
 } from 'lucide-react';
 import {
   AppTheme,
   AudioTrack,
   BluetoothCodec,
   BluetoothCodecConfig,
+  ColorMode,
   DacConfig,
   EqualizerBand,
   PlaybackTransitionConfig,
@@ -133,6 +135,8 @@ export type SettingsTabId =
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  colorMode: ColorMode;
+  onChangeColorMode: (mode: ColorMode) => void;
   currentTheme: ThemeId;
   onSelectTheme: (themeId: ThemeId) => void;
   isFullscreen: boolean;
@@ -172,6 +176,8 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
+  colorMode,
+  onChangeColorMode,
   currentTheme,
   onSelectTheme,
   isFullscreen,
@@ -1970,6 +1976,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* ========================================================= */}
           {activeTab === 'theme_rgb' && (
             <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* Görünüm Modu: Karanlık / Aydınlık Tema Seçici */}
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
+                    {colorMode === 'dark' ? (
+                      <Moon className="w-3.5 h-3.5 text-amber-400" />
+                    ) : (
+                      <Sun className="w-3.5 h-3.5 text-amber-400" />
+                    )}
+                    Görünüm Modu (Karanlık / Aydınlık Tema)
+                  </span>
+                  <span className="text-xs font-mono text-amber-400 font-semibold">
+                    {colorMode === 'dark' ? 'Karanlık Tema Etkin' : 'Aydınlık Tema Etkin'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    onClick={() => onChangeColorMode('dark')}
+                    className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                      colorMode === 'dark'
+                        ? 'bg-[#17171a] border-amber-400 ring-1 ring-amber-400/40 shadow-lg'
+                        : 'bg-neutral-950 border-neutral-800 hover:border-neutral-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div data-oled-dark="true" className="w-10 h-10 rounded-xl bg-[#111113] border border-neutral-700 flex items-center justify-center shrink-0">
+                        <Moon className="w-5 h-5 text-amber-400" />
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-sm font-bold text-neutral-100">Karanlık Tema</span>
+                        <span className="text-[11px] text-neutral-400">
+                          Gece dinleme ve OLED siyah stüdyo arayüzü
+                        </span>
+                      </div>
+                    </div>
+                    {colorMode === 'dark' && (
+                      <CheckCircle2 className="w-5 h-5 text-amber-400 shrink-0" />
+                    )}
+                  </button>
+
+                  <button
+                    onClick={() => onChangeColorMode('light')}
+                    className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                      colorMode === 'light'
+                        ? 'bg-[#17171a] border-amber-400 ring-1 ring-amber-400/40 shadow-lg'
+                        : 'bg-neutral-950 border-neutral-800 hover:border-neutral-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-[#f3f4f6] border border-neutral-600 flex items-center justify-center shrink-0">
+                        <Sun className="w-5 h-5 text-[#d97706]" />
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-sm font-bold text-neutral-100">Aydınlık Tema</span>
+                        <span className="text-[11px] text-neutral-400">
+                          Gündüz netliği ve ferah yüksek kontrast modu
+                        </span>
+                      </div>
+                    </div>
+                    {colorMode === 'light' && (
+                      <CheckCircle2 className="w-5 h-5 text-amber-400 shrink-0" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
               {/* 24-Bit RGB TrueColor Monitor Calibration Hero Card */}
               <div className="bg-gradient-to-br from-neutral-900 via-neutral-950 to-neutral-900 p-5 rounded-2xl border border-[#f2efeb]/20 flex flex-col gap-3">
                 <div className="flex items-center justify-between">

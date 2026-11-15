@@ -7,13 +7,13 @@ import React, { useEffect, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import { createTrackFromFile, DEFAULT_DEMO_TRACKS } from './audio/defaultTracks';
 import { AnalogVuMeters } from './components/AnalogVuMeters';
-import { AudioInfoModal } from './components/AudioInfoModal';
 import { Header } from './components/Header';
 import { LyricsModal } from './components/LyricsModal';
+import { MiniPlayerBar } from './components/MiniPlayerBar';
 import { MobileTestModal } from './components/MobileTestModal';
+import { MusicLibrary } from './components/MusicLibrary';
 import { MusicScannerModal } from './components/MusicScannerModal';
 import { NowPlayingCoverCard } from './components/NowPlayingCoverCard';
-import { PlaylistDrawer } from './components/PlaylistDrawer';
 import { PowerampBottomDock } from './components/PowerampBottomDock';
 import { PowerSavingOverlay } from './components/PowerSavingOverlay';
 import { SettingsModal, SettingsTabId } from './components/SettingsModal';
@@ -22,6 +22,7 @@ import { StreamTelemetry } from './components/StreamTelemetry';
 import {
   AudioTrack,
   BluetoothCodecConfig,
+  ColorMode,
   DacConfig,
   PlaybackTransitionConfig,
   SleepTimerConfig,
@@ -96,17 +97,33 @@ export default function App() {
     }
     return false;
   });
-  const [activeSection, setActiveSection] = useState('player');
-  const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [activeView, setActiveView] = useState<'player' | 'library'>('player');
+  const [likedTrackIds, setLikedTrackIds] = useState<string[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('aurasub_liked_tracks');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {}
+    }
+    return [];
+  });
   const [isMobileTestOpen, setIsMobileTestOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isLyricsOpen, setIsLyricsOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('subwoofer');
-  const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
   const [savedCount, setSavedCount] = useState(0);
 
-  // App Theme & Fullscreen
+  // App Theme, Color Mode (Dark/Light) & Fullscreen
+  const [colorMode, setColorMode] = useState<ColorMode>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('aurasub_color_mode') === 'light' ? 'light' : 'dark';
+    }
+    return 'dark';
+  });
   const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => {
     if (typeof window !== 'undefined') {
       return (localStorage.getItem('aurasub_theme') as ThemeId) || 'amber';
@@ -114,6 +131,16 @@ export default function App() {
     return 'amber';
   });
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Sync colorMode and theme attributes on <html> and browser theme-color meta tag
+  useEffect(() => {
+    document.documentElement.setAttribute('data-color-mode', colorMode);
+    document.documentElement.setAttribute('data-theme', currentTheme);
+    const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+    if (metaThemeColor) {
+      metaThemeColor.setAttribute('content', colorMode === 'light' ? '#f3f4f6' : '#111113');
+    }
+  }, [colorMode, currentTheme]);
 
   // Sync fullscreen state with browser events
   useEffect(() => {
@@ -143,6 +170,17 @@ export default function App() {
     } catch {}
   };
 
+  const handleChangeColorMode = (mode: ColorMode) => {
+    setColorMode(mode);
+    try {
+      localStorage.setItem('aurasub_color_mode', mode);
+    } catch {}
+  };
+
+  const handleToggleColorMode = () => {
+    handleChangeColorMode(colorMode === 'dark' ? 'light' : 'dark');
+  };
+
   const handleOpenSettingsWithTab = (tab: SettingsTabId = 'subwoofer') => {
     setSettingsTab(tab);
     setIsSettingsOpen(true);
@@ -153,13 +191,17 @@ export default function App() {
     // 1. Initialize default track in audioEngine
     audioEngine.setTrack(DEFAULT_DEMO_TRACKS[0]);
 
-    // 2. Load saved offline music library from phone's IndexedDB
+    // 2. Load saved offline music library from phone's IndexedDB + native backup
     MusicDatabase.loadSavedTracks().then((savedTracks) => {
       if (savedTracks.length > 0) {
+        const merged = [...savedTracks, ...DEFAULT_DEMO_TRACKS];
         setSavedCount(savedTracks.length);
-        setTracks([...savedTracks, ...DEFAULT_DEMO_TRACKS]);
-        setCurrentTrack(savedTracks[0]);
-        audioEngine.setTrack(savedTracks[0]);
+        setTracks(merged);
+        const lastId = MusicDatabase.getLastTrackId();
+        const resumedTrack =
+          (lastId ? merged.find((t) => t.id === lastId) : undefined) || savedTracks[0];
+        setCurrentTrack(resumedTrack);
+        audioEngine.setTrack(resumedTrack);
       }
     });
 
@@ -171,13 +213,7 @@ export default function App() {
       }
     }
 
-    // 3. Online/Offline network listeners
-    const handleOnline = () => setIsOffline(false);
-    const handleOffline = () => setIsOffline(true);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-    // 4. AudioEngine subscriber
+    // 3. AudioEngine subscriber
     const unsubscribe = audioEngine.subscribe(() => {
       setIsPlaying(audioEngine.isPlaying);
       setCurrentTime(audioEngine.currentTime);
@@ -194,8 +230,6 @@ export default function App() {
     });
 
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
       unsubscribe();
     };
   }, []);
@@ -241,6 +275,7 @@ export default function App() {
 
   const handleSelectTrack = async (track: AudioTrack) => {
     setCurrentTrack(track);
+    MusicDatabase.saveLastTrackId(track.id);
     await audioEngine.setTrack(track);
     await audioEngine.play();
   };
@@ -514,8 +549,9 @@ export default function App() {
     }
   };
 
-  const handleTracksScanned = (scannedTracks: AudioTrack[]) => {
+  const handleTracksScanned = async (scannedTracks: AudioTrack[]) => {
     if (scannedTracks.length === 0) return;
+    await MusicDatabase.saveTracks(scannedTracks);
     setTracks((prev) => {
       const byId = new Map<string, AudioTrack>();
       for (const t of scannedTracks) byId.set(t.id, t);
@@ -598,145 +634,177 @@ export default function App() {
     }
   };
 
-  const scrollToSection = (sectionId: string) => {
-    setActiveSection(sectionId);
-    if (sectionId === 'settings') {
-      setIsSettingsOpen(true);
-      return;
-    }
-    const element = document.getElementById(sectionId);
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth' });
-    }
+  const handleToggleLike = (trackId: string) => {
+    setLikedTrackIds((prev) => {
+      const next = prev.includes(trackId)
+        ? prev.filter((id) => id !== trackId)
+        : [trackId, ...prev];
+      try {
+        localStorage.setItem('aurasub_liked_tracks', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const handleShufflePlaySubset = async (subset?: AudioTrack[]) => {
+    const pool = subset && subset.length > 0 ? subset : tracks;
+    if (pool.length === 0) return;
+    setIsShuffle(true);
+    try {
+      localStorage.setItem('aurasub_is_shuffle', 'true');
+    } catch {}
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    await handleSelectTrack(pick);
+  };
+
+  const handleSelectView = (view: 'player' | 'library') => {
+    setActiveView(view);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
     <div
       data-theme={currentTheme}
+      data-color-mode={colorMode}
       className="min-h-screen bg-[#111113] text-[#f2efeb] dot-grid flex flex-col pb-24 w-full max-w-full overflow-x-hidden transition-colors duration-300 relative"
     >
-      {/* Top Header Navigation (Uncluttered) */}
+      {/* Clean 3-Zone Header */}
       <Header
         onAddFiles={handleAddFiles}
-        activeSection={activeSection}
-        onNavigate={scrollToSection}
-        onOpenHelp={() => setIsHelpOpen(true)}
+        activeView={activeView}
+        onSelectView={handleSelectView}
         onOpenMobileTest={() => setIsMobileTestOpen(true)}
-        onOpenScanner={() => setIsScannerOpen(true)}
         onOpenSettings={() => handleOpenSettingsWithTab('subwoofer')}
-        isFullscreen={isFullscreen}
-        onToggleFullscreen={handleToggleFullscreen}
-        isOffline={isOffline}
+        colorMode={colorMode}
+        onToggleColorMode={handleToggleColorMode}
       />
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-2 sm:py-4 flex flex-col gap-4">
-        {/* Real-time Stream Telemetry Ribbon */}
-        <StreamTelemetry
-          currentTrack={currentTrack}
-          dacConfig={dacConfig}
-          subConfig={subConfig}
-          bluetoothConfig={bluetoothConfig}
-          transitionConfig={transitionConfig}
-          hardwareSampleRate={audioEngine.getHardwareSampleRate()}
-          limiterEnabled={limiterEnabled}
-          onOpenSettings={() => handleOpenSettingsWithTab('output')}
-        />
-
-        {/* ============================================================== */}
-        {/* CENTER STAGE: POWERAMP AUDIO PLAYER ENGINE                     */}
-        {/* ============================================================== */}
-        <section id="player" className="w-full flex flex-col items-center justify-center">
-          <NowPlayingCoverCard
-            currentTrack={currentTrack}
-            isPlaying={isPlaying}
-            currentTime={currentTime}
-            duration={duration}
-            onPlayPause={handlePlayPause}
-            onNext={handleNextTrack}
-            onPrevious={handlePreviousTrack}
-            onSeek={(seconds) => audioEngine.seek(seconds)}
-            onOpenLyricsModal={() => setIsLyricsOpen(true)}
-            isShuffle={isShuffle}
-            onToggleShuffle={() => {
-              setIsShuffle((prev) => {
-                const next = !prev;
-                try {
-                  localStorage.setItem('aurasub_is_shuffle', String(next));
-                } catch {}
-                return next;
-              });
-            }}
-            repeatMode={repeatMode}
-            onCycleRepeat={() => {
-              setRepeatMode((prev) => {
-                const next = prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off';
-                try {
-                  localStorage.setItem('aurasub_repeat_mode', next);
-                } catch {}
-                return next;
-              });
-            }}
-            onOpenSettings={(tab) => handleOpenSettingsWithTab((tab as SettingsTabId) || 'subwoofer')}
-            onOpenPlaylist={() => scrollToSection('playlist')}
-            sleepTimerActive={sleepTimer.isActive}
-            sleepTimerRemaining={formatRemainingMmSs(sleepTimer.remainingSeconds)}
-          />
-        </section>
-
-        {/* Real-Time Dual Analog VU Meters & 60fps Audio Spectrum (Secondary Stage) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
-          {/* Analog VU Meters */}
-          <div className="flex flex-col gap-1.5">
-            <span className="label-industrial text-[9px] text-[#f2efeb]/60 uppercase tracking-widest px-1">
-              STEREO RMS & ANALOG PEAK METERS
-            </span>
-            <AnalogVuMeters isPowerSaving={isPowerSavingMode} />
-          </div>
-
-          {/* 60fps Real-Time Audio Spectrum Visualizer */}
-          <div className="flex flex-col gap-1.5">
-            <span className="label-industrial text-[9px] text-[#f2efeb]/60 uppercase tracking-widest px-1">
-              60FPS AUDIO FFT SPECTRUM & CROSSOVER
-            </span>
-            <SpectrumVisualizer
-              cutoffHz={subConfig.cutoffHz}
-              subwooferEnabled={subConfig.enabled}
-              isPowerSaving={isPowerSavingMode}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-3 sm:py-5 flex flex-col gap-5">
+        {activeView === 'player' ? (
+          <>
+            {/* Compact DAC / Audio Status Ribbon */}
+            <StreamTelemetry
+              currentTrack={currentTrack}
+              dacConfig={dacConfig}
+              subConfig={subConfig}
+              bluetoothConfig={bluetoothConfig}
+              transitionConfig={transitionConfig}
+              hardwareSampleRate={audioEngine.getHardwareSampleRate()}
+              limiterEnabled={limiterEnabled}
+              onOpenSettings={() => handleOpenSettingsWithTab('output')}
             />
-          </div>
-        </div>
 
-        {/* Playlist & Multi-Format Library Section */}
-        <section id="playlist" className="mt-4">
-          <PlaylistDrawer
+            {/* Main Stage: Now Playing Player + Visualizers */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Left / Center Primary Player Stage */}
+              <section id="player" className="lg:col-span-7 w-full flex flex-col items-center justify-center">
+                <NowPlayingCoverCard
+                  currentTrack={currentTrack}
+                  isPlaying={isPlaying}
+                  currentTime={currentTime}
+                  duration={duration}
+                  onPlayPause={handlePlayPause}
+                  onNext={handleNextTrack}
+                  onPrevious={handlePreviousTrack}
+                  onSeek={(seconds) => audioEngine.seek(seconds)}
+                  onOpenLyricsModal={() => setIsLyricsOpen(true)}
+                  isShuffle={isShuffle}
+                  onToggleShuffle={() => {
+                    setIsShuffle((prev) => {
+                      const next = !prev;
+                      try {
+                        localStorage.setItem('aurasub_is_shuffle', String(next));
+                      } catch {}
+                      return next;
+                    });
+                  }}
+                  repeatMode={repeatMode}
+                  onCycleRepeat={() => {
+                    setRepeatMode((prev) => {
+                      const next = prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off';
+                      try {
+                        localStorage.setItem('aurasub_repeat_mode', next);
+                      } catch {}
+                      return next;
+                    });
+                  }}
+                  onOpenSettings={(tab) =>
+                    handleOpenSettingsWithTab((tab as SettingsTabId) || 'subwoofer')
+                  }
+                  onOpenPlaylist={() => handleSelectView('library')}
+                  sleepTimerActive={sleepTimer.isActive}
+                  sleepTimerRemaining={formatRemainingMmSs(sleepTimer.remainingSeconds)}
+                  isLiked={currentTrack ? likedTrackIds.includes(currentTrack.id) : false}
+                  onToggleLike={handleToggleLike}
+                />
+              </section>
+
+              {/* Right / Secondary Stage: VU Meters & FFT Spectrum */}
+              <aside className="lg:col-span-5 flex flex-col gap-4 w-full">
+                <div className="flex flex-col gap-1.5">
+                  <span className="label-industrial text-[10px] text-[#f2efeb]/60 tracking-wider px-1">
+                    Stereo Analog VU Metre
+                  </span>
+                  <AnalogVuMeters isPowerSaving={isPowerSavingMode} />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="label-industrial text-[10px] text-[#f2efeb]/60 tracking-wider px-1">
+                    60 FPS FFT Spektrum ve Crossover
+                  </span>
+                  <SpectrumVisualizer
+                    cutoffHz={subConfig.cutoffHz}
+                    subwooferEnabled={subConfig.enabled}
+                    isPowerSaving={isPowerSavingMode}
+                  />
+                </div>
+              </aside>
+            </div>
+          </>
+        ) : (
+          /* Dedicated Organized Music Library (Kitaplık) View */
+          <MusicLibrary
             tracks={tracks}
             currentTrack={currentTrack}
             isPlaying={isPlaying}
+            likedTrackIds={likedTrackIds}
+            onToggleLike={handleToggleLike}
             onSelectTrack={handleSelectTrack}
             onRemoveTrack={handleRemoveTrack}
             onAddFiles={handleAddFiles}
             onOpenScanner={() => setIsScannerOpen(true)}
+            onShufflePlayAll={handleShufflePlaySubset}
           />
-        </section>
+        )}
       </main>
 
-      {/* ============================================================== */}
-      {/* POWERAMP FLOATING BOTTOM DOCK                                 */}
-      {/* ============================================================== */}
+      {/* Floating Mini-Player Bar when browsing Kitaplık */}
+      {activeView === 'library' && (
+        <MiniPlayerBar
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          duration={duration}
+          onPlayPause={handlePlayPause}
+          onNext={handleNextTrack}
+          onOpenPlayer={() => handleSelectView('player')}
+        />
+      )}
+
+      {/* Persistent Bottom Navigation Dock */}
       <PowerampBottomDock
-        onOpenPlaylist={() => scrollToSection('playlist')}
+        activeView={activeView}
+        onSelectView={handleSelectView}
         onOpenAudioSettings={(tab) => handleOpenSettingsWithTab(tab)}
         onOpenScanner={() => setIsScannerOpen(true)}
-        onOpenMenu={() => handleOpenSettingsWithTab('theme_rgb')}
-        activeSection={activeSection}
       />
 
-      {/* ============================================================== */}
-      {/* ALL GRANULAR SETTINGS GATHERED IN THE UNIFIED SETTINGS MODAL   */}
-      {/* ============================================================== */}
+      {/* Unified Settings Modal */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
+        colorMode={colorMode}
+        onChangeColorMode={handleChangeColorMode}
         currentTheme={currentTheme}
         onSelectTheme={handleSelectTheme}
         isFullscreen={isFullscreen}
@@ -785,13 +853,7 @@ export default function App() {
         onUpdateCover={handleUpdateCover}
       />
 
-      {/* Audio Info & Architecture Modal */}
-      <AudioInfoModal
-        isOpen={isHelpOpen}
-        onClose={() => setIsHelpOpen(false)}
-      />
-
-      {/* Mobile QR & Remote Test Modal */}
+      {/* Mobile QR & APK Builder Modal */}
       <MobileTestModal
         isOpen={isMobileTestOpen}
         onClose={() => setIsMobileTestOpen(false)}
@@ -807,9 +869,13 @@ export default function App() {
         existingTracks={tracks}
         onUpdateTracks={(updated) => {
           setTracks(updated);
+          MusicDatabase.saveTracks(updated);
           if (currentTrack) {
             const found = updated.find((t) => t.id === currentTrack.id);
-            if (found) setCurrentTrack(found);
+            if (found) {
+              setCurrentTrack(found);
+              audioEngine.updateCurrentTrackMetadata(found.id, found);
+            }
           }
         }}
       />

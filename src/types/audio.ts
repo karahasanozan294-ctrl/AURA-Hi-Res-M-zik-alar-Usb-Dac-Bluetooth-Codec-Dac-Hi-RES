@@ -47,6 +47,9 @@ export interface AudioTrack {
   syncedLyrics?: LyricLine[]; // Parsed synchronized lyrics
   lrcFileName?: string; // Name of matched / embedded separate .lrc file
   hasSeparateLrc?: boolean; // Flag indicating track has its own distinct lyric file
+  genre?: string;
+  year?: string;
+  addedAt?: number;
 }
 
 export interface EqualizerBand {
@@ -109,6 +112,8 @@ export interface PlaybackTransitionConfig {
   bufferAheadEnabled: boolean;
   gaplessEnabled: boolean;
 }
+
+export type ColorMode = 'dark' | 'light';
 
 export type ThemeId = 'amber' | 'emerald' | 'cyan' | 'purple' | 'crimson' | 'oled';
 

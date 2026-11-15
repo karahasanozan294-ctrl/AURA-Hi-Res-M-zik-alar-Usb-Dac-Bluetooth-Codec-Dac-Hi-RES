@@ -1,0 +1,1160 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUpDown,
+  ChevronRight,
+  Disc,
+  Disc3,
+  FileAudio,
+  Folder,
+  FolderOpen,
+  FolderSearch,
+  FolderTree,
+  Heart,
+  Layers,
+  Mic2,
+  Music,
+  Play,
+  Plus,
+  Search,
+  Shuffle,
+  Trash2,
+  UploadCloud,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import { AudioTrack } from '../types/audio';
+
+export type LibraryCategoryId =
+  | 'home'
+  | 'all'
+  | 'folders'
+  | 'hierarchy'
+  | 'albums'
+  | 'artists'
+  | 'album_artists'
+  | 'formats'
+  | 'favorites';
+
+type SortOption = 'default' | 'title' | 'artist' | 'format' | 'duration';
+
+interface MusicLibraryProps {
+  tracks: AudioTrack[];
+  currentTrack: AudioTrack | null;
+  isPlaying: boolean;
+  likedTrackIds: string[];
+  onToggleLike: (trackId: string) => void;
+  onSelectTrack: (track: AudioTrack) => void;
+  onRemoveTrack: (trackId: string) => void;
+  onAddFiles: (files: FileList) => void;
+  onOpenScanner: () => void;
+  onShufflePlayAll: (subset?: AudioTrack[]) => void;
+}
+
+interface FolderGroup {
+  path: string;
+  name: string;
+  tracks: AudioTrack[];
+}
+
+interface AlbumGroup {
+  name: string;
+  artist: string;
+  coverUrl?: string;
+  coverColor?: string;
+  tracks: AudioTrack[];
+}
+
+interface ArtistGroup {
+  name: string;
+  coverUrl?: string;
+  coverColor?: string;
+  albumsCount: number;
+  tracks: AudioTrack[];
+}
+
+const getTrackFolderPath = (track: AudioTrack): string => {
+  if (track.nativePath) {
+    const normalized = track.nativePath.replace(/\\/g, '/');
+    const idx = normalized.lastIndexOf('/');
+    if (idx > 0) {
+      return normalized.slice(0, idx);
+    }
+  }
+  if (track.sourceType === 'demo') {
+    return '/Stüdyo Örnekleri';
+  }
+  return '/Yerel Dosyalar';
+};
+
+const getFolderDisplayName = (folderPath: string): string => {
+  const parts = folderPath.split('/').filter(Boolean);
+  return parts[parts.length - 1] || folderPath;
+};
+
+export const MusicLibrary: React.FC<MusicLibraryProps> = ({
+  tracks,
+  currentTrack,
+  isPlaying,
+  likedTrackIds,
+  onToggleLike,
+  onSelectTrack,
+  onRemoveTrack,
+  onAddFiles,
+  onOpenScanner,
+  onShufflePlayAll,
+}) => {
+  const [activeCategory, setActiveCategory] = useState<LibraryCategoryId>('home');
+  const [selectedFolderPath, setSelectedFolderPath] = useState<string | null>(null);
+  const [hierarchyPath, setHierarchyPath] = useState<string>('');
+  const [selectedAlbumName, setSelectedAlbumName] = useState<string | null>(null);
+  const [selectedArtistName, setSelectedArtistName] = useState<string | null>(null);
+  const [selectedFormatFilter, setSelectedFormatFilter] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortOption>('default');
+  const [isDragging, setIsDragging] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const likedSet = useMemo(() => new Set(likedTrackIds), [likedTrackIds]);
+
+  const favoriteTracks = useMemo(
+    () => tracks.filter((t) => likedSet.has(t.id)),
+    [tracks, likedSet]
+  );
+
+  // Build folder groups
+  const folderGroups = useMemo<FolderGroup[]>(() => {
+    const map = new Map<string, AudioTrack[]>();
+    for (const track of tracks) {
+      const path = getTrackFolderPath(track);
+      const list = map.get(path) || [];
+      list.push(track);
+      map.set(path, list);
+    }
+    return Array.from(map.entries())
+      .map(([path, items]) => ({
+        path,
+        name: getFolderDisplayName(path),
+        tracks: items,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  }, [tracks]);
+
+  // Build album groups
+  const albumGroups = useMemo<AlbumGroup[]>(() => {
+    const map = new Map<string, AlbumGroup>();
+    for (const track of tracks) {
+      const albumName = (track.album || 'Bilinmeyen Albüm').trim();
+      const existing = map.get(albumName);
+      const usableCover =
+        track.coverUrl &&
+        !track.coverUrl.startsWith('content://media/external/audio/albumart')
+          ? track.coverUrl
+          : undefined;
+      if (!existing) {
+        map.set(albumName, {
+          name: albumName,
+          artist: track.artist || 'Bilinmeyen Sanatçı',
+          coverUrl: usableCover,
+          coverColor: track.coverColor,
+          tracks: [track],
+        });
+      } else {
+        existing.tracks.push(track);
+        if (!existing.coverUrl && usableCover) existing.coverUrl = usableCover;
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, 'tr')
+    );
+  }, [tracks]);
+
+  // Build artist groups
+  const artistGroups = useMemo<ArtistGroup[]>(() => {
+    const map = new Map<string, { albums: Set<string>; tracks: AudioTrack[]; coverUrl?: string; coverColor?: string }>();
+    for (const track of tracks) {
+      const artistName = (track.artist || 'Bilinmeyen Sanatçı').trim();
+      const usableCover =
+        track.coverUrl &&
+        !track.coverUrl.startsWith('content://media/external/audio/albumart')
+          ? track.coverUrl
+          : undefined;
+      const entry = map.get(artistName) || {
+        albums: new Set<string>(),
+        tracks: [],
+        coverUrl: usableCover,
+        coverColor: track.coverColor,
+      };
+      entry.albums.add(track.album || 'Bilinmeyen Albüm');
+      entry.tracks.push(track);
+      if (!entry.coverUrl && usableCover) entry.coverUrl = usableCover;
+      map.set(artistName, entry);
+    }
+    return Array.from(map.entries())
+      .map(([name, val]) => ({
+        name,
+        coverUrl: val.coverUrl,
+        coverColor: val.coverColor,
+        albumsCount: val.albums.size,
+        tracks: val.tracks,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  }, [tracks]);
+
+  // Build format groups
+  const formatGroups = useMemo(() => {
+    const map = new Map<string, AudioTrack[]>();
+    for (const track of tracks) {
+      const fmt = track.format || 'FLAC';
+      const list = map.get(fmt) || [];
+      list.push(track);
+      map.set(fmt, list);
+    }
+    return Array.from(map.entries())
+      .map(([format, items]) => ({ format, tracks: items }))
+      .sort((a, b) => b.tracks.length - a.tracks.length);
+  }, [tracks]);
+
+  // Hierarchy browser state derived from folder paths
+  const hierarchyNodes = useMemo(() => {
+    const currentSegments = hierarchyPath.split('/').filter(Boolean);
+    const childFoldersMap = new Map<string, number>();
+    const directTracks: AudioTrack[] = [];
+
+    for (const track of tracks) {
+      const folderPath = getTrackFolderPath(track);
+      const segs = folderPath.split('/').filter(Boolean);
+
+      const matchesPrefix = currentSegments.every((seg, idx) => segs[idx] === seg);
+      if (!matchesPrefix) continue;
+
+      if (segs.length === currentSegments.length) {
+        directTracks.push(track);
+      } else if (segs.length > currentSegments.length) {
+        const nextSeg = segs[currentSegments.length];
+        childFoldersMap.set(nextSeg, (childFoldersMap.get(nextSeg) || 0) + 1);
+      }
+    }
+
+    const childFolders = Array.from(childFoldersMap.entries())
+      .map(([name, count]) => ({
+        name,
+        fullPath: `/${[...currentSegments, name].join('/')}`,
+        count,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+
+    return { currentSegments, childFolders, directTracks };
+  }, [tracks, hierarchyPath]);
+
+  const sortTracks = (list: AudioTrack[]): AudioTrack[] => {
+    if (sortBy === 'default') return list;
+    return [...list].sort((a, b) => {
+      if (sortBy === 'title') return a.title.localeCompare(b.title, 'tr');
+      if (sortBy === 'artist') return a.artist.localeCompare(b.artist, 'tr');
+      if (sortBy === 'format') return a.format.localeCompare(b.format);
+      if (sortBy === 'duration') return b.duration - a.duration;
+      return 0;
+    });
+  };
+
+  const applySearchFilter = (list: AudioTrack[]): AudioTrack[] => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sortTracks(list);
+    return sortTracks(
+      list.filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.artist.toLowerCase().includes(q) ||
+          t.album.toLowerCase().includes(q) ||
+          t.format.toLowerCase().includes(q)
+      )
+    );
+  };
+
+  const formatSeconds = (sec: number) => {
+    if (!sec || isNaN(sec)) return '0:00';
+    const mins = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${mins}:${s < 10 ? '0' : ''}${s}`;
+  };
+
+  const handleOpenCategory = (cat: LibraryCategoryId) => {
+    setActiveCategory(cat);
+    setSelectedFolderPath(null);
+    setSelectedAlbumName(null);
+    setSelectedArtistName(null);
+    setSelectedFormatFilter(null);
+    setHierarchyPath('');
+  };
+
+  const handleBackNavigation = () => {
+    if (selectedFolderPath) {
+      setSelectedFolderPath(null);
+      return;
+    }
+    if (selectedAlbumName) {
+      setSelectedAlbumName(null);
+      return;
+    }
+    if (selectedArtistName) {
+      setSelectedArtistName(null);
+      return;
+    }
+    if (selectedFormatFilter) {
+      setSelectedFormatFilter(null);
+      return;
+    }
+    if (activeCategory === 'hierarchy' && hierarchyPath) {
+      const segs = hierarchyPath.split('/').filter(Boolean);
+      segs.pop();
+      setHierarchyPath(segs.length > 0 ? `/${segs.join('/')}` : '');
+      return;
+    }
+    setActiveCategory('home');
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      onAddFiles(e.dataTransfer.files);
+    }
+  };
+
+  const renderTrackRow = (track: AudioTrack) => {
+    const isCurrent = currentTrack?.id === track.id;
+    const isLiked = likedSet.has(track.id);
+    const hasCover =
+      !!track.coverUrl &&
+      !track.coverUrl.startsWith('content://media/external/audio/albumart');
+
+    return (
+      <div
+        key={track.id}
+        onClick={() => onSelectTrack(track)}
+        className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl border transition-all cursor-pointer group min-h-[64px] ${
+          isCurrent
+            ? 'bg-neutral-900 border-amber-400/50 shadow-md'
+            : 'bg-neutral-900/60 border-neutral-800/80 hover:bg-neutral-900 hover:border-neutral-700'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          {/* Square Thumbnail */}
+          <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 border border-neutral-800 relative bg-neutral-950 flex items-center justify-center">
+            {hasCover ? (
+              <img
+                src={track.coverUrl}
+                alt={track.title}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div
+                className="w-full h-full flex items-center justify-center text-[10px] font-bold font-mono"
+                style={{
+                  background: `radial-gradient(circle at 30% 30%, ${
+                    track.coverColor || '#f59e0b'
+                  }cc 0%, #17171a 85%)`,
+                  color: '#ffffff',
+                }}
+              >
+                {track.format}
+              </div>
+            )}
+            {isCurrent && (
+              <div className="absolute inset-0 bg-black/45 flex items-center justify-center backdrop-blur-[1px]">
+                <Disc
+                  className={`w-4 h-4 text-amber-400 ${
+                    isPlaying ? 'animate-spin [animation-duration:3s]' : ''
+                  }`}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Unboxed Title & Metadata */}
+          <div className="flex flex-col min-w-0 flex-1">
+            <span
+              className={`text-sm font-semibold truncate ${
+                isCurrent ? 'text-amber-400' : 'text-neutral-100'
+              }`}
+            >
+              {track.title}
+            </span>
+            <div className="flex items-center gap-1.5 text-xs text-neutral-400 truncate mt-0.5">
+              <span className="truncate">{track.artist}</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-neutral-500 truncate">{track.album}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Specs & Actions (Clean Unboxed Tabular Text) */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 font-mono-numbers text-xs">
+          <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-neutral-400">
+            <span
+              className={
+                track.format === 'FLAC' ||
+                track.format === 'ALAC' ||
+                track.format === 'WAV'
+                  ? 'text-cyan-400 font-semibold'
+                  : 'text-amber-400 font-semibold'
+              }
+            >
+              {track.format}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{Math.round(track.sampleRate / 1000)}kHz</span>
+          </div>
+
+          <span className="text-neutral-400 min-w-[38px] text-right tabular-nums text-[11px]">
+            {formatSeconds(track.duration)}
+          </span>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleLike(track.id);
+            }}
+            className={`min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+              isLiked
+                ? 'text-rose-400 hover:bg-rose-500/10'
+                : 'text-neutral-500 hover:text-neutral-200 hover:bg-white/10'
+            }`}
+            title={isLiked ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+            aria-label={isLiked ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+          >
+            <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
+          </button>
+
+          {track.sourceType === 'file' && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemoveTrack(track.id);
+              }}
+              className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+              title="Kitaplıktan Kaldır"
+              aria-label="Kitaplıktan Kaldır"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // Determine current view title & drill-down subtitle
+  const getHeaderContext = () => {
+    if (selectedFolderPath) return getFolderDisplayName(selectedFolderPath);
+    if (selectedAlbumName) return selectedAlbumName;
+    if (selectedArtistName) return selectedArtistName;
+    if (selectedFormatFilter) return `${selectedFormatFilter} Kayıtları`;
+    switch (activeCategory) {
+      case 'all':
+        return 'Tüm Şarkılar';
+      case 'folders':
+        return 'Klasörler';
+      case 'hierarchy':
+        return hierarchyPath || 'Klasör Hiyerarşisi';
+      case 'albums':
+        return 'Albümler';
+      case 'artists':
+        return 'Sanatçılar';
+      case 'album_artists':
+        return 'Albüm Sanatçıları';
+      case 'formats':
+        return 'Formatlar & Hi-Res';
+      case 'favorites':
+        return 'Favoriler';
+      default:
+        return 'Kitaplık';
+    }
+  };
+
+  // Library Category Items (Original clean AuraSub cards inspired by the user's reference)
+  const categories = [
+    {
+      id: 'all' as LibraryCategoryId,
+      title: 'Tüm Şarkılar',
+      subtitle: `${tracks.length} parça · Karışık veya sıralı`,
+      icon: Music,
+      tintBg: 'bg-sky-500/15',
+      tintText: 'text-sky-400',
+    },
+    {
+      id: 'folders' as LibraryCategoryId,
+      title: 'Klasörler',
+      subtitle: `${folderGroups.length} müzik klasörü`,
+      icon: Folder,
+      tintBg: 'bg-blue-500/15',
+      tintText: 'text-blue-400',
+    },
+    {
+      id: 'hierarchy' as LibraryCategoryId,
+      title: 'Klasör Hiyerarşisi',
+      subtitle: 'Dizin ağacı ile gezinin',
+      icon: FolderTree,
+      tintBg: 'bg-indigo-500/15',
+      tintText: 'text-indigo-400',
+    },
+    {
+      id: 'albums' as LibraryCategoryId,
+      title: 'Albümler',
+      subtitle: `${albumGroups.length} albüm koleksiyonu`,
+      icon: Disc3,
+      tintBg: 'bg-violet-500/15',
+      tintText: 'text-violet-400',
+    },
+    {
+      id: 'artists' as LibraryCategoryId,
+      title: 'Sanatçılar',
+      subtitle: `${artistGroups.length} sanatçı`,
+      icon: Mic2,
+      tintBg: 'bg-purple-500/15',
+      tintText: 'text-purple-400',
+    },
+    {
+      id: 'album_artists' as LibraryCategoryId,
+      title: 'Albüm Sanatçıları',
+      subtitle: 'Sanatçı bazlı albüm arşivi',
+      icon: UserCheck,
+      tintBg: 'bg-fuchsia-500/15',
+      tintText: 'text-fuchsia-400',
+    },
+    {
+      id: 'formats' as LibraryCategoryId,
+      title: 'Formatlar & Hi-Res',
+      subtitle: `${formatGroups.map((f) => f.format).slice(0, 3).join(' · ') || 'FLAC · MP3'}`,
+      icon: Layers,
+      tintBg: 'bg-teal-500/15',
+      tintText: 'text-teal-400',
+    },
+    {
+      id: 'favorites' as LibraryCategoryId,
+      title: 'Favoriler',
+      subtitle: `${favoriteTracks.length} beğenilen parça`,
+      icon: Heart,
+      tintBg: 'bg-rose-500/15',
+      tintText: 'text-rose-400',
+    },
+  ];
+
+  // Determine tracklist when drilled down into a concrete list
+  let activeTrackList: AudioTrack[] | null = null;
+  if (activeCategory === 'all') {
+    activeTrackList = tracks;
+  } else if (activeCategory === 'favorites') {
+    activeTrackList = favoriteTracks;
+  } else if (activeCategory === 'folders' && selectedFolderPath) {
+    activeTrackList = tracks.filter((t) => getTrackFolderPath(t) === selectedFolderPath);
+  } else if (activeCategory === 'albums' && selectedAlbumName) {
+    activeTrackList = tracks.filter(
+      (t) => (t.album || 'Bilinmeyen Albüm').trim() === selectedAlbumName
+    );
+  } else if (
+    (activeCategory === 'artists' || activeCategory === 'album_artists') &&
+    selectedArtistName
+  ) {
+    activeTrackList = tracks.filter(
+      (t) => (t.artist || 'Bilinmeyen Sanatçı').trim() === selectedArtistName
+    );
+  } else if (activeCategory === 'formats' && selectedFormatFilter) {
+    activeTrackList = tracks.filter((t) => t.format === selectedFormatFilter);
+  }
+
+  // Global search override when user types inside Kitaplık Home
+  const isSearchingHome = activeCategory === 'home' && searchQuery.trim().length > 0;
+  const displayedHomeSearchTracks = useMemo(
+    () => (isSearchingHome ? applySearchFilter(tracks) : []),
+    [isSearchingHome, tracks, searchQuery, sortBy]
+  );
+
+  return (
+    <section
+      id="library"
+      onDragOver={handleDragOver}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={handleDrop}
+      className={`w-full max-w-5xl mx-auto flex flex-col gap-5 pb-36 transition-colors ${
+        isDragging ? 'ring-2 ring-amber-400/60 rounded-3xl p-2' : ''
+      }`}
+    >
+      {/* Hidden File Input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,audio/*,video/mp4"
+        multiple
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            onAddFiles(e.target.files);
+            e.target.value = '';
+          }
+        }}
+        className="hidden"
+      />
+
+      {/* Top Kitaplık Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <div className="flex items-center gap-3 min-w-0">
+          {activeCategory !== 'home' && (
+            <button
+              type="button"
+              onClick={handleBackNavigation}
+              className="min-w-[44px] min-h-[44px] rounded-2xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/50 flex items-center justify-center text-neutral-200 transition-colors cursor-pointer shrink-0"
+              aria-label="Geri"
+              title="Geri"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
+          <div className="flex flex-col min-w-0">
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-neutral-100 truncate">
+              {getHeaderContext()}
+            </h2>
+            <p className="text-xs text-neutral-400 font-mono-numbers mt-0.5">
+              {tracks.length} parça · {albumGroups.length} albüm · {folderGroups.length} klasör
+            </p>
+          </div>
+        </div>
+
+        {/* Right Primary Actions */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenScanner}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            title="Depolamadaki müzik klasörlerini tara"
+          >
+            <FolderSearch className="w-4 h-4 text-amber-400" />
+            <span>Klasör Tara</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            title="Cihazdan ses dosyası seç"
+          >
+            <Plus className="w-4 h-4 text-amber-400" />
+            <span>Dosya Ekle</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Search + Play Actions Bar */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-500 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Şarkı, sanatçı, albüm veya format ara..."
+            className="w-full min-h-[44px] bg-neutral-900/90 border border-neutral-800 rounded-2xl pl-10 pr-10 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-amber-400/60 transition-colors"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-neutral-400 hover:text-neutral-200 cursor-pointer"
+              aria-label="Aramayı temizle"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              const target = activeTrackList && activeTrackList.length > 0 ? activeTrackList : tracks;
+              if (target.length > 0) onSelectTrack(target[0]);
+            }}
+            className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-2xl bg-[#f2efeb] text-[#111113] hover:bg-amber-400 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            <span>Tümünü Çal</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onShufflePlayAll(
+                activeTrackList && activeTrackList.length > 0 ? activeTrackList : tracks
+              )
+            }
+            className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Shuffle className="w-3.5 h-3.5 text-amber-400" />
+            <span>Karışık</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* VIEW 1: SEARCH RESULTS OVERRIDE ON KITAPILIK HOME                 */}
+      {/* ================================================================= */}
+      {isSearchingHome && (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-semibold text-neutral-400">
+              Arama Sonuçları ({displayedHomeSearchTracks.length})
+            </span>
+          </div>
+          {displayedHomeSearchTracks.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center text-sm text-neutral-400">
+              “{searchQuery}” ile eşleşen parça bulunamadı.
+            </div>
+          ) : (
+            displayedHomeSearchTracks.map(renderTrackRow)
+          )}
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 2: KİTAPLIK HOME (CLEAN ORGANIZED CATEGORY HUB)              */}
+      {/* ================================================================= */}
+      {activeCategory === 'home' && !isSearchingHome && (
+        <div className="flex flex-col gap-6">
+          {/* Categories Bento Grid (2 cols desktop/tablet, sleek cards on mobile) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {categories.map((cat) => {
+              const IconComp = cat.icon;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => handleOpenCategory(cat.id)}
+                  className="group flex items-center justify-between gap-3.5 p-4 rounded-2xl bg-neutral-900/80 hover:bg-neutral-900 border border-neutral-800/90 hover:border-amber-400/40 text-left transition-all active:scale-[0.98] cursor-pointer min-h-[72px]"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div
+                      className={`w-11 h-11 rounded-2xl ${cat.tintBg} flex items-center justify-center shrink-0 transition-transform group-hover:scale-105`}
+                    >
+                      <IconComp className={`w-5 h-5 ${cat.tintText}`} />
+                    </div>
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-sm sm:text-[15px] font-bold text-neutral-100 truncate">
+                        {cat.title}
+                      </span>
+                      <span className="text-xs text-neutral-400 truncate mt-0.5">
+                        {cat.subtitle}
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-neutral-500 group-hover:text-amber-400 shrink-0 transition-colors" />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Quick Album Shelf (Horizontal Preview Cards) */}
+          {albumGroups.length > 0 && (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-sm font-bold text-neutral-200 tracking-tight">
+                  Öne Çıkan Albümler
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => handleOpenCategory('albums')}
+                  className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer"
+                >
+                  Tümünü Gör
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3">
+                {albumGroups.slice(0, 5).map((album) => (
+                  <button
+                    key={album.name}
+                    type="button"
+                    onClick={() => {
+                      setActiveCategory('albums');
+                      setSelectedAlbumName(album.name);
+                    }}
+                    className="group flex flex-col gap-2 p-2.5 rounded-2xl bg-neutral-900/70 hover:bg-neutral-900 border border-neutral-800/80 hover:border-amber-400/40 text-left transition-all cursor-pointer"
+                  >
+                    <div className="w-full aspect-square rounded-xl overflow-hidden bg-neutral-950 border border-neutral-800 relative">
+                      {album.coverUrl ? (
+                        <img
+                          src={album.coverUrl}
+                          alt={album.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div
+                          className="w-full h-full flex items-center justify-center"
+                          style={{
+                            background: `radial-gradient(circle at 30% 30%, ${
+                              album.coverColor || '#f59e0b'
+                            }99 0%, #141418 85%)`,
+                          }}
+                        >
+                          <Disc3 className="w-9 h-9 text-white/70" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-col min-w-0 px-0.5">
+                      <span className="text-xs font-bold text-neutral-100 truncate">
+                        {album.name}
+                      </span>
+                      <span className="text-[11px] text-neutral-400 truncate">
+                        {album.artist} · {album.tracks.length} parça
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Quick Track List Preview + Drag & Drop Box */}
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-sm font-bold text-neutral-200 tracking-tight">
+                Son Parçalar ({tracks.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => handleOpenCategory('all')}
+                className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer"
+              >
+                Tüm Liste
+              </button>
+            </div>
+            <div className="flex flex-col gap-2">
+              {tracks.slice(0, 6).map(renderTrackRow)}
+            </div>
+          </div>
+
+          {/* Drag & Drop Quick Add Card */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="border-2 border-dashed border-neutral-800 hover:border-amber-400/50 rounded-2xl p-5 text-center transition-colors cursor-pointer flex flex-col items-center justify-center gap-1.5 bg-neutral-900/40"
+          >
+            <UploadCloud className="w-6 h-6 text-amber-400" />
+            <span className="text-xs font-semibold text-neutral-200">
+              Cihazdan Müzik Ekle veya Buraya Sürükle
+            </span>
+            <span className="text-[11px] text-neutral-400">
+              FLAC · ALAC · WAV · MP3 · MP4 · AAC · OGG desteklenir
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 3: DIRECT TRACKLIST VIEWS (ALL / FAVORITES / DRILLED-DOWN)   */}
+      {/* ================================================================= */}
+      {activeTrackList !== null && (
+        <div className="flex flex-col gap-3">
+          {/* Sort Control Strip */}
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="text-xs text-neutral-400 font-mono-numbers">
+              {applySearchFilter(activeTrackList).length} parça listeleniyor
+            </span>
+            <div className="flex items-center gap-1.5">
+              <ArrowUpDown className="w-3.5 h-3.5 text-neutral-500" />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                className="bg-neutral-900 border border-neutral-800 rounded-xl px-2.5 py-1 text-xs text-neutral-200 focus:outline-none focus:border-amber-400/50 cursor-pointer"
+                aria-label="Sıralama ölçütü"
+              >
+                <option value="default">Varsayılan Sıra</option>
+                <option value="title">Ada Göre (A-Z)</option>
+                <option value="artist">Sanatçıya Göre</option>
+                <option value="format">Ses Formatına Göre</option>
+                <option value="duration">Süreye Göre</option>
+              </select>
+            </div>
+          </div>
+
+          {applySearchFilter(activeTrackList).length === 0 ? (
+            <div className="p-10 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center flex flex-col items-center gap-3">
+              <Music className="w-10 h-10 text-neutral-500" />
+              <div className="flex flex-col gap-1">
+                <span className="text-sm font-bold text-neutral-200">
+                  {activeCategory === 'favorites'
+                    ? 'Henüz favori şarkınız yok'
+                    : 'Listede eşleşen şarkı bulunamadı'}
+                </span>
+                <span className="text-xs text-neutral-400">
+                  {activeCategory === 'favorites'
+                    ? 'Oynatıcıda veya listede kalp simgesine dokunarak favorilere ekleyebilirsiniz.'
+                    : 'Klasör Tara veya Dosya Ekle butonlarıyla müzik ekleyebilirsiniz.'}
+                </span>
+              </div>
+              {activeCategory === 'favorites' && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenCategory('all')}
+                  className="px-4 py-2 rounded-xl bg-amber-400/15 border border-amber-400/40 text-amber-300 text-xs font-semibold cursor-pointer"
+                >
+                  Tüm Şarkılara Göz At
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {applySearchFilter(activeTrackList).map(renderTrackRow)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 4: FOLDERS GRID                                              */}
+      {/* ================================================================= */}
+      {activeCategory === 'folders' && !selectedFolderPath && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {folderGroups.map((folder) => (
+            <button
+              key={folder.path}
+              type="button"
+              onClick={() => setSelectedFolderPath(folder.path)}
+              className="flex items-center justify-between gap-3 p-4 rounded-2xl bg-neutral-900/80 hover:bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-left transition-all cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-blue-500/15 flex items-center justify-center shrink-0">
+                  <FolderOpen className="w-5 h-5 text-blue-400" />
+                </div>
+                <div className="flex flex-col min-w-0">
+                  <span className="text-sm font-bold text-neutral-100 truncate">
+                    {folder.name}
+                  </span>
+                  <span className="text-[11px] text-neutral-500 font-mono truncate">
+                    {folder.path}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-xs font-mono-numbers text-neutral-400">
+                  {folder.tracks.length}
+                </span>
+                <ChevronRight className="w-4 h-4 text-neutral-500" />
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 5: FOLDER HIERARCHY BROWSER                                  */}
+      {/* ================================================================= */}
+      {activeCategory === 'hierarchy' && (
+        <div className="flex flex-col gap-4">
+          {/* Interactive Breadcrumb */}
+          <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 rounded-2xl bg-neutral-900/70 border border-neutral-800 text-xs font-mono">
+            <button
+              type="button"
+              onClick={() => setHierarchyPath('')}
+              className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
+                !hierarchyPath
+                  ? 'bg-amber-400/20 text-amber-300 font-bold'
+                  : 'text-neutral-400 hover:text-neutral-100'
+              }`}
+            >
+              Kök Dizin
+            </button>
+            {hierarchyNodes.currentSegments.map((seg, idx) => {
+              const target = `/${hierarchyNodes.currentSegments.slice(0, idx + 1).join('/')}`;
+              const isLast = idx === hierarchyNodes.currentSegments.length - 1;
+              return (
+                <React.Fragment key={target}>
+                  <span className="text-neutral-600">/</span>
+                  <button
+                    type="button"
+                    onClick={() => setHierarchyPath(target)}
+                    className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
+                      isLast
+                        ? 'bg-amber-400/20 text-amber-300 font-bold'
+                        : 'text-neutral-400 hover:text-neutral-100'
+                    }`}
+                  >
+                    {seg}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+          </div>
+
+          {hierarchyNodes.childFolders.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {hierarchyNodes.childFolders.map((sub) => (
+                <button
+                  key={sub.fullPath}
+                  type="button"
+                  onClick={() => setHierarchyPath(sub.fullPath)}
+                  className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-neutral-900/80 hover:bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-left transition-all cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-500/15 flex items-center justify-center shrink-0">
+                      <Folder className="w-5 h-5 text-indigo-400" />
+                    </div>
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-sm font-bold text-neutral-100 truncate">
+                        {sub.name}
+                      </span>
+                      <span className="text-[11px] text-neutral-400">
+                        {sub.count} dosya içeriyor
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-neutral-500 shrink-0" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {hierarchyNodes.directTracks.length > 0 && (
+            <div className="flex flex-col gap-2">
+              {applySearchFilter(hierarchyNodes.directTracks).map(renderTrackRow)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 6: ALBUMS VISUAL GRID                                        */}
+      {/* ================================================================= */}
+      {activeCategory === 'albums' && !selectedAlbumName && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+          {albumGroups.map((album) => (
+            <button
+              key={album.name}
+              type="button"
+              onClick={() => setSelectedAlbumName(album.name)}
+              className="group flex flex-col gap-2.5 p-3 rounded-2xl bg-neutral-900/80 hover:bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-left transition-all cursor-pointer"
+            >
+              <div className="w-full aspect-square rounded-xl overflow-hidden bg-neutral-950 border border-neutral-800 relative">
+                {album.coverUrl ? (
+                  <img
+                    src={album.coverUrl}
+                    alt={album.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                ) : (
+                  <div
+                    className="w-full h-full flex items-center justify-center"
+                    style={{
+                      background: `radial-gradient(circle at 30% 30%, ${
+                        album.coverColor || '#7e22ce'
+                      }cc 0%, #141418 85%)`,
+                    }}
+                  >
+                    <Disc3 className="w-12 h-12 text-white/75" />
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-col min-w-0">
+                <span className="text-sm font-bold text-neutral-100 truncate">
+                  {album.name}
+                </span>
+                <span className="text-xs text-neutral-400 truncate mt-0.5">
+                  {album.artist} · {album.tracks.length} parça
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 7: ARTISTS & ALBUM ARTISTS                                   */}
+      {/* ================================================================= */}
+      {(activeCategory === 'artists' || activeCategory === 'album_artists') &&
+        !selectedArtistName && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {artistGroups.map((artist) => (
+              <button
+                key={artist.name}
+                type="button"
+                onClick={() => setSelectedArtistName(artist.name)}
+                className="flex items-center justify-between gap-3.5 p-3.5 rounded-2xl bg-neutral-900/80 hover:bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-left transition-all cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-12 h-12 rounded-full overflow-hidden border border-neutral-800 bg-neutral-950 flex items-center justify-center shrink-0">
+                    {artist.coverUrl ? (
+                      <img
+                        src={artist.coverUrl}
+                        alt={artist.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Mic2 className="w-5 h-5 text-purple-400" />
+                    )}
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-sm font-bold text-neutral-100 truncate">
+                      {artist.name}
+                    </span>
+                    <span className="text-xs text-neutral-400 mt-0.5">
+                      {artist.albumsCount} albüm · {artist.tracks.length} parça
+                    </span>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-neutral-500 shrink-0" />
+              </button>
+            ))}
+          </div>
+        )}
+
+      {/* ================================================================= */}
+      {/* VIEW 8: AUDIO FORMATS & HI-RES FILTER                             */}
+      {/* ================================================================= */}
+      {activeCategory === 'formats' && !selectedFormatFilter && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {formatGroups.map((grp) => (
+            <button
+              key={grp.format}
+              type="button"
+              onClick={() => setSelectedFormatFilter(grp.format)}
+              className="flex items-center justify-between gap-3 p-4 rounded-2xl bg-neutral-900/80 hover:bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-left transition-all cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-teal-500/15 flex items-center justify-center shrink-0">
+                  <FileAudio className="w-5 h-5 text-teal-400" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-sm font-bold text-neutral-100 font-mono">
+                    {grp.format}
+                  </span>
+                  <span className="text-xs text-neutral-400">
+                    {grp.format === 'FLAC' || grp.format === 'ALAC' || grp.format === 'WAV'
+                      ? 'Kayıpsız Hi-Res Ses'
+                      : 'Sıkıştırılmış Ses Akışı'}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-mono-numbers text-neutral-300 font-semibold">
+                  {grp.tracks.length} parça
+                </span>
+                <ChevronRight className="w-4 h-4 text-neutral-500" />
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+};

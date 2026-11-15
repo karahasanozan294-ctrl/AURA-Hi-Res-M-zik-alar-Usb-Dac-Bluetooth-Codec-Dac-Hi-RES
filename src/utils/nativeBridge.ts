@@ -136,7 +136,7 @@ declare global {
   }
 }
 
-function convertNativeFilePathToUrl(filePath: string): string {
+export function convertNativeFilePathToUrl(filePath: string): string {
   if (!filePath) return '';
   if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('content://')) {
     return filePath;

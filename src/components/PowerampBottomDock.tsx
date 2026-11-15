@@ -1,61 +1,78 @@
 import React from 'react';
-import { LayoutGrid, Sliders, Search, Menu } from 'lucide-react';
+import { Disc3, LayoutGrid, Search, Sliders } from 'lucide-react';
 import { SettingsTabId } from './SettingsModal';
 
 interface PowerampBottomDockProps {
-  onOpenPlaylist: () => void;
+  activeView: 'player' | 'library';
+  onSelectView: (view: 'player' | 'library') => void;
   onOpenAudioSettings: (tab: SettingsTabId) => void;
   onOpenScanner: () => void;
-  onOpenMenu: () => void;
-  activeSection?: string;
 }
 
 export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
-  onOpenPlaylist,
+  activeView,
+  onSelectView,
   onOpenAudioSettings,
   onOpenScanner,
-  onOpenMenu,
-  activeSection = 'player',
 }) => {
   return (
-    <div className="fixed bottom-4 inset-x-0 z-40 flex items-center justify-center px-4 pointer-events-none">
-      <div className="pointer-events-auto bg-[#17171a]/90 backdrop-blur-xl border border-white/15 px-6 py-2.5 rounded-full shadow-2xl flex items-center justify-between gap-8 sm:gap-12 text-white/70">
-        {/* 1. Library / Playlist */}
+    <nav
+      aria-label="Alt gezinti çubuğu"
+      className="fixed bottom-0 inset-x-0 z-40 bg-[#111113]/95 backdrop-blur-xl border-t border-white/10 px-2 py-1"
+    >
+      <div className="max-w-lg mx-auto grid grid-cols-4 items-center">
+        {/* 1. Kitaplık (Library) */}
         <button
-          onClick={onOpenPlaylist}
-          className="p-1 hover:text-white transition-colors active:scale-90"
-          title="Müzik Kütüphanesi & Çalma Listesi"
+          type="button"
+          onClick={() => onSelectView('library')}
+          className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
+            activeView === 'library'
+              ? 'text-amber-400 font-bold'
+              : 'text-white/60 hover:text-white'
+          }`}
+          title="Müzik Kitaplığı"
         >
-          <LayoutGrid className="w-5 h-5 sm:w-6 sm:h-6" />
+          <LayoutGrid className="w-5 h-5" />
+          <span className="text-[10px] tracking-tight">Kitaplık</span>
         </button>
 
-        {/* 2. Equalizer & Subwoofer Audio FX */}
+        {/* 2. Çalar (Player Stage) */}
         <button
+          type="button"
+          onClick={() => onSelectView('player')}
+          className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
+            activeView === 'player'
+              ? 'text-amber-400 font-bold'
+              : 'text-white/60 hover:text-white'
+          }`}
+          title="Oynatıcı Ekranı"
+        >
+          <Disc3 className="w-5 h-5" />
+          <span className="text-[10px] tracking-tight">Çalar</span>
+        </button>
+
+        {/* 3. Subwoofer & EQ */}
+        <button
+          type="button"
           onClick={() => onOpenAudioSettings('subwoofer')}
-          className="p-1 hover:text-amber-400 transition-colors active:scale-90"
-          title="Subwoofer, Dinamik Bas & Ekolayzer"
+          className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/60 hover:text-amber-400 transition-colors cursor-pointer"
+          title="Subwoofer & Ekolayzer"
         >
-          <Sliders className="w-5 h-5 sm:w-6 sm:h-6 text-amber-400" />
+          <Sliders className="w-5 h-5" />
+          <span className="text-[10px] tracking-tight">Sub & EQ</span>
         </button>
 
-        {/* 3. Search / Folder Scanner */}
+        {/* 4. Klasör Tara / Ara */}
         <button
+          type="button"
           onClick={onOpenScanner}
-          className="p-1 hover:text-white transition-colors active:scale-90"
+          className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/60 hover:text-white transition-colors cursor-pointer"
           title="Müzik Klasörünü Tara"
         >
-          <Search className="w-5 h-5 sm:w-6 sm:h-6" />
-        </button>
-
-        {/* 4. Menu / System Settings */}
-        <button
-          onClick={onOpenMenu}
-          className="p-1 hover:text-white transition-colors active:scale-90"
-          title="AuraSub Menü & Ayarlar"
-        >
-          <Menu className="w-5 h-5 sm:w-6 sm:h-6" />
+          <Search className="w-5 h-5" />
+          <span className="text-[10px] tracking-tight">Tara</span>
         </button>
       </div>
-    </div>
+    </nav>
   );
 };

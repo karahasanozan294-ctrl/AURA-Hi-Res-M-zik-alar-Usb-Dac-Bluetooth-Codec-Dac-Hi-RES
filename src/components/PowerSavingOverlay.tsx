@@ -78,6 +78,7 @@ export const PowerSavingOverlay: React.FC<PowerSavingOverlayProps> = ({
 
   return (
     <div
+      data-oled-dark="true"
       onClick={onWake}
       className="fixed inset-0 z-[9999] bg-black text-neutral-300 flex flex-col justify-between items-center p-6 sm:p-10 select-none cursor-pointer animate-in fade-in duration-700"
       title="Uyanmak için herhangi bir yere dokunun"

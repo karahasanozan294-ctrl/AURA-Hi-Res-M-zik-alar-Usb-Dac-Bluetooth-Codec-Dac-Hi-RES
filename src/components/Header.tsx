@@ -1,42 +1,33 @@
 import React, { useRef, useState } from 'react';
 import {
   Check,
-  Disc3,
   FolderPlus,
-  FolderSearch,
-  HelpCircle,
-  Maximize,
-  Minimize,
+  Moon,
   Settings,
   Share2,
   Smartphone,
-  WifiOff,
+  Sun,
 } from 'lucide-react';
+import { ColorMode } from '../types/audio';
 
 interface HeaderProps {
   onAddFiles: (files: FileList) => void;
-  activeSection: string;
-  onNavigate: (section: string) => void;
-  onOpenHelp: () => void;
+  activeView: 'player' | 'library';
+  onSelectView: (view: 'player' | 'library') => void;
   onOpenMobileTest: () => void;
-  onOpenScanner: () => void;
   onOpenSettings: () => void;
-  isFullscreen: boolean;
-  onToggleFullscreen: () => void;
-  isOffline: boolean;
+  colorMode: ColorMode;
+  onToggleColorMode: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   onAddFiles,
-  activeSection,
-  onNavigate,
-  onOpenHelp,
+  activeView,
+  onSelectView,
   onOpenMobileTest,
-  onOpenScanner,
   onOpenSettings,
-  isFullscreen,
-  onToggleFullscreen,
-  isOffline,
+  colorMode,
+  onToggleColorMode,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -61,58 +52,50 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="flex items-center justify-between gap-2 sm:gap-6 px-3 sm:px-6 py-2 sm:py-3 border-b-2 border-[#f2efeb]/20 bg-[#111113]/95 sticky top-0 z-40 backdrop-blur-md w-full max-w-full overflow-hidden">
-      {/* Zone 1: Industrial Brand Wordmark */}
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-        <a href="/" className="flex flex-col group">
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <div className="w-3.5 h-3.5 sm:w-4 sm:h-4 bg-amber-400 text-[#111113] flex items-center justify-center font-syne font-black text-[8px] sm:text-[9px] leading-none">
-              ■
-            </div>
-            <h1 className="font-syne text-base sm:text-lg font-extrabold tracking-tight text-[#f2efeb] group-hover:text-amber-400 transition-colors">
-              AURASUB
-            </h1>
-          </div>
-          <span className="label-industrial text-[8px] sm:text-[9px] tracking-[0.15em] sm:tracking-[0.2em] mt-0.5">
-            HI-RES DAC SYSTEM
-          </span>
-        </a>
-        {isOffline && (
-          <span className="flex items-center gap-1 font-mono-numbers text-[9px] sm:text-[10px] text-amber-400 bg-amber-500/10 px-1.5 py-0.5 border border-amber-500/30">
-            <WifiOff className="w-2.5 h-2.5" />
-            <span>OFFLINE</span>
-          </span>
-        )}
-      </div>
+    <header className="flex items-center justify-between gap-4 px-3 sm:px-6 h-14 border-b border-white/10 bg-[#111113]/95 sticky top-0 z-40 backdrop-blur-md w-full max-w-full overflow-hidden">
+      {/* Zone 1: Clean Brand Wordmark */}
+      <button
+        type="button"
+        onClick={() => onSelectView('player')}
+        className="font-syne text-base sm:text-lg font-extrabold tracking-tight text-[#f2efeb] hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+      >
+        AURASUB
+      </button>
 
-      {/* Zone 2: Navigation Links (Clean, Uncluttered: Player, Playlist, Settings) */}
-      <nav className="hidden md:flex items-center gap-6 text-xs font-medium">
+      {/* Zone 2: Clean Typography Navigation Links */}
+      <nav className="hidden md:flex items-center gap-6 text-xs font-semibold">
         <button
-          onClick={() => onNavigate('player')}
-          className={`label-industrial transition-colors cursor-pointer ${
-            activeSection === 'player' ? 'text-amber-400 font-bold !text-amber-400' : 'hover:text-[#f2efeb]'
+          type="button"
+          onClick={() => onSelectView('player')}
+          className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer pb-0.5 ${
+            activeView === 'player'
+              ? 'text-amber-400 border-b-2 border-amber-400'
+              : 'text-[#f2efeb]/65 hover:text-[#f2efeb]'
           }`}
         >
-          Ana Oynatıcı
+          Çalar
         </button>
         <button
-          onClick={() => onNavigate('playlist')}
-          className={`label-industrial transition-colors cursor-pointer ${
-            activeSection === 'playlist' ? 'text-amber-400 font-bold !text-amber-400' : 'hover:text-[#f2efeb]'
+          type="button"
+          onClick={() => onSelectView('library')}
+          className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer pb-0.5 ${
+            activeView === 'library'
+              ? 'text-amber-400 border-b-2 border-amber-400'
+              : 'text-[#f2efeb]/65 hover:text-[#f2efeb]'
           }`}
         >
-          Çalma Listesi
+          Kitaplık
         </button>
         <button
+          type="button"
           onClick={onOpenSettings}
-          className="label-industrial text-[#f2efeb]/70 hover:text-amber-400 transition-colors cursor-pointer flex items-center gap-1.5"
+          className="text-[#f2efeb]/65 hover:text-[#f2efeb] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Settings className="w-3.5 h-3.5 text-amber-400" />
-          <span>Tüm Ayarlar</span>
+          Ayarlar
         </button>
       </nav>
 
-      {/* Zone 3: Industrial Action Controls (Mobile Fluid) */}
+      {/* Zone 3: Quick Utility & Primary Action */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <input
           ref={fileInputRef}
@@ -124,84 +107,52 @@ export const Header: React.FC<HeaderProps> = ({
           id="audio-file-input"
         />
 
-        {/* Share Link Button */}
         <button
-          onClick={handleShareClick}
-          className="btn-industrial-outline px-2 sm:px-3 py-1.5 text-[10px] sm:text-[11px] rounded-none active:scale-95"
-          title="Herkese açık paylaşılabilir linki kopyala ve QR kodu aç"
+          type="button"
+          onClick={onToggleColorMode}
+          className="min-w-[36px] min-h-[36px] px-2 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 flex items-center justify-center transition-colors cursor-pointer"
+          title={colorMode === 'dark' ? 'Aydınlık Temaya Geç' : 'Karanlık Temaya Geç'}
+          aria-label={colorMode === 'dark' ? 'Aydınlık Temaya Geç' : 'Karanlık Temaya Geç'}
         >
-          {copiedLink ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="text-emerald-400 hidden sm:inline">Kopyalandı!</span>
-            </>
+          {colorMode === 'dark' ? (
+            <Sun className="w-4 h-4 text-amber-400" />
           ) : (
-            <>
-              <Share2 className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">Paylaş</span>
-            </>
+            <Moon className="w-4 h-4 text-amber-400" />
           )}
         </button>
 
-        {/* APK Builder & Phone Install Button */}
         <button
-          onClick={onOpenMobileTest}
-          className="btn-industrial-outline px-2 sm:px-3 py-1.5 text-[10px] sm:text-[11px] rounded-none active:scale-95 border-amber-400/50 text-amber-400 hover:bg-amber-400/10"
-          title="Android APK Oluştur ve Telefona Kur"
+          type="button"
+          onClick={handleShareClick}
+          className="min-w-[36px] min-h-[36px] px-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-xs font-semibold text-neutral-200 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          title="Paylaş & Android APK"
         >
-          <Smartphone className="w-3.5 h-3.5 text-amber-400" />
-          <span>APK</span>
+          {copiedLink ? (
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+          ) : (
+            <Smartphone className="w-3.5 h-3.5 text-amber-400" />
+          )}
+          <span className="hidden sm:inline">APK</span>
         </button>
 
-        {/* Automatic Folder Scanner Button */}
         <button
-          onClick={onOpenScanner}
-          className="btn-industrial-outline px-2 sm:px-3 py-1.5 text-[10px] sm:text-[11px] rounded-none active:scale-95 hidden md:inline-flex"
-          title="Telefon veya bilgisayarınızdaki müzik klasörünü otomatik tarayın"
-        >
-          <FolderSearch className="w-3.5 h-3.5 text-amber-400" />
-          <span>Tara</span>
-        </button>
-
-        {/* Settings Button */}
-        <button
+          type="button"
           onClick={onOpenSettings}
-          className="btn-industrial-outline px-2 sm:px-3 py-1.5 text-[10px] sm:text-[11px] rounded-none active:scale-95"
-          title="Uygulama Ayarları, Tema, Bas ve Çıkışlar"
+          className="min-w-[36px] min-h-[36px] px-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-xs font-semibold text-neutral-200 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          title="Ses & Uygulama Ayarları"
         >
           <Settings className="w-3.5 h-3.5 text-amber-400" />
           <span className="hidden sm:inline">Ayarlar</span>
         </button>
 
-        {/* Fullscreen Button */}
         <button
-          onClick={onToggleFullscreen}
-          className="p-1.5 text-[#f2efeb]/60 hover:text-[#f2efeb] hover:bg-[#f2efeb]/10 transition-colors hidden sm:block"
-          title={isFullscreen ? 'Tam Ekrandan Çık' : 'Tam Ekran Modu'}
-        >
-          {isFullscreen ? (
-            <Minimize className="w-4 h-4 text-amber-400" />
-          ) : (
-            <Maximize className="w-4 h-4 text-[#f2efeb]/60" />
-          )}
-        </button>
-
-        <button
-          onClick={onOpenHelp}
-          className="p-1.5 text-[#f2efeb]/60 hover:text-[#f2efeb] hover:bg-[#f2efeb]/10 transition-colors hidden sm:block"
-          title="Format ve Ses Bilgisi"
-        >
-          <HelpCircle className="w-4 h-4" />
-        </button>
-
-        {/* Primary Action Button */}
-        <button
+          type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="btn-industrial px-2.5 sm:px-3.5 py-1.5 text-[10px] sm:text-[11px] bg-[#f2efeb] text-[#111113] hover:bg-amber-400 active:scale-95 whitespace-nowrap"
+          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#f2efeb] text-[#111113] hover:bg-amber-400 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           title="Müzik Dosyası Ekle"
         >
           <FolderPlus className="w-3.5 h-3.5" />
-          <span className="hidden xs:inline sm:inline">Dosya Ekle</span>
+          <span>Ekle</span>
         </button>
       </div>
     </header>

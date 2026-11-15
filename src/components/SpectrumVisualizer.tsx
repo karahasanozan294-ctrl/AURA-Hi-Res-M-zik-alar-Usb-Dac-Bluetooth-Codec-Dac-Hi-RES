@@ -207,7 +207,7 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
       </div>
 
       {/* Canvas */}
-      <div className="relative w-full h-28 sm:h-36 bg-black border border-[#f2efeb]/15 overflow-hidden">
+      <div data-album-overlay="true" className="relative w-full h-28 sm:h-36 bg-black border border-[#f2efeb]/15 overflow-hidden">
         <canvas
           ref={canvasRef}
           width={640}

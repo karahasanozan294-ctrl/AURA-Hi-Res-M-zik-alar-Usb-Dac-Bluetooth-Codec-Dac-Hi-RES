@@ -62,7 +62,7 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
   }, []);
 
   const renderMeterFace = (channelLabel: string, angle: number, barPct: number, isPeak: boolean) => (
-    <div className="flex-1 bg-black border border-[#f2efeb]/15 p-2.5 relative overflow-hidden flex flex-col justify-between h-28 sm:h-32">
+    <div data-album-overlay="true" className="flex-1 bg-black border border-[#f2efeb]/15 p-2.5 relative overflow-hidden flex flex-col justify-between h-28 sm:h-32">
       {/* Industrial VU dynamic level bar behind */}
       <div
         className="absolute bottom-0 inset-x-0 bg-amber-400/20 border-t border-amber-400/40 transition-all duration-75 pointer-events-none"
