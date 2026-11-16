@@ -304,62 +304,103 @@ export default function App() {
     handleSelectTrack(tracks[prevIndex]);
   };
 
-  // Sleep Timer Countdown Engine
+  // Sleep Timer Countdown Engine (wall-clock based, decoupled from audio currentTime updates)
+  const sleepTargetEndMsRef = React.useRef<number | null>(null);
+  const sleepFadeBaseVolumeRef = React.useRef<number | null>(null);
+  const sleepTimerRef = React.useRef(sleepTimer);
+  sleepTimerRef.current = sleepTimer;
+
   useEffect(() => {
-    if (!sleepTimer.isActive) return;
+    if (!sleepTimer.isActive) {
+      sleepTargetEndMsRef.current = null;
+      return;
+    }
 
-    const interval = setInterval(() => {
-      setSleepTimer((prev) => {
-        if (!prev.isActive) return prev;
+    if (sleepTargetEndMsRef.current === null) {
+      sleepTargetEndMsRef.current =
+        Date.now() + Math.max(0, sleepTimerRef.current.remainingSeconds) * 1000;
+    }
 
-        // If time remains
-        if (prev.remainingSeconds > 1) {
-          const nextSec = prev.remainingSeconds - 1;
+    const tick = () => {
+      const targetMs = sleepTargetEndMsRef.current;
+      const latest = sleepTimerRef.current;
+      if (targetMs === null || !latest.isActive) return;
 
-          // If fadeOut is enabled and in last 15 seconds, smoothly decrease volume
-          if (prev.fadeOut && nextSec <= 15) {
-            const factor = Math.max(0.05, nextSec / 15);
-            audioEngine.setVolume(volume * factor);
+      const nextSec = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
+
+      if (nextSec > 0) {
+        if (latest.fadeOut && nextSec <= 15) {
+          if (sleepFadeBaseVolumeRef.current === null) {
+            sleepFadeBaseVolumeRef.current = audioEngine.volume;
           }
+          const factor = Math.max(0.05, nextSec / 15);
+          audioEngine.setVolume(sleepFadeBaseVolumeRef.current * factor);
+        }
 
+        setSleepTimer((prev) => {
+          if (!prev.isActive || prev.remainingSeconds === nextSec) return prev;
           return { ...prev, remainingSeconds: nextSec };
-        }
+        });
+        return;
+      }
 
-        // Timer reached 0!
-        // Check if stopOnTrackEnd is active
-        if (prev.stopOnTrackEnd) {
-          const trackRemaining = (duration || 0) - currentTime;
-          if (trackRemaining > 3) {
-            // Keep at 0 seconds remaining and let song finish naturally
+      // Countdown reached 0: check if we should wait for the current track to finish
+      if (latest.stopOnTrackEnd && audioEngine.isPlaying) {
+        const liveDur = audioEngine.duration || 0;
+        const livePos = audioEngine.currentTime || 0;
+        const trackRemaining = liveDur - livePos;
+        if (liveDur > 0 && trackRemaining > 3) {
+          setSleepTimer((prev) => {
+            if (!prev.isActive || prev.remainingSeconds === 0) return prev;
             return { ...prev, remainingSeconds: 0 };
-          }
+          });
+          return;
         }
+      }
 
-        // Complete! Stop playback
-        audioEngine.pause();
-        audioEngine.setVolume(volume); // restore original volume
+      // Complete! Stop playback and restore pre-fade volume cleanly outside state updater
+      sleepTargetEndMsRef.current = null;
+      audioEngine.pause();
+      if (sleepFadeBaseVolumeRef.current !== null) {
+        audioEngine.setVolume(sleepFadeBaseVolumeRef.current);
+        sleepFadeBaseVolumeRef.current = null;
+      }
 
-        if (prev.powerSaveOnComplete) {
-          setPowerSaveReason('Uyku Zamanlayıcısı Tamamlandı');
-          setIsPowerSavingMode(true);
-        }
+      if (latest.powerSaveOnComplete) {
+        setPowerSaveReason('Uyku Zamanlayıcısı Tamamlandı');
+        setIsPowerSavingMode(true);
+      }
 
-        return {
-          ...prev,
-          isActive: false,
-          remainingSeconds: prev.durationMinutes * 60,
-        };
-      });
-    }, 1000);
+      setSleepTimer((prev) => ({
+        ...prev,
+        isActive: false,
+        remainingSeconds: prev.durationMinutes * 60,
+      }));
+    };
 
-    return () => clearInterval(interval);
-  }, [sleepTimer.isActive, volume, duration, currentTime]);
+    tick();
+    const interval = setInterval(tick, 500);
+    const handleVisibility = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [sleepTimer.isActive]);
 
   const handleStartSleepTimer = (
     minutes: number,
     options?: { stopOnTrackEnd?: boolean; fadeOut?: boolean; powerSaveOnComplete?: boolean }
   ) => {
     const totalSec = Math.max(60, minutes * 60);
+    if (sleepFadeBaseVolumeRef.current !== null) {
+      audioEngine.setVolume(sleepFadeBaseVolumeRef.current);
+      sleepFadeBaseVolumeRef.current = null;
+    }
+    sleepTargetEndMsRef.current = Date.now() + totalSec * 1000;
     const updated: SleepTimerConfig = {
       isActive: true,
       durationMinutes: minutes,
@@ -376,7 +417,13 @@ export default function App() {
   };
 
   const handleCancelSleepTimer = () => {
-    audioEngine.setVolume(volume);
+    sleepTargetEndMsRef.current = null;
+    if (sleepFadeBaseVolumeRef.current !== null) {
+      audioEngine.setVolume(sleepFadeBaseVolumeRef.current);
+      sleepFadeBaseVolumeRef.current = null;
+    } else {
+      audioEngine.setVolume(volume);
+    }
     setSleepTimer((prev) => ({
       ...prev,
       isActive: false,
@@ -386,10 +433,21 @@ export default function App() {
 
   const handleExtendSleepTimer = (additionalMinutes: number) => {
     const addSec = additionalMinutes * 60;
+    const now = Date.now();
+    const baseMs = sleepTargetEndMsRef.current !== null
+      ? Math.max(now, sleepTargetEndMsRef.current)
+      : now;
+    const nextEndMs = baseMs + addSec * 1000;
+    sleepTargetEndMsRef.current = nextEndMs;
+    const nextRemainingSec = Math.max(0, Math.ceil((nextEndMs - now) / 1000));
+    if (nextRemainingSec > 15 && sleepFadeBaseVolumeRef.current !== null) {
+      audioEngine.setVolume(sleepFadeBaseVolumeRef.current);
+      sleepFadeBaseVolumeRef.current = null;
+    }
     setSleepTimer((prev) => ({
       ...prev,
       isActive: true,
-      remainingSeconds: prev.remainingSeconds + addSec,
+      remainingSeconds: nextRemainingSec,
       totalSeconds: prev.totalSeconds + addSec,
       durationMinutes: Math.round((prev.totalSeconds + addSec) / 60),
     }));
@@ -424,8 +482,14 @@ export default function App() {
       onPause: () => handlePlayPause(),
       onNext: () => {
         if (sleepTimer.isActive && sleepTimer.remainingSeconds <= 0 && sleepTimer.stopOnTrackEnd) {
+          sleepTargetEndMsRef.current = null;
           audioEngine.pause();
-          audioEngine.setVolume(volume);
+          if (sleepFadeBaseVolumeRef.current !== null) {
+            audioEngine.setVolume(sleepFadeBaseVolumeRef.current);
+            sleepFadeBaseVolumeRef.current = null;
+          } else {
+            audioEngine.setVolume(volume);
+          }
           if (sleepTimer.powerSaveOnComplete) {
             setPowerSaveReason('Uyku Zamanlayıcısı: Parça Sonu Tamamlandı');
             setIsPowerSavingMode(true);
@@ -443,8 +507,14 @@ export default function App() {
       onSeek: (seconds) => audioEngine.seek(seconds),
       onTrackTransition: (track) => {
         if (sleepTimer.isActive && sleepTimer.remainingSeconds <= 0 && sleepTimer.stopOnTrackEnd) {
+          sleepTargetEndMsRef.current = null;
           audioEngine.pause();
-          audioEngine.setVolume(volume);
+          if (sleepFadeBaseVolumeRef.current !== null) {
+            audioEngine.setVolume(sleepFadeBaseVolumeRef.current);
+            sleepFadeBaseVolumeRef.current = null;
+          } else {
+            audioEngine.setVolume(volume);
+          }
           if (sleepTimer.powerSaveOnComplete) {
             setPowerSaveReason('Uyku Zamanlayıcısı: Parça Sonu Tamamlandı');
             setIsPowerSavingMode(true);
