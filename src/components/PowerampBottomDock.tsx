@@ -1,5 +1,5 @@
 import React from 'react';
-import { Disc3, LayoutGrid, Search, Sliders } from 'lucide-react';
+import { Disc3, LayoutGrid, Search, Settings } from 'lucide-react';
 import { SettingsTabId } from './SettingsModal';
 import { useLanguage } from '../i18n/LanguageContext';
 
@@ -58,16 +58,16 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
           </span>
         </button>
 
-        {/* 3. Subwoofer & EQ */}
+        {/* 3. Settings (All Audio, Subwoofer, EQ, APK, Files, Theme, Sleep) */}
         <button
           type="button"
           onClick={() => onOpenAudioSettings('subwoofer')}
           className="min-h-[44px] py-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/60 hover:text-amber-400 transition-colors cursor-pointer"
-          title={t.subEqButton}
+          title={t.navSettings}
         >
-          <Sliders className="w-5 h-5" />
+          <Settings className="w-5 h-5" />
           <span className="text-[10px] tracking-tight truncate max-w-full px-1">
-            {t.dockSubEq}
+            {t.navSettings}
           </span>
         </button>
 

@@ -1,12 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Check,
-  FolderPlus,
   Globe,
   Moon,
   Search,
-  Settings,
-  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
@@ -14,48 +11,23 @@ import { ColorMode } from '../types/audio';
 import { SUPPORTED_LANGUAGES, useLanguage } from '../i18n/LanguageContext';
 
 interface HeaderProps {
-  onAddFiles: (files: FileList) => void;
   activeView: 'player' | 'library';
   onSelectView: (view: 'player' | 'library') => void;
-  onOpenMobileTest: () => void;
   onOpenSettings: () => void;
   colorMode: ColorMode;
   onToggleColorMode: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  onAddFiles,
   activeView,
   onSelectView,
-  onOpenMobileTest,
   onOpenSettings,
   colorMode,
   onToggleColorMode,
 }) => {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
   const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
   const [langSearch, setLangSearch] = useState('');
   const { language, languageInfo, setLanguage, t } = useLanguage();
-
-  const handleShareClick = async () => {
-    const shareUrl = 'https://ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app';
-    if (navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        setCopiedLink(true);
-        setTimeout(() => setCopiedLink(false), 2500);
-      } catch {}
-    }
-    onOpenMobileTest();
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      onAddFiles(e.target.files);
-      e.target.value = '';
-    }
-  };
 
   const filteredLanguages = SUPPORTED_LANGUAGES.filter((l) => {
     const q = langSearch.trim().toLowerCase();
@@ -82,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
           </span>
         </button>
 
-        {/* Zone 2: Clean Typography Navigation Links */}
+        {/* Zone 2: Clean Desktop Navigation Links */}
         <nav className="hidden md:flex items-center gap-6 text-xs font-semibold">
           <button
             type="button"
@@ -115,26 +87,15 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </nav>
 
-        {/* Zone 3: Quick Utility & Primary Action */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,audio/*,video/mp4"
-            multiple
-            onChange={handleFileChange}
-            className="hidden"
-            id="audio-file-input"
-          />
-
-          {/* Language Switcher Pill */}
+        {/* Zone 3: ONLY Language & Theme Toggle Buttons */}
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => {
               setLangSearch('');
               setIsLangMenuOpen((o) => !o);
             }}
-            className="min-w-[36px] min-h-[36px] px-2 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-[11px] font-bold text-neutral-200 flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-w-[40px] min-h-[36px] px-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-[11px] font-bold text-neutral-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             title={t.languageTitle}
             aria-label={t.languageTitle}
           >
@@ -145,7 +106,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onToggleColorMode}
-            className="min-w-[36px] min-h-[36px] px-2 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 flex items-center justify-center transition-colors cursor-pointer"
+            className="min-w-[38px] min-h-[36px] px-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 flex items-center justify-center transition-colors cursor-pointer"
             title={colorMode === 'dark' ? t.themeLightTitle : t.themeDarkTitle}
             aria-label={colorMode === 'dark' ? t.themeLightTitle : t.themeDarkTitle}
           >
@@ -154,40 +115,6 @@ export const Header: React.FC<HeaderProps> = ({
             ) : (
               <Moon className="w-4 h-4 text-amber-400" />
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleShareClick}
-            className="min-w-[36px] min-h-[36px] px-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-xs font-semibold text-neutral-200 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            title="APK"
-          >
-            {copiedLink ? (
-              <Check className="w-3.5 h-3.5 text-emerald-400" />
-            ) : (
-              <Smartphone className="w-3.5 h-3.5 text-amber-400" />
-            )}
-            <span className="hidden sm:inline">APK</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="min-w-[36px] min-h-[36px] px-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-xs font-semibold text-neutral-200 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            title={t.navSettings}
-          >
-            <Settings className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden sm:inline">{t.navSettings}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#f2efeb] text-[#111113] hover:bg-amber-400 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            title={t.addFileBtn}
-          >
-            <FolderPlus className="w-3.5 h-3.5" />
-            <span>{t.addFiles}</span>
           </button>
         </div>
       </header>

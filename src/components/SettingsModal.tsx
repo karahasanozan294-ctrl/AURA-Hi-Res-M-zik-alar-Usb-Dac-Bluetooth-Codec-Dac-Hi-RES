@@ -33,6 +33,8 @@ import {
   Smartphone,
   RefreshCw,
   FolderSearch,
+  FolderPlus,
+  PlaySquare,
   Sun,
   Globe,
   Search,
@@ -175,6 +177,8 @@ interface SettingsModalProps {
   onTriggerPowerSavingNow?: () => void;
   onOpenMusicScanner?: () => void;
   onInternalTracksAdded?: (newTracks: AudioTrack[]) => void;
+  onAddFiles?: (files: FileList) => void;
+  onOpenMobileTest?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -216,8 +220,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onTriggerPowerSavingNow,
   onOpenMusicScanner,
   onInternalTracksAdded,
+  onAddFiles,
+  onOpenMobileTest,
 }) => {
   const { t, language, setLanguage, languageInfo } = useLanguage();
+  const settingsFileInputRef = React.useRef<HTMLInputElement>(null);
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [langSearch, setLangSearch] = useState('');
   const [selectedDurationMins, setSelectedDurationMins] = useState<number>(() => {
@@ -411,10 +418,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <input
+              ref={settingsFileInputRef}
+              type="file"
+              accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,audio/*,video/mp4"
+              multiple
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0 && onAddFiles) {
+                  onAddFiles(e.target.files);
+                  e.target.value = '';
+                }
+              }}
+              className="hidden"
+            />
+
+            {onAddFiles && (
+              <button
+                type="button"
+                onClick={() => settingsFileInputRef.current?.click()}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#f2efeb] text-[#111113] hover:bg-amber-400 transition-colors cursor-pointer"
+                title={t.addFileBtn}
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t.addFiles}</span>
+              </button>
+            )}
+
+            {onOpenMobileTest && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenMobileTest();
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 transition-colors cursor-pointer"
+                title="Android APK & Play Store"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">APK</span>
+              </button>
+            )}
+
             <button
               onClick={onToggleFullscreen}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 transition-colors"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 transition-colors cursor-pointer"
               title={isFullscreen ? t.exitFullscreen : t.fullscreen}
             >
               {isFullscreen ? (
@@ -432,7 +480,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <button
               onClick={onClose}
-              className="p-1.5 text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 rounded-xl transition-colors"
+              className="p-1.5 text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 rounded-xl transition-colors cursor-pointer"
               title={t.close}
             >
               <X className="w-5 h-5" />
@@ -1259,7 +1307,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Telefonunuzdaki FLAC, MP3, WAV, M4A müzikleri ve eşleşen `.lrc` şarkı sözü dosyalarını dahili depolamadan otomatik okur.
                   </p>
 
-                  <div className="flex gap-2">
+                  <input
+                    ref={settingsFileInputRef}
+                    type="file"
+                    accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,audio/*,video/mp4"
+                    multiple
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files.length > 0 && onAddFiles) {
+                        onAddFiles(e.target.files);
+                        e.target.value = '';
+                        setHwStatusMessage('Seçtiğiniz müzik dosyaları kitaplığa eklendi.');
+                      }
+                    }}
+                    className="hidden"
+                  />
+
+                  <div className="flex flex-wrap gap-2">
                     {NativeBridge.isNativeApk() && !permissionStatus.storageGranted && (
                       <button
                         onClick={async () => {
@@ -1283,6 +1346,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'Dahili Depolamadan Müzik & .LRC Tara'}
                       </span>
                     </button>
+                    {onAddFiles && (
+                      <button
+                        type="button"
+                        onClick={() => settingsFileInputRef.current?.click()}
+                        className="py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <FolderPlus className="w-3.5 h-3.5" />
+                        <span>{t.addFileBtn}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2229,10 +2302,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* ========================================================= */}
-          {/* 7. PAYLAŞIM LİNKİ & QR */}
+          {/* 7. PAYLAŞIM LİNKİ, QR & APK OLUŞTURUCU */}
           {/* ========================================================= */}
           {activeTab === 'share' && (
             <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {onOpenMobileTest && (
+                <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-500/15 via-[#17171a] to-[#17171a] border border-emerald-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                      <PlaySquare className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-neutral-100">
+                        Android APK, Play Store (.AAB) & Kurulum Araçları
+                      </h3>
+                      <p className="text-xs text-neutral-400 mt-0.5">
+                        GitHub Actions APK derleme rehberi, Play Store dahili test ve telefona anında kurulum araçlarını açın.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenMobileTest();
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs flex items-center justify-center gap-2 shrink-0 cursor-pointer shadow-md shadow-amber-500/20"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>APK & Play Store Aç</span>
+                  </button>
+                </div>
+              )}
+
               <div className="p-6 rounded-2xl bg-[#17171a] border border-amber-500/30 flex flex-col gap-4">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">

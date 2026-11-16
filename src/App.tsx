@@ -894,12 +894,10 @@ export default function App() {
           : 'min-h-screen pb-36'
       }`}
     >
-      {/* Clean 3-Zone Header */}
+      {/* Clean Header (Brand + Language & Theme Only on mobile; desktop nav includes Settings) */}
       <Header
-        onAddFiles={handleAddFiles}
         activeView={activeView}
         onSelectView={handleSelectView}
-        onOpenMobileTest={() => setIsMobileTestOpen(true)}
         onOpenSettings={() => handleOpenSettingsWithTab('subwoofer')}
         colorMode={colorMode}
         onToggleColorMode={handleToggleColorMode}
@@ -1088,8 +1086,13 @@ export default function App() {
         onExtendSleepTimer={handleExtendSleepTimer}
         onUpdateSleepTimerOptions={handleUpdateSleepTimerOptions}
         onTriggerPowerSavingNow={handleTriggerPowerSavingNow}
-        onOpenMusicScanner={() => setIsScannerOpen(true)}
+        onOpenMusicScanner={() => {
+          setScannerInitialMode('main');
+          setIsScannerOpen(true);
+        }}
         onInternalTracksAdded={handleTracksScanned}
+        onAddFiles={handleAddFiles}
+        onOpenMobileTest={() => setIsMobileTestOpen(true)}
       />
 
       {/* Synchronized Lyrics & Fullscreen Editor Modal */}
