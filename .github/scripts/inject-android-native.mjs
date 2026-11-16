@@ -78,6 +78,7 @@ import android.graphics.Color;
 import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
+import android.media.AudioFocusRequest;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
@@ -169,6 +170,10 @@ public class MainActivity extends BridgeActivity {
     private final Object libraryFileLock = new Object();
     private final Object dspLock = new Object();
     private PowerManager.WakeLock playbackWakeLock = null;
+    private AudioFocusRequest activeAudioFocusRequest = null;
+    private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener = focusChange -> {
+        // Keep playback uninterrupted on transient ducks; handle permanent loss gracefully if needed
+    };
 
     // Native Direct AudioTrack Bypass Player State
     private final Object playerLock = new Object();
@@ -1097,7 +1102,56 @@ public class MainActivity extends BridgeActivity {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    private AudioDeviceInfo selectPreferredAudioDevice(AudioManager am, boolean preferUsb, boolean preferBluetooth) {
+    private void requestNativeAudioFocus() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (activeAudioFocusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    activeAudioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(attrs)
+                            .setAcceptsDelayedFocusGain(true)
+                            .setWillPauseWhenDucked(false)
+                            .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                            .build();
+                }
+                am.requestAudioFocus(activeAudioFocusRequest);
+            } else {
+                am.requestAudioFocus(audioFocusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void abandonNativeAudioFocus() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (activeAudioFocusRequest != null) {
+                    am.abandonAudioFocusRequest(activeAudioFocusRequest);
+                }
+            } else {
+                am.abandonAudioFocus(audioFocusChangeListener);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean isBluetoothAudioType(int t) {
+        // 8 = TYPE_BLUETOOTH_A2DP, 23 = TYPE_HEARING_AID, 26 = TYPE_BLE_HEADSET, 27 = TYPE_BLE_SPEAKER, 30 = TYPE_BLE_BROADCAST
+        return t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == 23 || t == 26 || t == 27 || t == 30;
+    }
+
+    private boolean isUsbAudioType(int t) {
+        return t == AudioDeviceInfo.TYPE_USB_DEVICE
+                || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                || t == AudioDeviceInfo.TYPE_USB_ACCESSORY;
+    }
+
+    private AudioDeviceInfo detectActiveOutputDeviceForDisplay(AudioManager am) {
         if (am == null || Build.VERSION.SDK_INT < 23) return null;
         AudioDeviceInfo[] outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
         AudioDeviceInfo usbDev = null;
@@ -1107,11 +1161,11 @@ public class MainActivity extends BridgeActivity {
 
         for (AudioDeviceInfo dev : outputs) {
             int t = dev.getType();
-            if ((t == AudioDeviceInfo.TYPE_USB_DEVICE || t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_USB_ACCESSORY) && usbDev == null) {
+            if (isUsbAudioType(t) && usbDev == null) {
                 usbDev = dev;
             } else if ((t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == AudioDeviceInfo.TYPE_WIRED_HEADSET) && wiredDev == null) {
                 wiredDev = dev;
-            } else if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && btDev == null) {
+            } else if (isBluetoothAudioType(t) && btDev == null) {
                 btDev = dev;
             } else if (t == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER && speakerDev == null) {
                 speakerDev = dev;
@@ -1123,12 +1177,43 @@ public class MainActivity extends BridgeActivity {
         if ("headphones".equals(preferredRoute) && wiredDev != null) return wiredDev;
         if ("speaker".equals(preferredRoute) && speakerDev != null) return speakerDev;
 
-        if (preferUsb && usbDev != null) return usbDev;
         if (usbDev != null) return usbDev;
         if (wiredDev != null) return wiredDev;
-        if (preferBluetooth && btDev != null) return btDev;
         if (btDev != null) return btDev;
         return speakerDev;
+    }
+
+    private AudioDeviceInfo selectPreferredAudioDevice(AudioManager am, boolean preferUsb, boolean preferBluetooth) {
+        if (am == null || Build.VERSION.SDK_INT < 23) return null;
+        AudioDeviceInfo[] outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+        AudioDeviceInfo usbDev = null;
+        AudioDeviceInfo wiredDev = null;
+        AudioDeviceInfo btDev = null;
+        AudioDeviceInfo speakerDev = null;
+
+        for (AudioDeviceInfo dev : outputs) {
+            int t = dev.getType();
+            if (isUsbAudioType(t) && usbDev == null) {
+                usbDev = dev;
+            } else if ((t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == AudioDeviceInfo.TYPE_WIRED_HEADSET) && wiredDev == null) {
+                wiredDev = dev;
+            } else if (isBluetoothAudioType(t) && btDev == null) {
+                btDev = dev;
+            } else if (t == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER && speakerDev == null) {
+                speakerDev = dev;
+            }
+        }
+
+        // Honor explicit manual route selection first
+        if ("usbdac".equals(preferredRoute) && usbDev != null) return usbDev;
+        if ("bluetooth".equals(preferredRoute) && btDev != null) return btDev;
+        if ("headphones".equals(preferredRoute) && wiredDev != null) return wiredDev;
+        if ("speaker".equals(preferredRoute) && speakerDev != null) return speakerDev;
+
+        // In "auto" mode, only force routing when an external USB DAC is physically attached.
+        // Returning null lets Android AudioSystem natively route Bluetooth (A2DP/LDAC/BLE), wired headphones, or speaker cleanly.
+        if (preferUsb && usbDev != null) return usbDev;
+        return null;
     }
 
     private void releaseFallbackMediaPlayer() {
@@ -1216,6 +1301,7 @@ public class MainActivity extends BridgeActivity {
         nativeActive = false;
         nativePlaying = false;
         nativePaused = false;
+        abandonNativeAudioFocus();
         resetMeters();
     }
 
@@ -2038,6 +2124,8 @@ public class MainActivity extends BridgeActivity {
             final CountDownLatch startupLatch = new CountDownLatch(1);
             final boolean[] startedOk = new boolean[]{false};
 
+            requestNativeAudioFocus();
+
             Thread worker = new Thread(() -> {
                 MediaExtractor extractor = null;
                 MediaCodec codec = null;
@@ -2069,7 +2157,6 @@ public class MainActivity extends BridgeActivity {
                     extractor.selectTrack(trackIndex);
                     String mime = format.getString(MediaFormat.KEY_MIME);
                     if ("audio/raw".equalsIgnoreCase(mime)) {
-                        // Prefer direct MediaPlayer or clean PCM handling if raw decoder is unavailable
                         try {
                             codec = MediaCodec.createDecoderByType(mime);
                         } catch (Exception rawEx) {
@@ -2087,31 +2174,22 @@ public class MainActivity extends BridgeActivity {
                             ? format.getLong(MediaFormat.KEY_DURATION) : 0L;
                     nativeDurationSec = durUs / 1_000_000.0;
 
-                    boolean configuredFloat = false;
-                    if (Build.VERSION.SDK_INT >= 24 && bypassMixer) {
-                        try {
-                            MediaFormat floatFmt = extractor.getTrackFormat(trackIndex);
-                            floatFmt.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT);
-                            codec.configure(floatFmt, null, null, 0);
-                            configuredFloat = true;
-                        } catch (Exception ignored) {
-                            try { codec.release(); } catch (Exception ignored2) {}
-                            codec = MediaCodec.createDecoderByType(mime);
-                        }
-                    }
-                    if (!configuredFloat) {
-                        MediaFormat stdFmt = extractor.getTrackFormat(trackIndex);
-                        codec.configure(stdFmt, null, null, 0);
-                    }
+                    // Configure MediaCodec with the stream's unmodified native format so vendor FLAC/MP3/AAC decoders never mismatch PCM layout
+                    MediaFormat stdFmt = extractor.getTrackFormat(trackIndex);
+                    codec.configure(stdFmt, null, null, 0);
                     codec.start();
 
-                    int codecPcmEncoding = configuredFloat ? AudioFormat.ENCODING_PCM_FLOAT : AudioFormat.ENCODING_PCM_16BIT;
+                    int codecPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+                    if (Build.VERSION.SDK_INT >= 24 && stdFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                        codecPcmEncoding = stdFmt.getInteger(MediaFormat.KEY_PCM_ENCODING);
+                    }
                     int trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
                     MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                     boolean inputDone = false;
                     boolean outputDone = false;
                     byte[] tempBuf = new byte[65536];
                     byte[] dspWorkBuf = new byte[131072];
+                    float[] floatWriteBuf = new float[32768];
                     int idleOutputSpin = 0;
 
                     while (!stopRequested && mySession == playbackSessionSeq && !outputDone) {
@@ -2202,10 +2280,14 @@ public class MainActivity extends BridgeActivity {
                                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                                         .build();
 
-                                boolean wantFloatTrack = bypassMixer
-                                        || codecPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
-                                        || codecPcmEncoding == 21
-                                        || codecPcmEncoding == 22;
+                                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                                AudioDeviceInfo prefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
+                                AudioDeviceInfo displayDev = prefDev != null ? prefDev : detectActiveOutputDeviceForDisplay(am);
+
+                                // Only use 32-bit float AudioTrack when an external USB DAC is active or decoder outputs >16-bit PCM directly
+                                boolean isUsbActive = prefDev != null && isUsbAudioType(prefDev.getType());
+                                boolean wantFloatTrack = isUsbActive
+                                        && (bypassMixer || codecPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT || codecPcmEncoding == 21 || codecPcmEncoding == 22);
 
                                 trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
                                 if (wantFloatTrack && Build.VERSION.SDK_INT >= 21) {
@@ -2261,19 +2343,19 @@ public class MainActivity extends BridgeActivity {
                                     }
                                 }
 
-                                nativePcmBits = (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT || trackPcmEncoding == 22)
-                                        ? 32 : (trackPcmEncoding == 21 ? 24 : 16);
+                                nativePcmBits = (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT || codecPcmEncoding == 22)
+                                        ? 32 : (codecPcmEncoding == 21 ? 24 : 16);
                                 currentAudioTrack = track;
 
                                 try {
-                                    AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                                    AudioDeviceInfo prefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
                                     if (prefDev != null && Build.VERSION.SDK_INT >= 23) {
                                         track.setPreferredDevice(prefDev);
-                                        CharSequence pname = prefDev.getProductName();
+                                    }
+                                    if (displayDev != null && Build.VERSION.SDK_INT >= 23) {
+                                        CharSequence pname = displayDev.getProductName();
                                         nativeActiveDeviceName = pname != null && pname.length() > 0
-                                                ? pname.toString() : mapDeviceType(prefDev.getType());
-                                        nativeActiveDeviceType = mapDeviceType(prefDev.getType());
+                                                ? pname.toString() : mapDeviceType(displayDev.getType());
+                                        nativeActiveDeviceType = mapDeviceType(displayDev.getType());
                                     } else {
                                         nativeActiveDeviceName = "Android Direct PCM (" + (nativeSampleRate / 1000.0) + "kHz)";
                                         nativeActiveDeviceType = "AudioTrack Direct";
@@ -2308,8 +2390,20 @@ public class MainActivity extends BridgeActivity {
                                 if (workSize > 0) {
                                     processPcmWithDsp(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding, nativeSampleRate);
                                     updatePcmTelemetry(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding);
-                                    ByteBuffer writeBuf = ByteBuffer.wrap(dspWorkBuf, 0, workSize);
-                                    int written = track.write(writeBuf, workSize, AudioTrack.WRITE_BLOCKING);
+                                    int written;
+                                    if (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT && Build.VERSION.SDK_INT >= 21) {
+                                        int floatCount = workSize / 4;
+                                        if (floatWriteBuf.length < floatCount) {
+                                            floatWriteBuf = new float[floatCount];
+                                        }
+                                        ByteBuffer.wrap(dspWorkBuf, 0, workSize)
+                                                .order(ByteOrder.LITTLE_ENDIAN)
+                                                .asFloatBuffer()
+                                                .get(floatWriteBuf, 0, floatCount);
+                                        written = track.write(floatWriteBuf, 0, floatCount, AudioTrack.WRITE_BLOCKING);
+                                    } else {
+                                        written = track.write(dspWorkBuf, 0, workSize);
+                                    }
                                     if (written < 0) {
                                         codec.releaseOutputBuffer(outIdx, false);
                                         if (!audioFramesOutput) {
@@ -2381,13 +2475,16 @@ public class MainActivity extends BridgeActivity {
                                 try {
                                     AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
                                     AudioDeviceInfo prefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
+                                    AudioDeviceInfo displayDev = prefDev != null ? prefDev : detectActiveOutputDeviceForDisplay(am);
                                     if (prefDev != null) {
                                         mp.setPreferredDevice(prefDev);
-                                        CharSequence pname = prefDev.getProductName();
+                                    }
+                                    if (displayDev != null) {
+                                        CharSequence pname = displayDev.getProductName();
                                         if (pname != null && pname.length() > 0) {
                                             nativeActiveDeviceName = pname.toString();
                                         }
-                                        nativeActiveDeviceType = mapDeviceType(prefDev.getType());
+                                        nativeActiveDeviceType = mapDeviceType(displayDev.getType());
                                     }
                                 } catch (Exception ignored) {}
                             }
@@ -2804,6 +2901,10 @@ public class MainActivity extends BridgeActivity {
                 case AudioDeviceInfo.TYPE_WIRED_HEADPHONES: return "3.5mm Hi-Fi Kulaklık";
                 case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: return "Bluetooth SCO";
                 case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: return "Bluetooth A2DP / LDAC";
+                case 23: return "Bluetooth LE Hearing Aid";
+                case 26: return "Bluetooth LE Audio Kulaklık";
+                case 27: return "Bluetooth LE Hoparlör";
+                case 30: return "Bluetooth Auracast";
                 case AudioDeviceInfo.TYPE_HDMI: return "HDMI Ses Çıkışı";
                 case AudioDeviceInfo.TYPE_USB_DEVICE: return "USB Audio DAC";
                 case AudioDeviceInfo.TYPE_USB_ACCESSORY: return "USB Ses Aksesuarı";

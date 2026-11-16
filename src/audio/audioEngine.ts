@@ -74,6 +74,8 @@ class AudioEngine {
   // Dual Decks for True Gapless Playback & Seamless Crossfading
   private deckA: HTMLAudioElement | null = null;
   private deckB: HTMLAudioElement | null = null;
+  private directFallbackAudio: HTMLAudioElement | null = null;
+  private isDirectHtmlFallback = false;
   private mediaSourceA: MediaElementAudioSourceNode | null = null;
   private mediaSourceB: MediaElementAudioSourceNode | null = null;
   private deckAGain: GainNode | null = null;
@@ -288,8 +290,56 @@ class AudioEngine {
     this.deckB = new Audio();
     this.deckB.preload = 'auto';
 
+    this.directFallbackAudio = new Audio();
+    this.directFallbackAudio.preload = 'auto';
+    this.setupDirectFallbackListeners(this.directFallbackAudio);
+
     this.setupDeckListeners(this.deckA, 'A');
     this.setupDeckListeners(this.deckB, 'B');
+  }
+
+  private setupDirectFallbackListeners(el: HTMLAudioElement) {
+    el.addEventListener('timeupdate', () => {
+      if (this.isDirectHtmlFallback && !this.isNativeDirectPlaying && !this.isBufferPlaying) {
+        this.currentTime = el.currentTime;
+        this.duration = el.duration || this.duration || 0;
+        this.notify();
+      }
+    });
+    el.addEventListener('ended', () => {
+      if (this.isDirectHtmlFallback && !this.isNativeDirectPlaying && !this.isBufferPlaying) {
+        if (this.repeatMode === 'one' && this.currentTrack) {
+          el.currentTime = 0;
+          el.play().catch(() => {});
+          return;
+        }
+        if (this.mediaCallbacks.onNext) {
+          this.mediaCallbacks.onNext();
+        } else {
+          this.isPlaying = false;
+          this.currentTime = 0;
+          this.notify();
+        }
+      }
+    });
+    el.addEventListener('play', () => {
+      if (this.isDirectHtmlFallback) {
+        this.isPlaying = true;
+        this.notify();
+      }
+    });
+    el.addEventListener('pause', () => {
+      if (this.isDirectHtmlFallback && !this.isNativeDirectPlaying && !this.isBufferPlaying) {
+        this.isPlaying = false;
+        this.notify();
+      }
+    });
+    el.addEventListener('error', () => {
+      if (this.isDirectHtmlFallback && !this.isNativeDirectPlaying && !this.isBufferPlaying) {
+        this.isPlaying = false;
+        this.notify();
+      }
+    });
   }
 
   private applyAudioSrcSafely(el: HTMLAudioElement, url: string) {
@@ -899,6 +949,13 @@ class AudioEngine {
         this.currentTime = elapsed % this.currentBuffer.duration;
         this.checkBufferAheadAndCrossfade(this.currentTime, this.currentBuffer.duration);
         this.notify();
+      } else if (this.isDirectHtmlFallback && this.directFallbackAudio) {
+        const directEl = this.directFallbackAudio;
+        if (!isNaN(directEl.duration) && directEl.duration > 0) {
+          this.currentTime = directEl.currentTime;
+          this.duration = directEl.duration;
+          this.notify();
+        }
       } else {
         const activeEl = this.activeAudioElement;
         if (activeEl && !isNaN(activeEl.duration) && activeEl.duration > 0) {
@@ -1108,6 +1165,7 @@ class AudioEngine {
     this.currentTrack = track;
     this.currentTime = 0;
     this.isNextTrackBuffered = false;
+    this.isDirectHtmlFallback = false;
 
     const activeEl = this.activeAudioElement;
     const activeGain = this.activeGainNode;
@@ -1140,14 +1198,18 @@ class AudioEngine {
       this.isNativeDirectPlaying = false;
       this.isBufferPlaying = false;
       this.currentBuffer = null;
-      if (activeEl) {
-        if (track.objectUrl) {
-          this.applyAudioSrcSafely(activeEl, track.objectUrl);
-        } else if (track.file) {
-          const url = URL.createObjectURL(track.file);
-          track.objectUrl = url;
-          this.applyAudioSrcSafely(activeEl, url);
-        }
+      let resolvedUrl = track.objectUrl || '';
+      if (!resolvedUrl && track.file) {
+        resolvedUrl = URL.createObjectURL(track.file);
+        track.objectUrl = resolvedUrl;
+      }
+      if (resolvedUrl.startsWith('content://') && this.directFallbackAudio) {
+        this.isDirectHtmlFallback = true;
+        this.applyAudioSrcSafely(this.directFallbackAudio, resolvedUrl);
+        this.directFallbackAudio.volume = this.isMuted ? 0 : Math.pow(this.volume, 2);
+        this.directFallbackAudio.load();
+      } else if (activeEl && resolvedUrl) {
+        this.applyAudioSrcSafely(activeEl, resolvedUrl);
         activeEl.load();
       }
     }
@@ -1197,11 +1259,28 @@ class AudioEngine {
 
       // Fallback cleanly to HTML audio element if native extractor declines the format
       this.isNativeDirectPlaying = false;
-      const activeEl = this.activeAudioElement;
+      if (this.ctx && this.ctx.state === 'suspended') {
+        await Promise.race([
+          this.ctx.resume().catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 150)),
+        ]);
+      }
       const fallbackUrl = this.currentTrack.objectUrl || this.currentTrack.contentUri || '';
-      if (activeEl && fallbackUrl) {
-        this.applyAudioSrcSafely(activeEl, fallbackUrl);
-        activeEl.load();
+      const mustBypassWebAudio =
+        fallbackUrl.startsWith('content://') || !this.ctx || this.ctx.state !== 'running';
+
+      if (mustBypassWebAudio && this.directFallbackAudio && fallbackUrl) {
+        this.isDirectHtmlFallback = true;
+        this.applyAudioSrcSafely(this.directFallbackAudio, fallbackUrl);
+        this.directFallbackAudio.volume = this.isMuted ? 0 : Math.pow(this.volume, 2);
+        this.directFallbackAudio.load();
+      } else {
+        this.isDirectHtmlFallback = false;
+        const activeEl = this.activeAudioElement;
+        if (activeEl && fallbackUrl) {
+          this.applyAudioSrcSafely(activeEl, fallbackUrl);
+          activeEl.load();
+        }
       }
     }
 
@@ -1210,10 +1289,22 @@ class AudioEngine {
       this.startBufferPlayback(this.currentTime);
       this.isPlaying = true;
       this.notify();
+    } else if (this.isDirectHtmlFallback && this.directFallbackAudio) {
+      try {
+        this.directFallbackAudio.volume = this.isMuted ? 0 : Math.pow(this.volume, 2);
+        await this.directFallbackAudio.play();
+        this.isPlaying = true;
+        this.notify();
+      } catch (err) {
+        console.error('Direct HTML fallback playback error:', err);
+      }
     } else {
       const activeEl = this.activeAudioElement;
       if (activeEl) {
         try {
+          if (this.ctx && this.ctx.state === 'suspended') {
+            await this.ctx.resume().catch(() => {});
+          }
           await activeEl.play();
           this.isPlaying = true;
           this.notify();
@@ -1275,6 +1366,7 @@ class AudioEngine {
     }
     if (this.deckA) this.deckA.pause();
     if (this.deckB) this.deckB.pause();
+    if (this.directFallbackAudio) this.directFallbackAudio.pause();
 
     if (this.bufferSourceA) {
       try {
@@ -1305,12 +1397,16 @@ class AudioEngine {
     this.pause();
     NativeBridge.nativeStop();
     this.nativeLoadedTrackId = '';
+    this.isDirectHtmlFallback = false;
     this.currentTime = 0;
     if (this.deckA) {
       this.deckA.currentTime = 0;
     }
     if (this.deckB) {
       this.deckB.currentTime = 0;
+    }
+    if (this.directFallbackAudio) {
+      this.directFallbackAudio.currentTime = 0;
     }
   }
 
@@ -1322,6 +1418,8 @@ class AudioEngine {
       if (this.isPlaying) {
         this.startBufferPlayback(this.currentTime);
       }
+    } else if (this.isDirectHtmlFallback && this.directFallbackAudio) {
+      this.directFallbackAudio.currentTime = this.currentTime;
     } else {
       const activeEl = this.activeAudioElement;
       if (activeEl) {
@@ -1337,6 +1435,9 @@ class AudioEngine {
     const val = this.isMuted ? 0 : Math.pow(this.volume, 2);
     if (this.isNativeDirectPlaying) {
       NativeBridge.nativeSetVolume(val);
+    }
+    if (this.directFallbackAudio) {
+      this.directFallbackAudio.volume = val;
     }
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(val, this.ctx.currentTime, 0.02);

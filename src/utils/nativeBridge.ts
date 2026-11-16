@@ -185,13 +185,17 @@ export function convertNativeFilePathToUrl(filePath: string): string {
   if (window.Capacitor?.convertFileSrc) {
     return window.Capacitor.convertFileSrc(filePath);
   }
-  // Standard Capacitor Android WebViewLocalServer prefix
+  // Standard Capacitor Android WebViewLocalServer prefix matching active WebView origin
   const clean = filePath.startsWith('/') ? filePath : `/${filePath}`;
   const encodedPath = clean
     .split('/')
     .map((seg) => encodeURIComponent(seg))
     .join('/');
-  return `https://localhost/_capacitor_file_${encodedPath}`;
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : 'https://localhost';
+  return `${origin}/_capacitor_file_${encodedPath}`;
 }
 
 function detectFormatFromPathOrMime(filePath: string, mime: string): AudioFormat {
