@@ -524,16 +524,6 @@ export const NativeBridge = {
         } catch {}
       }
 
-      let coverUrl: string | undefined = undefined;
-      if (tracks.length < 12 && window.AuraSubNative?.extractEmbeddedCoverDataUrl) {
-        try {
-          const embedded = window.AuraSubNative.extractEmbeddedCoverDataUrl(item.path);
-          if (embedded && embedded.startsWith('data:image/')) {
-            coverUrl = embedded;
-          }
-        } catch {}
-      }
-
       tracks.push({
         id: `android-${item.id}-${fileName}`,
         title: item.title || fileName.replace(/\.[^/.]+$/, ''),
@@ -548,7 +538,7 @@ export const NativeBridge = {
         objectUrl: convertNativeFilePathToUrl(item.path) || item.contentUri || '',
         nativePath: item.path,
         contentUri: item.contentUri || undefined,
-        coverUrl,
+        coverUrl: undefined,
         lyrics: lyricsText,
         syncedLyrics,
         lrcFileName,

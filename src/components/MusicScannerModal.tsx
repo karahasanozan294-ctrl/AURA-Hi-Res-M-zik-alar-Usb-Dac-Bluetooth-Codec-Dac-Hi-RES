@@ -12,7 +12,6 @@ import {
   Sparkles,
   Trash2,
   X,
-  FileText,
   Globe,
   Check,
   Search,
@@ -77,6 +76,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
   >([]);
 
   // Selective folder scan options
+  const [selectiveFolderOnly, setSelectiveFolderOnly] = useState(selectedFolders.length > 0);
   const [replaceExistingOnFolderScan, setReplaceExistingOnFolderScan] = useState(true);
   const [includeSubfolders, setIncludeSubfolders] = useState(true);
 
@@ -94,7 +94,6 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
 
   const folderInputRef = useRef<HTMLInputElement>(null);
   const multiFileInputRef = useRef<HTMLInputElement>(null);
-  const lrcFileInputRef = useRef<HTMLInputElement>(null);
 
   const loadNativeFolders = async () => {
     setIsLoadingFolders(true);
@@ -125,6 +124,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     setPickedFolderPaths(selectedFolders);
     setScanError(null);
     if (initialMode === 'folderPicker') {
+      setSelectiveFolderOnly(true);
       if (isNativeApk) {
         setShowNativeFolderPicker(true);
         loadNativeFolders();
@@ -132,6 +132,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
         setShowNativeFolderPicker(false);
       }
     } else {
+      setSelectiveFolderOnly(selectedFolders.length > 0);
       setShowNativeFolderPicker(false);
     }
   }, [isOpen, initialMode]);
@@ -326,7 +327,20 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     }
   };
 
-  // 2. Scan Directory via Fallback HTML Folder Input
+  // Unified Single Scan Handler: Music + Lyrics (.LRC)
+  const handleUnifiedMusicAndLyricsScan = async () => {
+    if (selectiveFolderOnly) {
+      await handleOpenFolderSelection();
+      return;
+    }
+    if (isNativeApk) {
+      await handleInternalStorageScan();
+      return;
+    }
+    multiFileInputRef.current?.click();
+  };
+
+  // 2. Scan Directory or Multi-Files (Handles BOTH Music + .LRC matching)
   const handleFolderInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
 
@@ -335,61 +349,60 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     setScanError(null);
     setFoundCount(0);
     setMatchedLyricsCount(0);
+    setMatchedDetails([]);
     setScanMessage(null);
 
     const isFromDirectoryInput = e.target === folderInputRef.current;
     const files = e.target.files;
-    const result = await processScannedFileList(
-      files,
-      (processed, total, name) => {
-        setFoundCount(processed);
-        setCurrentStatusText(`${name} (${processed}/${total})`);
-      },
-      { includeSubfolders: isFromDirectoryInput ? includeSubfolders : true }
-    );
-
-    setIsScanning(false);
-    setScanComplete(true);
-    setFoundCount(result.tracks.length);
-    setMatchedLyricsCount(result.matchedLyricsCount);
-    setScanMessage(
-      result.folderName
-        ? `"${result.folderName}" klasöründen ${result.tracks.length} parça ve ${result.matchedLyricsCount} şarkı sözü (.lrc) yüklendi!`
-        : `${result.tracks.length} parça eklendi. ${result.matchedLyricsCount} şarkı sözü (.lrc) uygun müziklere gömüldü!`
-    );
-    e.target.value = '';
-
-    if (result.tracks.length > 0) {
-      onTracksAdded(result.tracks, {
-        replaceExisting: isFromDirectoryInput ? replaceExistingOnFolderScan : false,
-        selectedFolders: result.folderName ? [result.folderName] : undefined,
-      });
-    }
-  };
-
-  // 3. Scan & Match Standalone .LRC Lyric Files from Phone Storage
-  const handleLrcFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) return;
-
-    const files = e.target.files;
-    setIsScanning(true);
-    setCurrentStatusText('Telefondaki .LRC şarkı sözleri müzik kütüphanesiyle eşleştiriliyor...');
 
     try {
-      const result = await matchLyricFilesToLibrary(files, existingTracks);
-
-      setIsScanning(false);
-      setScanComplete(true);
-      setMatchedDetails(result.matchedDetails);
-      setScanMessage(
-        `${result.matchedCount} adet .LRC şarkı sözü dosyası başarıyla uygun müziklere gömüldü!`
+      const result = await processScannedFileList(
+        files,
+        (processed, total, name) => {
+          setFoundCount(processed);
+          setCurrentStatusText(`${name} (${processed}/${total})`);
+        },
+        { includeSubfolders: isFromDirectoryInput ? includeSubfolders : true }
       );
 
-      if (onUpdateTracks) {
-        onUpdateTracks(result.updatedTracks);
+      // Also match any standalone .lrc / .txt files against already-loaded library tracks
+      let extraLrcMatches = 0;
+      if (existingTracks.length > 0) {
+        const lrcMatchResult = await matchLyricFilesToLibrary(files, existingTracks);
+        if (lrcMatchResult.matchedCount > 0) {
+          extraLrcMatches = lrcMatchResult.matchedCount;
+          setMatchedDetails(lrcMatchResult.matchedDetails);
+          if (onUpdateTracks) {
+            onUpdateTracks(lrcMatchResult.updatedTracks);
+          }
+        }
+      }
+
+      const totalLrc = Math.max(result.matchedLyricsCount, result.matchedLyricsCount + extraLrcMatches);
+      setIsScanning(false);
+      setScanComplete(true);
+      setFoundCount(result.tracks.length);
+      setMatchedLyricsCount(totalLrc);
+
+      if (result.tracks.length > 0) {
+        onTracksAdded(result.tracks, {
+          replaceExisting: isFromDirectoryInput ? replaceExistingOnFolderScan : false,
+          selectedFolders: result.folderName ? [result.folderName] : undefined,
+        });
+        setScanMessage(
+          result.folderName
+            ? `"${result.folderName}" klasöründen ${result.tracks.length} parça ve ${totalLrc} şarkı sözü (.lrc) yüklendi!`
+            : `${result.tracks.length} müzik ve ${totalLrc} şarkı sözü (.lrc) eşleştirilip eklendi!`
+        );
+      } else if (extraLrcMatches > 0) {
+        setScanMessage(
+          `${extraLrcMatches} adet .LRC şarkı sözü dosyası mevcut müziklerle eşleştirildi!`
+        );
+      } else {
+        setScanMessage('Seçilen dosya/klasörde yeni müzik veya eşleşen .LRC bulunamadı.');
       }
     } catch (err) {
-      console.warn('LRC match error:', err);
+      console.warn('Unified file scan error:', err);
       setIsScanning(false);
     }
 
@@ -873,16 +886,11 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
             <div className="bg-neutral-950/80 p-4 rounded-2xl border border-neutral-800 flex flex-col gap-2 text-xs text-neutral-300">
               <div className="flex items-center gap-2 text-amber-400 font-bold">
                 <Sparkles className="w-4 h-4" />
-                <span>Klasör Seçimi, Otomatik Eşleme & Kalıcı Saklama:</span>
+                <span>Tek Tuşla Müzik + Şarkı Sözü (.LRC) Taraması</span>
               </div>
-              <ul className="text-[11px] text-neutral-400 leading-relaxed flex flex-col gap-1 list-disc pl-4">
-                <li>
-                  <strong>Sadece Seçili Klasörü Tara:</strong> İstediğiniz müzik klasörünü seçerek sadece o klasördeki şarkıların kitaplığa alınmasını sağlayabilirsiniz.
-                </li>
-                <li>
-                  <strong>Şarkı Sözleri (.LRC) & Kapaklar:</strong> Klasördeki `.lrc` söz dosyaları ve gömülü albüm kapakları otomatik eşleştirilir ve kalıcı hafızada saklanır.
-                </li>
-              </ul>
+              <p className="text-[11px] text-neutral-400 leading-relaxed">
+                Telefonunuzdaki müzikler ve <span className="text-neutral-200 font-semibold">.LRC</span> şarkı sözü dosyaları tek taramada otomatik eşleştirilip kalıcı hafızaya kaydedilir. Albüm kapaklarını internetten ayrı olarak bulabilirsiniz.
+              </p>
             </div>
 
             {/* Hidden inputs */}
@@ -900,115 +908,102 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
             <input
               ref={multiFileInputRef}
               type="file"
-              accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,.lrc,.txt,audio/*,video/mp4"
+              accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,.opus,.lrc,.txt,audio/*,video/mp4"
               multiple
               onChange={handleFolderInputChange}
               className="hidden"
             />
 
-            <input
-              ref={lrcFileInputRef}
-              type="file"
-              accept=".lrc,.txt"
-              multiple
-              onChange={handleLrcFileInputChange}
-              className="hidden"
-            />
+            {/* Scan Scope Options (All Storage vs Selective Folder) */}
+            <div className="p-3.5 rounded-2xl bg-neutral-950 border border-neutral-800 flex flex-col gap-2.5">
+              <label className="flex items-center justify-between gap-3 cursor-pointer text-xs">
+                <div className="flex flex-col">
+                  <span className="text-neutral-100 font-semibold">{t.scanFolderBtn}</span>
+                  <span className="text-[10px] text-neutral-500">
+                    {selectiveFolderOnly
+                      ? 'Sadece seçeceğiniz klasör taranır'
+                      : isNativeApk
+                      ? 'Telefonun tüm müzik ve .LRC dosyaları taranır'
+                      : 'Cihazdan çoklu müzik ve .LRC dosyası seçilir'}
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={selectiveFolderOnly}
+                  onChange={(e) => setSelectiveFolderOnly(e.target.checked)}
+                  className="w-4 h-4 accent-amber-400 rounded cursor-pointer"
+                />
+              </label>
 
-            {/* Selective Folder Options (applies to Folder Pick on both Web & Android) */}
-            <div className="p-3 rounded-2xl bg-neutral-950 border border-neutral-800 flex flex-col gap-2">
-              <label className="flex items-center justify-between gap-3 cursor-pointer text-xs">
-                <span className="text-neutral-200 font-medium">{t.replaceLibraryWithFolderLabel}</span>
-                <input
-                  type="checkbox"
-                  checked={replaceExistingOnFolderScan}
-                  onChange={(e) => setReplaceExistingOnFolderScan(e.target.checked)}
-                  className="w-4 h-4 accent-amber-400 rounded cursor-pointer"
-                />
-              </label>
-              <label className="flex items-center justify-between gap-3 cursor-pointer text-xs">
-                <span className="text-neutral-400">{t.includeSubfoldersLabel}</span>
-                <input
-                  type="checkbox"
-                  checked={includeSubfolders}
-                  onChange={(e) => setIncludeSubfolders(e.target.checked)}
-                  className="w-4 h-4 accent-amber-400 rounded cursor-pointer"
-                />
-              </label>
+              {selectiveFolderOnly && (
+                <div className="pt-2 border-t border-neutral-800/80 flex flex-col gap-2">
+                  <label className="flex items-center justify-between gap-3 cursor-pointer text-xs">
+                    <span className="text-neutral-300">{t.replaceLibraryWithFolderLabel}</span>
+                    <input
+                      type="checkbox"
+                      checked={replaceExistingOnFolderScan}
+                      onChange={(e) => setReplaceExistingOnFolderScan(e.target.checked)}
+                      className="w-4 h-4 accent-amber-400 rounded cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 cursor-pointer text-xs">
+                    <span className="text-neutral-400">{t.includeSubfoldersLabel}</span>
+                    <input
+                      type="checkbox"
+                      checked={includeSubfolders}
+                      onChange={(e) => setIncludeSubfolders(e.target.checked)}
+                      className="w-4 h-4 accent-amber-400 rounded cursor-pointer"
+                    />
+                  </label>
+                </div>
+              )}
             </div>
 
-            {/* Action Buttons Grid */}
-            <div className="flex flex-col gap-2.5">
-              {/* Primary Selective Folder Action */}
+            {/* Unified Action Buttons: 1) Scan Music + Lyrics, 2) Separate Online Album Cover Finder */}
+            <div className="flex flex-col gap-3">
+              {/* 1. Unified Scan Button (Music + .LRC Lyrics) */}
               <button
-                onClick={handleOpenFolderSelection}
+                onClick={handleUnifiedMusicAndLyricsScan}
                 disabled={isScanning}
-                className="flex items-center justify-between w-full py-3.5 px-4 bg-amber-400 hover:bg-amber-300 text-neutral-950 font-extrabold rounded-xl text-xs transition-all shadow-lg shadow-amber-500/20 active:scale-98 disabled:opacity-50 cursor-pointer"
+                className="flex items-center justify-between w-full py-4 px-4 bg-amber-400 hover:bg-amber-300 text-neutral-950 font-extrabold rounded-xl text-xs transition-all shadow-lg shadow-amber-500/20 active:scale-98 disabled:opacity-50 cursor-pointer"
               >
-                <div className="flex items-center gap-2.5 text-left">
-                  <FolderOpen className="w-4 h-4 shrink-0" />
-                  <span>{t.scanFolderBtn}</span>
+                <div className="flex items-center gap-3 text-left">
+                  {selectiveFolderOnly ? (
+                    <FolderOpen className="w-5 h-5 shrink-0" />
+                  ) : (
+                    <Smartphone className="w-5 h-5 shrink-0" />
+                  )}
+                  <div className="flex flex-col">
+                    <span className="text-[13px] leading-tight">
+                      Müzikleri &amp; Şarkı Sözlerini (.LRC) Tara
+                    </span>
+                    <span className="text-[10px] font-semibold opacity-75">
+                      {selectiveFolderOnly
+                        ? t.pickFolderBtn
+                        : isNativeApk
+                        ? 'Dahili Depolama (Tüm Müzikler + .LRC)'
+                        : 'Müzik & .LRC Dosyalarını Seç'}
+                    </span>
+                  </div>
                 </div>
-                <span className="text-[10px] font-mono bg-neutral-950/20 px-2 py-0.5 rounded shrink-0 ml-2">
-                  {t.pickFolderBtn}
+                <span className="text-[10px] font-mono bg-neutral-950/20 px-2.5 py-1 rounded-lg shrink-0 ml-2">
+                  {selectiveFolderOnly ? t.pickFolderBtn : 'TARA'}
                 </span>
               </button>
 
-              {/* Full Internal Storage Auto-Scan */}
-              <button
-                onClick={handleInternalStorageScan}
-                disabled={isScanning}
-                className="flex items-center justify-between w-full py-3 px-4 bg-gradient-to-r from-emerald-500/20 to-amber-500/20 hover:from-emerald-500/30 hover:to-amber-500/30 border border-emerald-500/40 text-emerald-300 font-bold rounded-xl text-xs transition-all active:scale-98 disabled:opacity-50 cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5 text-left">
-                  <Smartphone className="w-4 h-4 shrink-0 text-emerald-400" />
-                  <span>{t.scanInternalBtn}</span>
-                </div>
-                <span className="text-[10px] font-mono bg-emerald-500/15 px-2 py-0.5 rounded shrink-0 ml-2">
-                  {isNativeApk ? 'APK Tam' : 'Storage'}
-                </span>
-              </button>
-
-              {/* Dedicated Lyric (.LRC) Auto-Matcher */}
-              <button
-                onClick={() => lrcFileInputRef.current?.click()}
-                disabled={isScanning}
-                className="flex items-center justify-between w-full py-2.5 px-4 bg-neutral-900 hover:bg-neutral-800 text-emerald-400 border border-emerald-500/40 font-bold rounded-xl text-xs transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5">
-                  <FileText className="w-4 h-4 text-emerald-400" />
-                  <span>{t.scanLrcBtn}</span>
-                </div>
-                <span className="text-[10px] font-mono bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                  LRC
-                </span>
-              </button>
-
-              {/* Fetch Album Art & Metadata from Internet */}
+              {/* 2. Separate Internet Album Cover Finder */}
               <button
                 onClick={handleEnrichMetadataFromInternet}
                 disabled={isScanning || existingTracks.length === 0}
-                className="flex items-center justify-between w-full py-2.5 px-4 bg-neutral-900 hover:bg-neutral-800 text-cyan-400 border border-cyan-500/40 font-bold rounded-xl text-xs transition-colors disabled:opacity-50 cursor-pointer"
+                className="flex items-center justify-between w-full py-3.5 px-4 bg-neutral-900 hover:bg-neutral-800 text-cyan-400 border border-cyan-500/40 font-bold rounded-xl text-xs transition-colors disabled:opacity-50 cursor-pointer"
               >
-                <div className="flex items-center gap-2.5">
-                  <Globe className="w-4 h-4 text-cyan-400" />
+                <div className="flex items-center gap-3 text-left">
+                  <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
                   <span>{t.fetchCoversBtn}</span>
                 </div>
-                <span className="text-[10px] font-mono bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20">
+                <span className="text-[10px] font-mono bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20 shrink-0 ml-2">
                   iTunes HD
                 </span>
-              </button>
-
-              {/* Multi-File Selection */}
-              <button
-                onClick={() => multiFileInputRef.current?.click()}
-                disabled={isScanning}
-                className="flex items-center justify-between w-full py-2 px-4 bg-neutral-950 hover:bg-neutral-800 text-neutral-300 border border-neutral-800 rounded-xl text-xs transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <Music className="w-3.5 h-3.5 text-neutral-400" />
-                  <span>{t.pickFilesBtn}</span>
-                </div>
               </button>
             </div>
 
@@ -1016,7 +1011,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
             {existingTracks.length > 0 && (
               <div className="flex flex-col gap-2 pt-2 border-t border-neutral-800">
                 <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center justify-between">
-                  <span>Kütüphanedeki Parçalar & Söz / Kapak Durumu ({existingTracks.length})</span>
+                  <span>Kütüphanedeki Parçalar &amp; Söz / Kapak Durumu ({existingTracks.length})</span>
                 </span>
 
                 <div className="max-h-44 overflow-y-auto flex flex-col gap-1.5 p-1">
@@ -1030,6 +1025,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                           <img
                             src={track.coverUrl}
                             alt=""
+                            loading="lazy"
                             className="w-8 h-8 rounded-lg object-cover shrink-0 border border-white/10"
                           />
                         ) : (

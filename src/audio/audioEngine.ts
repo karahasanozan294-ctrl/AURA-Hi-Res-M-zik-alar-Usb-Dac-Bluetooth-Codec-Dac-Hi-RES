@@ -220,6 +220,8 @@ class AudioEngine {
   private lastMediaMetadataKey = '';
   private lastMediaPlaybackState: 'none' | 'paused' | 'playing' | '' = '';
   private lastMediaPositionSyncMs = 0;
+  private cachedNativeTelemetry: ReturnType<typeof NativeBridge.getNativeMeterTelemetry> = null;
+  private cachedNativeTelemetryMs = 0;
   public configVersion = 0;
 
   // Pre-allocated scratch buffers for 60fps analyzers (zero per-frame GC allocation)
@@ -281,15 +283,27 @@ class AudioEngine {
     if (typeof window === 'undefined') return;
 
     this.deckA = new Audio();
-    this.deckA.crossOrigin = 'anonymous';
     this.deckA.preload = 'auto';
 
     this.deckB = new Audio();
-    this.deckB.crossOrigin = 'anonymous';
     this.deckB.preload = 'auto';
 
     this.setupDeckListeners(this.deckA, 'A');
     this.setupDeckListeners(this.deckB, 'B');
+  }
+
+  private applyAudioSrcSafely(el: HTMLAudioElement, url: string) {
+    if (!url) return;
+    const isRemoteHttp =
+      (url.startsWith('http://') || url.startsWith('https://')) &&
+      typeof window !== 'undefined' &&
+      !url.startsWith(window.location.origin);
+    if (isRemoteHttp) {
+      el.crossOrigin = 'anonymous';
+    } else {
+      el.removeAttribute('crossorigin');
+    }
+    el.src = url;
   }
 
   private setupDeckListeners(deck: HTMLAudioElement, deckId: 'A' | 'B') {
@@ -823,11 +837,16 @@ class AudioEngine {
         this.isNextTrackBuffered = true;
       }
     } else if (standbyEl) {
+      // Native direct tracks are decoded natively in Java; skip HTMLAudio preloading so huge FLAC files aren't read twice
+      if (NativeBridge.nativeSupportsDirectAudioTrack() && (track.nativePath || track.contentUri)) {
+        this.isNextTrackBuffered = true;
+        return;
+      }
       const srcUrl = track.objectUrl || (track.file ? URL.createObjectURL(track.file) : '');
       if (srcUrl) {
         track.objectUrl = srcUrl;
         if (standbyEl.src !== srcUrl) {
-          standbyEl.src = srcUrl;
+          this.applyAudioSrcSafely(standbyEl, srcUrl);
           standbyEl.preload = 'auto';
           standbyEl.load();
         }
@@ -994,7 +1013,7 @@ class AudioEngine {
       if (incomingElement) {
         const srcUrl = incomingTrack.objectUrl || (incomingTrack.file ? URL.createObjectURL(incomingTrack.file) : '');
         if (srcUrl && incomingElement.src !== srcUrl) {
-          incomingElement.src = srcUrl;
+          this.applyAudioSrcSafely(incomingElement, srcUrl);
           incomingElement.load();
         }
         incomingElement.currentTime = 0;
@@ -1123,11 +1142,11 @@ class AudioEngine {
       this.currentBuffer = null;
       if (activeEl) {
         if (track.objectUrl) {
-          activeEl.src = track.objectUrl;
+          this.applyAudioSrcSafely(activeEl, track.objectUrl);
         } else if (track.file) {
           const url = URL.createObjectURL(track.file);
           track.objectUrl = url;
-          activeEl.src = url;
+          this.applyAudioSrcSafely(activeEl, url);
         }
         activeEl.load();
       }
@@ -1152,7 +1171,7 @@ class AudioEngine {
       if (this.nativeLoadedTrackId === this.currentTrack.id) {
         NativeBridge.nativeResume();
         this.isPlaying = true;
-        this.notify();
+        this.notify(true);
         this.startHighResTicker();
         return;
       }
@@ -1171,7 +1190,7 @@ class AudioEngine {
         this.nativeLoadedTrackId = this.currentTrack.id;
         this.isPlaying = true;
         this.nativeDirectState = NativeBridge.nativeGetPlaybackState();
-        this.notify();
+        this.notify(true);
         this.startHighResTicker();
         return;
       }
@@ -1181,7 +1200,7 @@ class AudioEngine {
       const activeEl = this.activeAudioElement;
       const fallbackUrl = this.currentTrack.objectUrl || this.currentTrack.contentUri || '';
       if (activeEl && fallbackUrl) {
-        activeEl.src = fallbackUrl;
+        this.applyAudioSrcSafely(activeEl, fallbackUrl);
         activeEl.load();
       }
     }
@@ -1473,10 +1492,19 @@ class AudioEngine {
 
   // --- Real-time Telemetry & Metering ---
 
+  private getCachedNativeMeterTelemetry() {
+    const now = performance.now();
+    if (!this.cachedNativeTelemetry || now - this.cachedNativeTelemetryMs >= 33) {
+      this.cachedNativeTelemetry = NativeBridge.getNativeMeterTelemetry();
+      this.cachedNativeTelemetryMs = now;
+    }
+    return this.cachedNativeTelemetry;
+  }
+
   public getSubExcursion(): number {
     if (!this.isPlaying || !this.subConfig.enabled) return 0;
     if (this.isNativeDirectPlaying) {
-      const m = NativeBridge.getNativeMeterTelemetry();
+      const m = this.getCachedNativeMeterTelemetry();
       if (m) {
         const subGainMultiplier = Math.pow(10, this.subConfig.gainDb / 40);
         return Math.min(16, (m.subEnergy || 0) * 14 * subGainMultiplier);
@@ -1505,7 +1533,7 @@ class AudioEngine {
       return { leftRms: 0, rightRms: 0, leftPeak: 0, rightPeak: 0 };
     }
     if (this.isNativeDirectPlaying) {
-      const m = NativeBridge.getNativeMeterTelemetry();
+      const m = this.getCachedNativeMeterTelemetry();
       if (m) {
         return {
           leftRms: Math.min(1, m.leftRms || 0),
@@ -1557,7 +1585,7 @@ class AudioEngine {
 
   public getFrequencyData(array: Uint8Array<ArrayBuffer>): void {
     if (this.isNativeDirectPlaying && this.isPlaying) {
-      const m = NativeBridge.getNativeMeterTelemetry();
+      const m = this.getCachedNativeMeterTelemetry();
       if (m && Array.isArray(m.spectrum) && m.spectrum.length > 0) {
         const len = array.length;
         const specLen = m.spectrum.length;
@@ -1748,7 +1776,7 @@ class AudioEngine {
     }
 
     if (this.isNativeDirectPlaying) {
-      const m = NativeBridge.getNativeMeterTelemetry();
+      const m = this.getCachedNativeMeterTelemetry();
       if (m) {
         const subE = Math.min(100, Math.round((m.subEnergy || 0) * 100 * (1 + this.subConfig.dynamicBassLevel / 14)));
         const spec0 = m.spectrum?.[0] || 0;

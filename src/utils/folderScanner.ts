@@ -38,8 +38,8 @@ export function normalizeSongKey(str: string): string {
 
   return str
     .toLowerCase()
-    // Strip file extension
-    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    // Strip file extension (including compound .lrc.txt)
+    .replace(/(?:\.lrc)?\.[a-z0-9]{2,5}$/i, '')
     // Turkish character replacements
     .replace(/ğ/g, 'g')
     .replace(/ü/g, 'u')

@@ -152,6 +152,14 @@ public class MainActivity extends BridgeActivity {
     private static final String ACTION_MEDIA_PLAY_PAUSE = "app.aurasub.hiresplayer.ACTION_PLAY_PAUSE";
     private static final String ACTION_MEDIA_NEXT = "app.aurasub.hiresplayer.ACTION_NEXT";
 
+    public static volatile MainActivity activeInstance = null;
+    public static volatile MediaSession.Token sharedSessionToken = null;
+    public static volatile String sharedTitle = "AURA Hi RES Müzik Çalar";
+    public static volatile String sharedArtist = "Hi-Res Audio";
+    public static volatile String sharedSpec = "24-Bit Lossless";
+    public static volatile boolean sharedIsPlaying = false;
+    public static volatile Bitmap sharedArtwork = null;
+
     private volatile BluetoothA2dp mBluetoothA2dp = null;
     private BluetoothAdapter mBluetoothAdapter = null;
     private MediaSession mediaSession = null;
@@ -521,6 +529,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = this;
         setupSystemBarInsets();
         createNotificationChannel();
         initBluetoothProfileProxy();
@@ -554,12 +563,13 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {}
     }
 
-    private void updateForegroundPlaybackService(boolean isPlaying, String title, String artist) {
+    private void updateForegroundPlaybackService(boolean isPlaying, String title, String artist, String spec) {
         try {
             Intent svc = new Intent(MainActivity.this, AuraPlaybackService.class);
             svc.putExtra("isPlaying", isPlaying);
             svc.putExtra("title", title != null ? title : "AURA Hi RES Müzik Çalar");
             svc.putExtra("artist", artist != null ? artist : "Hi-Res Audio");
+            svc.putExtra("spec", spec != null ? spec : "24-Bit Lossless");
             if (isPlaying) {
                 ContextCompat.startForegroundService(MainActivity.this, svc);
             } else {
@@ -586,6 +596,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         stopNativePlayback();
         updatePlaybackWakeLock(false);
         stopForegroundPlaybackService();
@@ -600,6 +613,7 @@ public class MainActivity extends BridgeActivity {
                 mediaSession.setActive(false);
                 mediaSession.release();
                 mediaSession = null;
+                sharedSessionToken = null;
             }
         } catch (Exception ignored) {}
         try {
@@ -609,6 +623,13 @@ public class MainActivity extends BridgeActivity {
             }
         } catch (Exception ignored) {}
         super.onDestroy();
+    }
+
+    public static void dispatchStaticMediaCommand(String command, double seekSec) {
+        MainActivity inst = activeInstance;
+        if (inst != null) {
+            inst.dispatchMediaCommandToJs(command, seekSec);
+        }
     }
 
     private void dispatchMediaCommandToJs(String command, double seekSec) {
@@ -654,6 +675,7 @@ public class MainActivity extends BridgeActivity {
                 }
             });
             mediaSession.setActive(true);
+            sharedSessionToken = mediaSession.getSessionToken();
         } catch (Exception ignored) {}
 
         try {
@@ -791,13 +813,113 @@ public class MainActivity extends BridgeActivity {
         return loaded;
     }
 
-    private PendingIntent buildMediaActionIntent(String action, int requestCode) {
-        Intent intent = new Intent(action);
-        intent.setPackage(getPackageName());
+    public static PendingIntent buildStaticMediaActionIntent(Context ctx, String action, int requestCode) {
+        Intent intent = new Intent(ctx, AuraPlaybackService.class);
+        intent.setAction(action);
         int flags = Build.VERSION.SDK_INT >= 23
                 ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                 : PendingIntent.FLAG_UPDATE_CURRENT;
-        return PendingIntent.getBroadcast(this, requestCode, intent, flags);
+        return PendingIntent.getService(ctx, requestCode, intent, flags);
+    }
+
+    public static Notification buildPlaybackNotification(
+            Context ctx,
+            String title,
+            String artist,
+            String audioSpec,
+            boolean isPlaying,
+            Bitmap artwork,
+            MediaSession.Token sessionToken
+    ) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+                NotificationChannel ch = new NotificationChannel(
+                        CHANNEL_ID,
+                        "AURA Hi RES Müzik Çalar",
+                        NotificationManager.IMPORTANCE_LOW
+                );
+                ch.setDescription("Çalan müzik ve ses motoru kontrolleri");
+                ch.setShowBadge(false);
+                ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                nm.createNotificationChannel(ch);
+            }
+        }
+
+        String safeTitle = (title != null && !title.isEmpty()) ? title : "AURA Hi RES Müzik Çalar";
+        String safeArtist = (artist != null && !artist.isEmpty()) ? artist : "Hi-Res Audio";
+        String safeSpec = (audioSpec != null && !audioSpec.isEmpty()) ? audioSpec : "24-Bit Lossless";
+
+        Intent contentIntent = new Intent(ctx, MainActivity.class);
+        contentIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int piFlags = Build.VERSION.SDK_INT >= 23
+                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent pendingIntent = PendingIntent.getActivity(ctx, 0, contentIntent, piFlags);
+
+        PendingIntent prevPi = buildStaticMediaActionIntent(ctx, ACTION_MEDIA_PREV, 101);
+        PendingIntent playPausePi = buildStaticMediaActionIntent(ctx, ACTION_MEDIA_PLAY_PAUSE, 102);
+        PendingIntent nextPi = buildStaticMediaActionIntent(ctx, ACTION_MEDIA_NEXT, 103);
+
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(ctx, CHANNEL_ID)
+                : new Notification.Builder(ctx);
+
+        builder.setSmallIcon(ctx.getApplicationInfo().icon)
+                .setContentTitle(safeTitle)
+                .setContentText(safeArtist + " • " + safeSpec)
+                .setSubText(isPlaying ? "Çalıyor" : "Duraklatıldı")
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setOngoing(isPlaying)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setContentIntent(pendingIntent);
+
+        Bitmap resolvedArt = artwork;
+        if (resolvedArt == null) {
+            try {
+                resolvedArt = BitmapFactory.decodeResource(ctx.getResources(), ctx.getApplicationInfo().icon);
+            } catch (Throwable ignored) {}
+        }
+        if (resolvedArt != null) {
+            builder.setLargeIcon(resolvedArt);
+        }
+
+        int playPauseIcon = isPlaying
+                ? android.R.drawable.ic_media_pause
+                : android.R.drawable.ic_media_play;
+        String playPauseLabel = isPlaying ? "Duraklat" : "Oynat";
+
+        if (Build.VERSION.SDK_INT >= 23) {
+            builder.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(ctx, android.R.drawable.ic_media_previous),
+                    "Önceki",
+                    prevPi
+            ).build());
+            builder.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(ctx, playPauseIcon),
+                    playPauseLabel,
+                    playPausePi
+            ).build());
+            builder.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(ctx, android.R.drawable.ic_media_next),
+                    "Sonraki",
+                    nextPi
+            ).build());
+        } else {
+            builder.addAction(android.R.drawable.ic_media_previous, "Önceki", prevPi);
+            builder.addAction(playPauseIcon, playPauseLabel, playPausePi);
+            builder.addAction(android.R.drawable.ic_media_next, "Sonraki", nextPi);
+        }
+
+        Notification.MediaStyle mediaStyle = new Notification.MediaStyle()
+                .setShowActionsInCompactView(0, 1, 2);
+        if (sessionToken != null) {
+            mediaStyle.setMediaSession(sessionToken);
+        }
+        builder.setStyle(mediaStyle);
+        return builder.build();
     }
 
     private void updateMediaSessionState(long positionMs, long durationMs, boolean isPlaying) {
@@ -830,97 +952,80 @@ public class MainActivity extends BridgeActivity {
             long positionMs,
             String coverUrl
     ) {
+        final String safeTitle = (title != null && !title.isEmpty()) ? title : "AURA Hi RES Müzik Çalar";
+        final String safeArtist = (artist != null && !artist.isEmpty()) ? artist : "Hi-Res Audio";
+        final String safeSpec = (audioSpec != null && !audioSpec.isEmpty()) ? audioSpec : "24-Bit Lossless";
+
+        sharedTitle = safeTitle;
+        sharedArtist = safeArtist;
+        sharedSpec = safeSpec;
+        sharedIsPlaying = isPlaying;
+
         updatePlaybackWakeLock(isPlaying);
-        updateForegroundPlaybackService(isPlaying, title, artist);
+
+        Bitmap immediateArt = (coverUrl != null && !coverUrl.isEmpty() && coverUrl.equals(cachedCoverUrl))
+                ? cachedCoverBitmap : null;
+        if (immediateArt != null) {
+            sharedArtwork = immediateArt;
+        }
+
+        if (mediaSession != null) {
+            try {
+                MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
+                        .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
+                        .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
+                        .putString(MediaMetadata.METADATA_KEY_ALBUM, safeSpec)
+                        .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0L, durationMs));
+                if (sharedArtwork != null) {
+                    metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, sharedArtwork);
+                }
+                mediaSession.setMetadata(metaBuilder.build());
+                mediaSession.setActive(true);
+                sharedSessionToken = mediaSession.getSessionToken();
+                updateMediaSessionState(positionMs, durationMs, isPlaying);
+            } catch (Exception ignored) {}
+        }
+
+        updateForegroundPlaybackService(isPlaying, safeTitle, safeArtist, safeSpec);
         if (!isNotificationGranted()) return;
-        new Thread(() -> {
-            Bitmap artwork = resolveArtworkBitmap(coverUrl);
+
+        // Post immediate full MediaStyle notification if cover already cached or unavailable, then refresh artwork async if needed
+        final boolean needAsyncArt = coverUrl != null && !coverUrl.isEmpty()
+                && !coverUrl.startsWith("data:image/svg")
+                && !coverUrl.equals(cachedCoverUrl);
+
+        if (!needAsyncArt) {
             runOnUiThread(() -> {
                 try {
-                    createNotificationChannel();
-                    String safeTitle = (title != null && !title.isEmpty()) ? title : "AURA Hi RES Müzik Çalar";
-                    String safeArtist = (artist != null && !artist.isEmpty()) ? artist : "Hi-Res Audio";
-                    String safeSpec = (audioSpec != null && !audioSpec.isEmpty()) ? audioSpec : "24-Bit Lossless";
+                    Notification notif = buildPlaybackNotification(
+                            MainActivity.this, safeTitle, safeArtist, safeSpec, isPlaying, sharedArtwork, sharedSessionToken
+                    );
+                    NotificationManagerCompat.from(MainActivity.this).notify(NOTIFICATION_ID, notif);
+                } catch (Exception ignored) {}
+            });
+            return;
+        }
 
-                    if (mediaSession != null) {
+        new Thread(() -> {
+            Bitmap artwork = resolveArtworkBitmap(coverUrl);
+            if (artwork != null) {
+                sharedArtwork = artwork;
+            }
+            runOnUiThread(() -> {
+                try {
+                    if (mediaSession != null && artwork != null) {
                         MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
                                 .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
                                 .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
                                 .putString(MediaMetadata.METADATA_KEY_ALBUM, safeSpec)
-                                .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0L, durationMs));
-                        if (artwork != null) {
-                            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork);
-                        }
+                                .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0L, durationMs))
+                                .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork);
                         mediaSession.setMetadata(metaBuilder.build());
-                        mediaSession.setActive(true);
-                        updateMediaSessionState(positionMs, durationMs, isPlaying);
                     }
-
-                    Intent contentIntent = new Intent(MainActivity.this, MainActivity.class);
-                    contentIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    int flags = Build.VERSION.SDK_INT >= 23
-                            ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                            : PendingIntent.FLAG_UPDATE_CURRENT;
-                    PendingIntent pendingIntent = PendingIntent.getActivity(MainActivity.this, 0, contentIntent, flags);
-
-                    PendingIntent prevPi = buildMediaActionIntent(ACTION_MEDIA_PREV, 101);
-                    PendingIntent playPausePi = buildMediaActionIntent(ACTION_MEDIA_PLAY_PAUSE, 102);
-                    PendingIntent nextPi = buildMediaActionIntent(ACTION_MEDIA_NEXT, 103);
-
-                    Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-                            ? new Notification.Builder(MainActivity.this, CHANNEL_ID)
-                            : new Notification.Builder(MainActivity.this);
-
-                    builder.setSmallIcon(getApplicationInfo().icon)
-                            .setContentTitle(safeTitle)
-                            .setContentText(safeArtist + " • " + safeSpec)
-                            .setSubText(isPlaying ? "Çalıyor" : "Duraklatıldı")
-                            .setCategory(Notification.CATEGORY_TRANSPORT)
-                            .setVisibility(Notification.VISIBILITY_PUBLIC)
-                            .setOngoing(isPlaying)
-                            .setOnlyAlertOnce(true)
-                            .setShowWhen(false)
-                            .setContentIntent(pendingIntent);
-
-                    if (artwork != null) {
-                        builder.setLargeIcon(artwork);
-                    }
-
-                    int playPauseIcon = isPlaying
-                            ? android.R.drawable.ic_media_pause
-                            : android.R.drawable.ic_media_play;
-                    String playPauseLabel = isPlaying ? "Duraklat" : "Oynat";
-
-                    if (Build.VERSION.SDK_INT >= 23) {
-                        builder.addAction(new Notification.Action.Builder(
-                                Icon.createWithResource(MainActivity.this, android.R.drawable.ic_media_previous),
-                                "Önceki",
-                                prevPi
-                        ).build());
-                        builder.addAction(new Notification.Action.Builder(
-                                Icon.createWithResource(MainActivity.this, playPauseIcon),
-                                playPauseLabel,
-                                playPausePi
-                        ).build());
-                        builder.addAction(new Notification.Action.Builder(
-                                Icon.createWithResource(MainActivity.this, android.R.drawable.ic_media_next),
-                                "Sonraki",
-                                nextPi
-                        ).build());
-                    } else {
-                        builder.addAction(android.R.drawable.ic_media_previous, "Önceki", prevPi);
-                        builder.addAction(playPauseIcon, playPauseLabel, playPausePi);
-                        builder.addAction(android.R.drawable.ic_media_next, "Sonraki", nextPi);
-                    }
-
-                    Notification.MediaStyle mediaStyle = new Notification.MediaStyle()
-                            .setShowActionsInCompactView(0, 1, 2);
-                    if (mediaSession != null) {
-                        mediaStyle.setMediaSession(mediaSession.getSessionToken());
-                    }
-                    builder.setStyle(mediaStyle);
-
-                    NotificationManagerCompat.from(MainActivity.this).notify(NOTIFICATION_ID, builder.build());
+                    Notification notif = buildPlaybackNotification(
+                            MainActivity.this, safeTitle, safeArtist, safeSpec, sharedIsPlaying, artwork, sharedSessionToken
+                    );
+                    NotificationManagerCompat.from(MainActivity.this).notify(NOTIFICATION_ID, notif);
                 } catch (Exception ignored) {}
             });
         }, "AuraSub-NotifArt").start();
@@ -967,6 +1072,7 @@ public class MainActivity extends BridgeActivity {
             );
             channel.setDescription("Çalan müzik ve ses motoru kontrolleri");
             channel.setShowBadge(false);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) {
                 nm.createNotificationChannel(channel);
@@ -1104,7 +1210,7 @@ public class MainActivity extends BridgeActivity {
         if (prev != null && prev != Thread.currentThread()) {
             prev.interrupt();
             try {
-                prev.join(500);
+                prev.join(900);
             } catch (InterruptedException ignored) {}
         }
         nativeActive = false;
@@ -1228,40 +1334,56 @@ public class MainActivity extends BridgeActivity {
         return false;
     }
 
+    private boolean isLyricFileName(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".lrc") || lower.endsWith(".lrc.txt");
+    }
+
     private String resolveContentUriForPath(String filePath) {
         if (filePath == null || filePath.isEmpty()) return "";
         ContentResolver cr = getContentResolver();
-        try {
-            String[] proj = {MediaStore.Audio.Media._ID};
-            try (Cursor c = cr.query(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                    proj,
-                    MediaStore.Audio.Media.DATA + "=?",
-                    new String[]{filePath},
-                    null
-            )) {
-                if (c != null && c.moveToFirst()) {
-                    long id = c.getLong(0);
-                    return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString();
+        List<String> candidates = new ArrayList<>();
+        candidates.add(filePath);
+        if (filePath.startsWith("/sdcard/")) {
+            candidates.add("/storage/emulated/0/" + filePath.substring("/sdcard/".length()));
+        } else if (filePath.startsWith("/storage/emulated/0/")) {
+            candidates.add("/sdcard/" + filePath.substring("/storage/emulated/0/".length()));
+        }
+
+        for (String cand : candidates) {
+            try {
+                String[] proj = {MediaStore.Audio.Media._ID};
+                try (Cursor c = cr.query(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        proj,
+                        MediaStore.Audio.Media.DATA + "=?",
+                        new String[]{cand},
+                        null
+                )) {
+                    if (c != null && c.moveToFirst()) {
+                        long id = c.getLong(0);
+                        return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString();
+                    }
                 }
-            }
-        } catch (Exception ignored) {}
-        try {
-            Uri filesUri = MediaStore.Files.getContentUri("external");
-            String[] proj = {MediaStore.Files.FileColumns._ID};
-            try (Cursor c = cr.query(
-                    filesUri,
-                    proj,
-                    MediaStore.Files.FileColumns.DATA + "=?",
-                    new String[]{filePath},
-                    null
-            )) {
-                if (c != null && c.moveToFirst()) {
-                    long id = c.getLong(0);
-                    return ContentUris.withAppendedId(filesUri, id).toString();
+            } catch (Exception ignored) {}
+            try {
+                Uri filesUri = MediaStore.Files.getContentUri("external");
+                String[] proj = {MediaStore.Files.FileColumns._ID};
+                try (Cursor c = cr.query(
+                        filesUri,
+                        proj,
+                        MediaStore.Files.FileColumns.DATA + "=?",
+                        new String[]{cand},
+                        null
+                )) {
+                    if (c != null && c.moveToFirst()) {
+                        long id = c.getLong(0);
+                        return ContentUris.withAppendedId(filesUri, id).toString();
+                    }
                 }
-            }
-        } catch (Exception ignored) {}
+            } catch (Exception ignored) {}
+        }
         return "";
     }
 
@@ -1341,7 +1463,7 @@ public class MainActivity extends BridgeActivity {
             String filePath = f.getAbsolutePath();
             String lowerName = name.toLowerCase(Locale.ROOT);
 
-            if (lowerName.endsWith(".lrc")) {
+            if (isLyricFileName(lowerName)) {
                 if (!lrcByPath.containsKey(filePath)) {
                     try {
                         JSONObject obj = new JSONObject();
@@ -1372,7 +1494,7 @@ public class MainActivity extends BridgeActivity {
                         parsedTitle = baseName.substring(dashIdx + 3).trim();
                     }
 
-                    if (extraMetaBudget[0] > 0) {
+                    if (extraMetaBudget[0] > 0 && size > 0 && size < 100L * 1024L * 1024L) {
                         extraMetaBudget[0]--;
                         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
                         try {
@@ -1393,6 +1515,7 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
 
+                    String cUri = resolveContentUriForPath(filePath);
                     JSONObject item = new JSONObject();
                     item.put("id", "fs-" + Math.abs(filePath.hashCode()));
                     item.put("title", parsedTitle);
@@ -1400,7 +1523,7 @@ public class MainActivity extends BridgeActivity {
                     item.put("album", parsedAlbum);
                     item.put("durationMs", parsedDurMs);
                     item.put("path", filePath);
-                    item.put("contentUri", "");
+                    item.put("contentUri", cUri);
                     item.put("mimeType", "audio/*");
                     item.put("sizeBytes", size);
                     item.put("albumId", "0");
@@ -1467,7 +1590,7 @@ public class MainActivity extends BridgeActivity {
                 subDirs.add(f);
             } else if (f.isFile()) {
                 String lower = f.getName().toLowerCase(Locale.ROOT);
-                if (lower.endsWith(".lrc")) {
+                if (isLyricFileName(lower)) {
                     lrcCount++;
                 } else if (isAudioFileName(lower)) {
                     if (f.length() >= 16384 || lower.endsWith(".flac") || lower.endsWith(".wav")) {
@@ -1514,7 +1637,7 @@ public class MainActivity extends BridgeActivity {
             String filePath = f.getAbsolutePath();
             String lowerName = name.toLowerCase(Locale.ROOT);
 
-            if (lowerName.endsWith(".lrc")) {
+            if (isLyricFileName(lowerName)) {
                 if (!lrcByPath.containsKey(filePath)) {
                     try {
                         JSONObject obj = new JSONObject();
@@ -1825,6 +1948,62 @@ public class MainActivity extends BridgeActivity {
             return frames * outChannels * 2;
         }
 
+        private boolean openExtractorDataSource(MediaExtractor extractor, String filePath, String contentUri) {
+            boolean hasPath = filePath != null && !filePath.isEmpty();
+            if (hasPath) {
+                File f = new File(filePath);
+                if (f.exists() && f.isFile() && f.canRead()) {
+                    try (FileInputStream fis = new FileInputStream(f)) {
+                        extractor.setDataSource(fis.getFD());
+                        return true;
+                    } catch (Exception ignored) {}
+                }
+                try {
+                    extractor.setDataSource(filePath);
+                    return true;
+                } catch (Exception ignored) {}
+            }
+            String resolvedUri = (contentUri != null && !contentUri.isEmpty()) ? contentUri : resolveContentUriForPath(filePath);
+            if (!resolvedUri.isEmpty()) {
+                try (AssetFileDescriptor afd = getContentResolver().openAssetFileDescriptor(Uri.parse(resolvedUri), "r")) {
+                    if (afd != null) {
+                        if (afd.getDeclaredLength() < 0) {
+                            extractor.setDataSource(afd.getFileDescriptor());
+                        } else {
+                            extractor.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                        }
+                        return true;
+                    }
+                } catch (Exception ignored) {}
+            }
+            return false;
+        }
+
+        private boolean openMediaPlayerDataSource(MediaPlayer mp, String filePath, String contentUri) {
+            boolean hasPath = filePath != null && !filePath.isEmpty();
+            if (hasPath) {
+                File f = new File(filePath);
+                if (f.exists() && f.isFile() && f.canRead()) {
+                    try (FileInputStream fis = new FileInputStream(f)) {
+                        mp.setDataSource(fis.getFD());
+                        return true;
+                    } catch (Exception ignored) {}
+                }
+                try {
+                    mp.setDataSource(filePath);
+                    return true;
+                } catch (Exception ignored) {}
+            }
+            String resolvedUri = (contentUri != null && !contentUri.isEmpty()) ? contentUri : resolveContentUriForPath(filePath);
+            if (!resolvedUri.isEmpty()) {
+                try {
+                    mp.setDataSource(MainActivity.this, Uri.parse(resolvedUri));
+                    return true;
+                } catch (Exception ignored) {}
+            }
+            return false;
+        }
+
         @JavascriptInterface
         public boolean nativeLoadAndPlay(String filePath, boolean preferUsb, boolean preferBluetooth, boolean bypassMixer) {
             return nativeLoadAndPlayWithUri(filePath, "", preferUsb, preferBluetooth, bypassMixer);
@@ -1863,39 +2042,12 @@ public class MainActivity extends BridgeActivity {
                 MediaExtractor extractor = null;
                 MediaCodec codec = null;
                 AudioTrack track = null;
-                String resolvedUri = hasUri ? contentUri : "";
                 boolean playbackStarted = false;
+                boolean audioFramesOutput = false;
 
                 try {
                     extractor = new MediaExtractor();
-                    boolean sourceOpened = false;
-
-                    if (hasPath) {
-                        try {
-                            extractor.setDataSource(filePath);
-                            sourceOpened = true;
-                        } catch (Exception ignored) {}
-                    }
-
-                    if (!sourceOpened) {
-                        if (resolvedUri.isEmpty() && hasPath) {
-                            resolvedUri = resolveContentUriForPath(filePath);
-                        }
-                        if (!resolvedUri.isEmpty()) {
-                            try (AssetFileDescriptor afd = getContentResolver().openAssetFileDescriptor(Uri.parse(resolvedUri), "r")) {
-                                if (afd != null) {
-                                    if (afd.getDeclaredLength() < 0) {
-                                        extractor.setDataSource(afd.getFileDescriptor());
-                                    } else {
-                                        extractor.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-                                    }
-                                    sourceOpened = true;
-                                }
-                            } catch (Exception ignored) {}
-                        }
-                    }
-
-                    if (!sourceOpened) {
+                    if (!openExtractorDataSource(extractor, filePath, contentUri)) {
                         throw new Exception("Unable to open audio data source");
                     }
 
@@ -1916,6 +2068,17 @@ public class MainActivity extends BridgeActivity {
 
                     extractor.selectTrack(trackIndex);
                     String mime = format.getString(MediaFormat.KEY_MIME);
+                    if ("audio/raw".equalsIgnoreCase(mime)) {
+                        // Prefer direct MediaPlayer or clean PCM handling if raw decoder is unavailable
+                        try {
+                            codec = MediaCodec.createDecoderByType(mime);
+                        } catch (Exception rawEx) {
+                            throw new Exception("Use MediaPlayer for raw container");
+                        }
+                    } else {
+                        codec = MediaCodec.createDecoderByType(mime);
+                    }
+
                     int sr = format.containsKey(MediaFormat.KEY_SAMPLE_RATE)
                             ? format.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 48000;
                     int ch = format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
@@ -1924,12 +2087,12 @@ public class MainActivity extends BridgeActivity {
                             ? format.getLong(MediaFormat.KEY_DURATION) : 0L;
                     nativeDurationSec = durUs / 1_000_000.0;
 
-                    codec = MediaCodec.createDecoderByType(mime);
                     boolean configuredFloat = false;
                     if (Build.VERSION.SDK_INT >= 24 && bypassMixer) {
                         try {
-                            format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT);
-                            codec.configure(format, null, null, 0);
+                            MediaFormat floatFmt = extractor.getTrackFormat(trackIndex);
+                            floatFmt.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT);
+                            codec.configure(floatFmt, null, null, 0);
                             configuredFloat = true;
                         } catch (Exception ignored) {
                             try { codec.release(); } catch (Exception ignored2) {}
@@ -1937,7 +2100,8 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
                     if (!configuredFloat) {
-                        codec.configure(format, null, null, 0);
+                        MediaFormat stdFmt = extractor.getTrackFormat(trackIndex);
+                        codec.configure(stdFmt, null, null, 0);
                     }
                     codec.start();
 
@@ -1948,6 +2112,7 @@ public class MainActivity extends BridgeActivity {
                     boolean outputDone = false;
                     byte[] tempBuf = new byte[65536];
                     byte[] dspWorkBuf = new byte[131072];
+                    int idleOutputSpin = 0;
 
                     while (!stopRequested && mySession == playbackSessionSeq && !outputDone) {
                         if (nativePaused) {
@@ -2009,6 +2174,7 @@ public class MainActivity extends BridgeActivity {
                                 currentAudioTrack = null;
                             }
                         } else if (outIdx >= 0) {
+                            idleOutputSpin = 0;
                             if (track == null) {
                                 try {
                                     MediaFormat curFmt = codec.getOutputFormat();
@@ -2025,7 +2191,7 @@ public class MainActivity extends BridgeActivity {
                                     }
                                 } catch (Exception ignored) {}
 
-                                nativeSampleRate = sr;
+                                nativeSampleRate = sr > 0 ? sr : 48000;
                                 nativeChannels = Math.max(1, Math.min(2, ch));
                                 int channelMask = nativeChannels == 1
                                         ? AudioFormat.CHANNEL_OUT_MONO
@@ -2043,11 +2209,11 @@ public class MainActivity extends BridgeActivity {
 
                                 trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
                                 if (wantFloatTrack && Build.VERSION.SDK_INT >= 21) {
-                                    int floatMinBuf = AudioTrack.getMinBufferSize(sr, channelMask, AudioFormat.ENCODING_PCM_FLOAT);
+                                    int floatMinBuf = AudioTrack.getMinBufferSize(nativeSampleRate, channelMask, AudioFormat.ENCODING_PCM_FLOAT);
                                     if (floatMinBuf > 0) {
                                         try {
                                             AudioFormat floatAf = new AudioFormat.Builder()
-                                                    .setSampleRate(sr)
+                                                    .setSampleRate(nativeSampleRate)
                                                     .setChannelMask(channelMask)
                                                     .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                                                     .build();
@@ -2072,13 +2238,13 @@ public class MainActivity extends BridgeActivity {
 
                                 if (track == null) {
                                     trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
-                                    int minBuf = AudioTrack.getMinBufferSize(sr, channelMask, trackPcmEncoding);
+                                    int minBuf = AudioTrack.getMinBufferSize(nativeSampleRate, channelMask, trackPcmEncoding);
                                     if (minBuf <= 0) {
-                                        minBuf = sr * nativeChannels * 2 / 10;
+                                        minBuf = nativeSampleRate * nativeChannels * 2 / 10;
                                     }
                                     int bufSize = Math.max(minBuf * 2, 16384);
                                     AudioFormat af = new AudioFormat.Builder()
-                                            .setSampleRate(sr)
+                                            .setSampleRate(nativeSampleRate)
                                             .setChannelMask(channelMask)
                                             .setEncoding(trackPcmEncoding)
                                             .build();
@@ -2099,24 +2265,24 @@ public class MainActivity extends BridgeActivity {
                                         ? 32 : (trackPcmEncoding == 21 ? 24 : 16);
                                 currentAudioTrack = track;
 
-                                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                                AudioDeviceInfo prefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
-                                if (prefDev != null && Build.VERSION.SDK_INT >= 23) {
-                                    track.setPreferredDevice(prefDev);
-                                    CharSequence pname = prefDev.getProductName();
-                                    nativeActiveDeviceName = pname != null && pname.length() > 0
-                                            ? pname.toString() : mapDeviceType(prefDev.getType());
-                                    nativeActiveDeviceType = mapDeviceType(prefDev.getType());
-                                } else {
-                                    nativeActiveDeviceName = "Android Direct PCM (" + (sr / 1000.0) + "kHz)";
-                                    nativeActiveDeviceType = "AudioTrack Direct";
-                                }
+                                try {
+                                    AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                                    AudioDeviceInfo prefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
+                                    if (prefDev != null && Build.VERSION.SDK_INT >= 23) {
+                                        track.setPreferredDevice(prefDev);
+                                        CharSequence pname = prefDev.getProductName();
+                                        nativeActiveDeviceName = pname != null && pname.length() > 0
+                                                ? pname.toString() : mapDeviceType(prefDev.getType());
+                                        nativeActiveDeviceType = mapDeviceType(prefDev.getType());
+                                    } else {
+                                        nativeActiveDeviceName = "Android Direct PCM (" + (nativeSampleRate / 1000.0) + "kHz)";
+                                        nativeActiveDeviceType = "AudioTrack Direct";
+                                    }
+                                } catch (Exception ignored) {}
 
                                 track.setVolume(nativeVolume);
                                 track.play();
                                 playbackStarted = true;
-                                startedOk[0] = true;
-                                startupLatch.countDown();
                             }
 
                             ByteBuffer outBuf = codec.getOutputBuffer(outIdx);
@@ -2140,13 +2306,21 @@ public class MainActivity extends BridgeActivity {
                                         : convertPcmTo16Bit(tempBuf, info.size, codecPcmEncoding, ch, dspWorkBuf);
 
                                 if (workSize > 0) {
-                                    processPcmWithDsp(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding, sr);
+                                    processPcmWithDsp(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding, nativeSampleRate);
                                     updatePcmTelemetry(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding);
                                     ByteBuffer writeBuf = ByteBuffer.wrap(dspWorkBuf, 0, workSize);
                                     int written = track.write(writeBuf, workSize, AudioTrack.WRITE_BLOCKING);
                                     if (written < 0) {
                                         codec.releaseOutputBuffer(outIdx, false);
+                                        if (!audioFramesOutput) {
+                                            throw new Exception("AudioTrack initial write failed: " + written);
+                                        }
                                         break;
+                                    }
+                                    if (!audioFramesOutput && written > 0) {
+                                        audioFramesOutput = true;
+                                        startedOk[0] = true;
+                                        startupLatch.countDown();
                                     }
                                 }
                                 nativeCurrentTimeSec = info.presentationTimeUs / 1_000_000.0;
@@ -2157,6 +2331,11 @@ public class MainActivity extends BridgeActivity {
                                 outputDone = true;
                                 nativeEnded = true;
                             }
+                        } else if (!audioFramesOutput) {
+                            idleOutputSpin++;
+                            if (idleOutputSpin > 140) {
+                                throw new Exception("MediaCodec output stalled before audio started");
+                            }
                         }
                     }
                 } catch (Throwable primaryEx) {
@@ -2164,6 +2343,7 @@ public class MainActivity extends BridgeActivity {
                     if (track != null) {
                         try { track.stop(); track.release(); } catch (Exception ignored) {}
                         track = null;
+                        currentAudioTrack = null;
                     }
                     if (codec != null) {
                         try { codec.stop(); codec.release(); } catch (Exception ignored) {}
@@ -2174,30 +2354,15 @@ public class MainActivity extends BridgeActivity {
                         extractor = null;
                     }
 
-                    if (!stopRequested && mySession == playbackSessionSeq && !playbackStarted) {
+                    if (!stopRequested && mySession == playbackSessionSeq && !audioFramesOutput) {
                         try {
                             MediaPlayer mp = new MediaPlayer();
                             mp.setAudioAttributes(new AudioAttributes.Builder()
                                     .setUsage(AudioAttributes.USAGE_MEDIA)
                                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                                     .build());
-                            boolean mpSet = false;
-                            if (hasPath) {
-                                try {
-                                    mp.setDataSource(filePath);
-                                    mpSet = true;
-                                } catch (Exception ignored) {}
-                            }
-                            if (!mpSet) {
-                                if (resolvedUri.isEmpty() && hasPath) {
-                                    resolvedUri = resolveContentUriForPath(filePath);
-                                }
-                                if (!resolvedUri.isEmpty()) {
-                                    mp.setDataSource(MainActivity.this, Uri.parse(resolvedUri));
-                                    mpSet = true;
-                                }
-                            }
-                            if (!mpSet) {
+
+                            if (!openMediaPlayerDataSource(mp, filePath, contentUri)) {
                                 mp.release();
                                 throw new Exception("MediaPlayer source unavailable");
                             }
@@ -2213,16 +2378,18 @@ public class MainActivity extends BridgeActivity {
                             nativeActiveDeviceType = "Donanım Çözücü";
 
                             if (Build.VERSION.SDK_INT >= 28) {
-                                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                                AudioDeviceInfo prefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
-                                if (prefDev != null) {
-                                    mp.setPreferredDevice(prefDev);
-                                    CharSequence pname = prefDev.getProductName();
-                                    if (pname != null && pname.length() > 0) {
-                                        nativeActiveDeviceName = pname.toString();
+                                try {
+                                    AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                                    AudioDeviceInfo prefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
+                                    if (prefDev != null) {
+                                        mp.setPreferredDevice(prefDev);
+                                        CharSequence pname = prefDev.getProductName();
+                                        if (pname != null && pname.length() > 0) {
+                                            nativeActiveDeviceName = pname.toString();
+                                        }
+                                        nativeActiveDeviceType = mapDeviceType(prefDev.getType());
                                     }
-                                    nativeActiveDeviceType = mapDeviceType(prefDev.getType());
-                                }
+                                } catch (Exception ignored) {}
                             }
 
                             try {
@@ -2239,8 +2406,16 @@ public class MainActivity extends BridgeActivity {
                                     nativePlaying = false;
                                 }
                             });
+                            mp.setOnErrorListener((p, what, extra) -> {
+                                if (mySession == playbackSessionSeq) {
+                                    nativePlaying = false;
+                                    nativeActive = false;
+                                }
+                                return true;
+                            });
                             mp.start();
                             playbackStarted = true;
+                            audioFramesOutput = true;
                             startedOk[0] = true;
                             startupLatch.countDown();
                             return;
@@ -2265,7 +2440,7 @@ public class MainActivity extends BridgeActivity {
                         }
                         if (mySession == playbackSessionSeq) {
                             nativePlaying = false;
-                            if (stopRequested || !playbackStarted) {
+                            if (stopRequested || !audioFramesOutput) {
                                 nativeActive = false;
                             }
                             resetMeters();
@@ -2280,7 +2455,7 @@ public class MainActivity extends BridgeActivity {
             worker.start();
 
             try {
-                startupLatch.await(4500, TimeUnit.MILLISECONDS);
+                startupLatch.await(2500, TimeUnit.MILLISECONDS);
             } catch (InterruptedException ignored) {}
 
             if (!startedOk[0]) {
@@ -2770,6 +2945,7 @@ public class MainActivity extends BridgeActivity {
                         MediaStore.Files.FileColumns.TITLE
                 };
                 String fSel = MediaStore.Files.FileColumns.DATA + " LIKE '%.lrc' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.lrc.txt' OR "
                         + MediaStore.Files.FileColumns.MEDIA_TYPE + "=" + MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO
                         + " OR " + MediaStore.Files.FileColumns.MIME_TYPE + " LIKE 'audio/%'"
                         + " OR " + MediaStore.Files.FileColumns.DATA + " LIKE '%.mp3'"
@@ -2799,7 +2975,7 @@ public class MainActivity extends BridgeActivity {
                                     ? fc.getString(nameCol)
                                     : new File(fPath).getName();
 
-                            if (fPath.toLowerCase(Locale.ROOT).endsWith(".lrc")) {
+                            if (isLyricFileName(fPath)) {
                                 if (!lrcByPath.containsKey(fPath)) {
                                     JSONObject obj = new JSONObject();
                                     obj.put("name", fName);
@@ -2841,7 +3017,7 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {}
 
             // Layer 3: Full recursive filesystem walk across Internal Storage + SD Cards (audio + .lrc)
-            int[] extraMetaBudget = new int[]{120};
+            int[] extraMetaBudget = new int[]{40};
             for (File root : collectStorageRoots()) {
                 collectAudioAndLrcRecursive(root, 0, audioByPath, lrcByPath, extraMetaBudget);
             }
@@ -3160,7 +3336,7 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {}
 
             // Layer 2: Direct filesystem scan strictly inside selected folder(s)
-            int[] extraMetaBudget = new int[]{180};
+            int[] extraMetaBudget = new int[]{40};
             for (String dirPath : selectedDirs) {
                 collectSelectedFolderAudioAndLrc(
                         new File(dirPath),
@@ -3345,27 +3521,26 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
-        public boolean saveNativeLibraryJson(String json) {
+        public boolean saveNativeLibraryJson(final String json) {
             if (json == null) return false;
-            synchronized (libraryFileLock) {
-                try {
-                    File target = new File(getFilesDir(), "aurasub_library.json");
-                    File tmp = new File(getFilesDir(), "aurasub_library.json.tmp");
-                    try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                        fos.write(json.getBytes(StandardCharsets.UTF_8));
-                        fos.getFD().sync();
-                    }
-                    if (!tmp.renameTo(target)) {
-                        try (FileOutputStream fos2 = new FileOutputStream(target)) {
-                            fos2.write(json.getBytes(StandardCharsets.UTF_8));
+            new Thread(() -> {
+                synchronized (libraryFileLock) {
+                    try {
+                        File target = new File(getFilesDir(), "aurasub_library.json");
+                        File tmp = new File(getFilesDir(), "aurasub_library.json.tmp");
+                        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                            fos.write(json.getBytes(StandardCharsets.UTF_8));
                         }
-                        tmp.delete();
-                    }
-                    return true;
-                } catch (Throwable ignored) {
-                    return false;
+                        if (!tmp.renameTo(target)) {
+                            try (FileOutputStream fos2 = new FileOutputStream(target)) {
+                                fos2.write(json.getBytes(StandardCharsets.UTF_8));
+                            }
+                            tmp.delete();
+                        }
+                    } catch (Throwable ignored) {}
                 }
-            }
+            }, "AuraSub-SaveLib").start();
+            return true;
         }
 
         @JavascriptInterface
@@ -3431,35 +3606,44 @@ public class AuraPlaybackService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        boolean isPlaying = intent != null && intent.getBooleanExtra("isPlaying", true);
+        if (intent != null && intent.getAction() != null) {
+            String action = intent.getAction();
+            if ("app.aurasub.hiresplayer.ACTION_PREV".equals(action)) {
+                MainActivity.dispatchStaticMediaCommand("prev", 0.0);
+                return START_NOT_STICKY;
+            } else if ("app.aurasub.hiresplayer.ACTION_PLAY_PAUSE".equals(action)) {
+                MainActivity.dispatchStaticMediaCommand("toggle", 0.0);
+                return START_NOT_STICKY;
+            } else if ("app.aurasub.hiresplayer.ACTION_NEXT".equals(action)) {
+                MainActivity.dispatchStaticMediaCommand("next", 0.0);
+                return START_NOT_STICKY;
+            }
+        }
+
+        boolean isPlaying = intent != null ? intent.getBooleanExtra("isPlaying", MainActivity.sharedIsPlaying) : MainActivity.sharedIsPlaying;
         String title = intent != null && intent.getStringExtra("title") != null
-                ? intent.getStringExtra("title") : "AURA Hi RES Müzik Çalar";
+                ? intent.getStringExtra("title") : MainActivity.sharedTitle;
         String artist = intent != null && intent.getStringExtra("artist") != null
-                ? intent.getStringExtra("artist") : "Hi-Res Audio";
+                ? intent.getStringExtra("artist") : MainActivity.sharedArtist;
+        String spec = intent != null && intent.getStringExtra("spec") != null
+                ? intent.getStringExtra("spec") : MainActivity.sharedSpec;
 
         try {
-            Intent openIntent = new Intent(this, MainActivity.class);
-            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            int piFlags = Build.VERSION.SDK_INT >= 23
-                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                    : PendingIntent.FLAG_UPDATE_CURRENT;
-            PendingIntent pi = PendingIntent.getActivity(this, 0, openIntent, piFlags);
-
-            Notification.Builder nb = Build.VERSION.SDK_INT >= 26
-                    ? new Notification.Builder(this, CHANNEL_ID)
-                    : new Notification.Builder(this);
-            nb.setSmallIcon(getApplicationInfo().icon)
-                    .setContentTitle(title)
-                    .setContentText(artist)
-                    .setOngoing(isPlaying)
-                    .setOnlyAlertOnce(true)
-                    .setContentIntent(pi);
+            Notification mediaNotif = MainActivity.buildPlaybackNotification(
+                    this,
+                    title,
+                    artist,
+                    spec,
+                    isPlaying,
+                    MainActivity.sharedArtwork,
+                    MainActivity.sharedSessionToken
+            );
 
             if (isPlaying) {
                 if (Build.VERSION.SDK_INT >= 29) {
-                    startForeground(NOTIFICATION_ID, nb.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                    startForeground(NOTIFICATION_ID, mediaNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
                 } else {
-                    startForeground(NOTIFICATION_ID, nb.build());
+                    startForeground(NOTIFICATION_ID, mediaNotif);
                 }
                 acquireWakeLock();
             } else {
@@ -3468,6 +3652,10 @@ public class AuraPlaybackService extends Service {
                     stopForeground(STOP_FOREGROUND_DETACH);
                 } else {
                     stopForeground(false);
+                }
+                NotificationManager nm = getSystemService(NotificationManager.class);
+                if (nm != null) {
+                    nm.notify(NOTIFICATION_ID, mediaNotif);
                 }
             }
         } catch (Throwable ignored) {}
