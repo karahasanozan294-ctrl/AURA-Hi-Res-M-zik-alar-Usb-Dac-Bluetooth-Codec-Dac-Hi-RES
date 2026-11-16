@@ -52,8 +52,8 @@ export default defineConfig(() => {
         },
         manifest: {
           id: '/',
-          name: 'AuraSub Hi-Res Audio Player',
-          short_name: 'AuraSub',
+          name: 'AURA Hi RES Müzik Çalar',
+          short_name: 'AURA Hi RES',
           description: 'Subwoofer bas motoru, frekans crossover ayarı, dinamik bas işlemcisi, 16/24/32-bit ve 48/96/192/748 kHz ses çıkışlı müzik çalar.',
           lang: 'tr',
           dir: 'ltr',

@@ -46,6 +46,10 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
     const render = () => {
       const width = canvas.width;
       const height = canvas.height;
+      if (width <= 0 || height <= 0) {
+        animRef.current = requestAnimationFrame(render);
+        return;
+      }
 
       ctx.clearRect(0, 0, width, height);
 
@@ -166,7 +170,7 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
     return () => {
       if (animRef.current) cancelAnimationFrame(animRef.current);
     };
-  }, [mode, cutoffHz, subwooferEnabled]);
+  }, [mode, cutoffHz, subwooferEnabled, isPowerSaving]);
 
   return (
     <div className="industrial-card border border-[#f2efeb]/15 p-3 sm:p-4 flex flex-col justify-between w-full max-w-full overflow-hidden">

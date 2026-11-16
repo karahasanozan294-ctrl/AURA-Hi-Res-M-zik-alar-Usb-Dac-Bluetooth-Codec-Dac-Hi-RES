@@ -1,6 +1,7 @@
 import React from 'react';
 import { Disc3, LayoutGrid, Search, Sliders } from 'lucide-react';
 import { SettingsTabId } from './SettingsModal';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface PowerampBottomDockProps {
   activeView: 'player' | 'library';
@@ -15,13 +16,15 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
   onOpenAudioSettings,
   onOpenScanner,
 }) => {
+  const { t } = useLanguage();
+
   return (
     <nav
-      aria-label="Alt gezinti çubuğu"
+      aria-label="Navigation"
       className="fixed bottom-0 inset-x-0 z-40 bg-[#111113]/95 backdrop-blur-xl border-t border-white/10 px-2 pt-0.5 pb-[calc(0.25rem+env(safe-area-inset-bottom))]"
     >
       <div className="max-w-lg mx-auto grid grid-cols-4 items-center">
-        {/* 1. Kitaplık (Library) */}
+        {/* 1. Library */}
         <button
           type="button"
           onClick={() => onSelectView('library')}
@@ -30,13 +33,15 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
               ? 'text-amber-400 font-bold'
               : 'text-white/60 hover:text-white'
           }`}
-          title="Müzik Kitaplığı"
+          title={t.dockLibrary}
         >
           <LayoutGrid className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight">Kitaplık</span>
+          <span className="text-[10px] tracking-tight truncate max-w-full px-1">
+            {t.dockLibrary}
+          </span>
         </button>
 
-        {/* 2. Çalar (Player Stage) */}
+        {/* 2. Player */}
         <button
           type="button"
           onClick={() => onSelectView('player')}
@@ -45,10 +50,12 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
               ? 'text-amber-400 font-bold'
               : 'text-white/60 hover:text-white'
           }`}
-          title="Oynatıcı Ekranı"
+          title={t.dockPlayer}
         >
           <Disc3 className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight">Çalar</span>
+          <span className="text-[10px] tracking-tight truncate max-w-full px-1">
+            {t.dockPlayer}
+          </span>
         </button>
 
         {/* 3. Subwoofer & EQ */}
@@ -56,21 +63,25 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
           type="button"
           onClick={() => onOpenAudioSettings('subwoofer')}
           className="min-h-[44px] py-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/60 hover:text-amber-400 transition-colors cursor-pointer"
-          title="Subwoofer & Ekolayzer"
+          title={t.subEqButton}
         >
           <Sliders className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight">Sub & EQ</span>
+          <span className="text-[10px] tracking-tight truncate max-w-full px-1">
+            {t.dockSubEq}
+          </span>
         </button>
 
-        {/* 4. Klasör Tara / Ara */}
+        {/* 4. Scan */}
         <button
           type="button"
           onClick={onOpenScanner}
           className="min-h-[44px] py-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/60 hover:text-white transition-colors cursor-pointer"
-          title="Müzik Klasörünü Tara"
+          title={t.scanFolder}
         >
           <Search className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight">Tara</span>
+          <span className="text-[10px] tracking-tight truncate max-w-full px-1">
+            {t.dockScan}
+          </span>
         </button>
       </div>
     </nav>

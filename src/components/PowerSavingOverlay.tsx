@@ -10,6 +10,7 @@ import {
   BatteryCharging,
 } from 'lucide-react';
 import { AudioTrack } from '../types/audio';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface PowerSavingOverlayProps {
   isOpen: boolean;
@@ -24,8 +25,9 @@ export const PowerSavingOverlay: React.FC<PowerSavingOverlayProps> = ({
   onWake,
   onResumePlayback,
   lastTrack,
-  stoppedReason = 'Uyku Zamanlayıcısı Tamamlandı',
+  stoppedReason,
 }) => {
+  const { t, language } = useLanguage();
   const [currentTimeStr, setCurrentTimeStr] = useState('');
   const [currentDateStr, setCurrentDateStr] = useState('');
 
@@ -36,14 +38,14 @@ export const PowerSavingOverlay: React.FC<PowerSavingOverlayProps> = ({
     const updateClock = () => {
       const now = new Date();
       setCurrentTimeStr(
-        now.toLocaleTimeString('tr-TR', {
+        now.toLocaleTimeString(language || 'tr', {
           hour: '2-digit',
           minute: '2-digit',
           second: '2-digit',
         })
       );
       setCurrentDateStr(
-        now.toLocaleDateString('tr-TR', {
+        now.toLocaleDateString(language || 'tr', {
           weekday: 'long',
           day: 'numeric',
           month: 'long',
@@ -55,7 +57,7 @@ export const PowerSavingOverlay: React.FC<PowerSavingOverlayProps> = ({
     updateClock();
     const interval = setInterval(updateClock, 1000);
     return () => clearInterval(interval);
-  }, [isOpen]);
+  }, [isOpen, language]);
 
   // Keydown to wake
   useEffect(() => {
@@ -81,20 +83,20 @@ export const PowerSavingOverlay: React.FC<PowerSavingOverlayProps> = ({
       data-oled-dark="true"
       onClick={onWake}
       className="fixed inset-0 z-[9999] bg-black text-neutral-300 flex flex-col justify-between items-center p-6 sm:p-10 select-none cursor-pointer animate-in fade-in duration-700"
-      title="Uyanmak için herhangi bir yere dokunun"
+      title={t.tapToWakeHint}
     >
       {/* Top Status Ribbon */}
       <div className="w-full flex items-center justify-between max-w-xl text-xs font-mono text-neutral-500 pt-2">
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
           <span className="text-emerald-400 font-semibold uppercase tracking-wider">
-            OLED GÜÇ TASARRUFU AKTİF
+            {t.oledPowerSaveActive}
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 text-neutral-400">
           <Moon className="w-3.5 h-3.5 text-amber-400" />
-          <span>Uyku Modu</span>
+          <span>{t.sleepMode}</span>
         </div>
       </div>
 
@@ -120,10 +122,7 @@ export const PowerSavingOverlay: React.FC<PowerSavingOverlayProps> = ({
         <div className="bg-neutral-950/80 border border-neutral-800/80 rounded-2xl px-5 py-3 flex flex-col items-center gap-1">
           <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
             <Zap className="w-3.5 h-3.5" />
-            {stoppedReason}
-          </span>
-          <span className="text-[11px] text-neutral-500 max-w-xs">
-            Ses oynatması durduruldu. 60 FPS görsel işlemcisi ve ekran aydınlatması uykuya alındı.
+            {stoppedReason || t.sleepCompletedReason}
           </span>
         </div>
 
@@ -155,7 +154,7 @@ export const PowerSavingOverlay: React.FC<PowerSavingOverlayProps> = ({
         {/* Wake Up Hint */}
         <div className="flex items-center gap-2 text-xs text-neutral-400 bg-neutral-900/60 px-4 py-2 rounded-full border border-neutral-800 animate-pulse">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-          <span>Uyanmak için ekrana dokunun veya herhangi bir tuşa basın</span>
+          <span>{t.tapToWakeHint}</span>
         </div>
       </div>
 
@@ -169,7 +168,7 @@ export const PowerSavingOverlay: React.FC<PowerSavingOverlayProps> = ({
           className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-xs font-semibold text-neutral-300 transition-colors"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          <span>Oynatıcıya Dön</span>
+          <span>{t.backToPlayer}</span>
         </button>
 
         <button
@@ -177,7 +176,7 @@ export const PowerSavingOverlay: React.FC<PowerSavingOverlayProps> = ({
           className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-2xl bg-amber-400 hover:bg-amber-300 text-neutral-950 text-xs font-bold transition-colors shadow-lg shadow-amber-500/20"
         >
           <Play className="w-3.5 h-3.5 fill-current" />
-          <span>Müziği Başlat</span>
+          <span>{t.startMusic}</span>
         </button>
       </div>
     </div>

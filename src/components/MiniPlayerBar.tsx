@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Disc3, Pause, Play, SkipForward } from 'lucide-react';
 import { AudioTrack } from '../types/audio';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface MiniPlayerBarProps {
   currentTrack: AudioTrack | null;
@@ -22,6 +23,7 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = ({
   onOpenPlayer,
 }) => {
   const [imgError, setImgError] = useState(false);
+  const { t } = useLanguage();
 
   if (!currentTrack) return null;
 
@@ -46,7 +48,7 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = ({
           }
         }}
         className="pointer-events-auto max-w-3xl mx-auto rounded-2xl bg-[#17171a]/95 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden cursor-pointer hover:border-amber-400/40 transition-colors"
-        title="Ana oynatıcı ekranına dön"
+        title={t.backToPlayer}
       >
         {/* Linear Scrub Progress Strip */}
         <div className="w-full h-[2.5px] bg-white/10 overflow-hidden">
@@ -108,8 +110,8 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = ({
                 onPlayPause();
               }}
               className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[#f2efeb] hover:bg-white/10 active:scale-90 transition-all cursor-pointer"
-              aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
-              title={isPlaying ? 'Duraklat' : 'Oynat'}
+              aria-label={isPlaying ? t.pause : t.play}
+              title={isPlaying ? t.pause : t.play}
             >
               {isPlaying ? (
                 <Pause className="w-5 h-5 fill-current" />
@@ -124,8 +126,8 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = ({
                 onNext();
               }}
               className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-neutral-400 hover:text-[#f2efeb] hover:bg-white/10 active:scale-90 transition-all cursor-pointer"
-              aria-label="Sonraki parça"
-              title="Sonraki parça"
+              aria-label={t.nextTrack}
+              title={t.nextTrack}
             >
               <SkipForward className="w-5 h-5" />
             </button>

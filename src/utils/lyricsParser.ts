@@ -50,6 +50,52 @@ export function parseLrcLyrics(lrcText: string): LyricLine[] {
 }
 
 /**
+ * Converts an embedded cover image Blob to a compact JPEG data URL (max 512x512)
+ * so album art survives restarts without dead blob: URLs or memory spikes.
+ */
+async function blobToPersistentCoverDataUrl(blob: Blob): Promise<string> {
+  if (typeof window === 'undefined') return '';
+  try {
+    if (typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+      const bitmap = await createImageBitmap(blob);
+      try {
+        const maxDim = 512;
+        const scale = Math.min(1, maxDim / Math.max(1, bitmap.width), maxDim / Math.max(1, bitmap.height));
+        const w = Math.max(1, Math.round(bitmap.width * scale));
+        const h = Math.max(1, Math.round(bitmap.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(bitmap, 0, 0, w, h);
+          return canvas.toDataURL('image/jpeg', 0.84);
+        }
+      } finally {
+        bitmap.close();
+      }
+    }
+  } catch {
+    // Fallback to FileReader below
+  }
+
+  if (blob.size <= 350 * 1024) {
+    return await new Promise<string>((resolve) => {
+      try {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(blob);
+      } catch {
+        resolve('');
+      }
+    });
+  }
+
+  return '';
+}
+
+/**
  * Simple client-side ID3v2 APIC (Attached Picture) and USLT/SYLT (Lyrics) reader
  * Extracts album art image and embedded lyrics directly from audio file ArrayBuffer.
  */
@@ -136,7 +182,10 @@ export async function extractMetadataFromFile(file: File): Promise<{
             if (imgStart < frameData.length) {
               const imgBytes = frameData.subarray(imgStart);
               const blob = new Blob([imgBytes], { type: mimeType });
-              coverUrl = URL.createObjectURL(blob);
+              const dataUrl = await blobToPersistentCoverDataUrl(blob);
+              if (dataUrl) {
+                coverUrl = dataUrl;
+              }
             }
           } catch (e) {
             console.warn('APIC parse warning:', e);
@@ -218,7 +267,7 @@ export function generateProceduralCoverArt(title: string, artist: string, color:
     <circle cx="200" cy="200" r="10" fill="#0a0a0a"/>
     <!-- Text Elements -->
     <text x="200" y="195" font-family="system-ui, -apple-system, sans-serif" font-weight="900" font-size="28" fill="${safeColor}" text-anchor="middle">${initial}${subInitial}</text>
-    <text x="200" y="215" font-family="system-ui, -apple-system, sans-serif" font-weight="600" font-size="8" fill="#a3a3a3" text-anchor="middle" letter-spacing="2">AURASUB HI-RES</text>
+    <text x="200" y="215" font-family="system-ui, -apple-system, sans-serif" font-weight="600" font-size="8" fill="#a3a3a3" text-anchor="middle" letter-spacing="2">AURA HI RES</text>
   </svg>`;
 
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;

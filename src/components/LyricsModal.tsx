@@ -14,6 +14,7 @@ import { AudioTrack, LyricLine } from '../types/audio';
 import { parseLrcLyrics } from '../utils/lyricsParser';
 import { searchOnlineMetadata } from '../utils/metadataFetcher';
 import { Globe, Loader2, Music } from 'lucide-react';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface LyricsModalProps {
   isOpen: boolean;
@@ -36,6 +37,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
   onUpdateLyrics,
   onUpdateCover,
 }) => {
+  const { t } = useLanguage();
   const [isEditing, setIsEditing] = useState(false);
   const [customLyricsText, setCustomLyricsText] = useState('');
   const [activeLineIndex, setActiveLineIndex] = useState<number>(-1);
@@ -135,10 +137,10 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-neutral-100 flex items-center gap-2">
-                Canlı Senkronize Şarkı Sözleri (Lyrics)
+                {t.lyricsModalTitle}
                 {hasSyncedLyrics && (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 font-mono-numbers font-semibold">
-                    Senkronize LRC
+                    {t.syncedLrcBadge}
                   </span>
                 )}
               </h2>
@@ -157,7 +159,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 transition-colors"
             >
               <FileText className="w-3.5 h-3.5 text-amber-400" />
-              <span>{isEditing ? 'Önizleme' : 'Söz Ekle / Düzenle'}</span>
+              <span>{isEditing ? t.preview : t.addEditLyrics}</span>
             </button>
 
             <button
@@ -235,12 +237,12 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
                 {isSearchingCover ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                    <span>Kapak Aranıyor...</span>
+                    <span>{t.searchingCover}</span>
                   </>
                 ) : (
                   <>
                     <Globe className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>İnternetten 24-Bit Kapak Bul</span>
+                    <span>{t.fetchOnlineCover}</span>
                   </>
                 )}
               </button>
@@ -288,14 +290,14 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
                     onClick={() => setIsEditing(false)}
                     className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-400 hover:text-neutral-200 bg-neutral-800"
                   >
-                    İptal
+                    {t.cancel}
                   </button>
                   <button
                     onClick={handleSaveLyrics}
                     className="flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-bold text-neutral-950 bg-amber-400 hover:bg-amber-300 transition-colors shadow-md shadow-amber-500/20"
                   >
                     <Check className="w-4 h-4" />
-                    <span>Sözleri Kaydet</span>
+                    <span>{t.saveLyrics}</span>
                   </button>
                 </div>
               </div>
@@ -342,17 +344,17 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-neutral-200">
-                    Henüz Şarkı Sözü Bulunamadı
+                    {t.noLyricsTitle}
                   </h3>
                   <p className="text-xs text-neutral-500 mt-1 max-w-sm">
-                    Bu parçanın gömülü ID3 sözü yok. Yukarıdaki "Söz Ekle / Düzenle" butonundan .LRC dosyasını yükleyebilir veya sözleri yapıştırabilirsiniz.
+                    {t.noLyricsShort}
                   </p>
                 </div>
                 <button
                   onClick={() => setIsEditing(true)}
                   className="px-4 py-2 rounded-xl text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-neutral-950 transition-colors shadow-sm shadow-amber-500/20"
                 >
-                  Şarkı Sözü Ekle
+                  {t.addLyricsBtn}
                 </button>
               </div>
             )}

@@ -217,6 +217,17 @@ class AudioEngine {
   private updateListeners: Array<() => void> = [];
   private lastNotificationStateKey = '';
   private lastPositionSyncMs = 0;
+  private lastMediaMetadataKey = '';
+  private lastMediaPlaybackState: 'none' | 'paused' | 'playing' | '' = '';
+  private lastMediaPositionSyncMs = 0;
+  public configVersion = 0;
+
+  // Pre-allocated scratch buffers for 60fps analyzers (zero per-frame GC allocation)
+  private subExcursionBuf: Uint8Array<ArrayBuffer> | null = null;
+  private leftTimeScratch: Float32Array<ArrayBuffer> | null = null;
+  private rightTimeScratch: Float32Array<ArrayBuffer> | null = null;
+  private subBassFreqScratch: Uint8Array<ArrayBuffer> | null = null;
+  private subBassTimeScratch: Float32Array<ArrayBuffer> | null = null;
 
   constructor() {
     this.createAudioElements();
@@ -318,6 +329,13 @@ class AudioEngine {
         this.notify();
       }
     });
+
+    deck.addEventListener('error', () => {
+      if (this.activeDeck === deckId && !this.isNativeDirectPlaying && !this.isBufferPlaying) {
+        this.isPlaying = false;
+        this.notify();
+      }
+    });
   }
 
   public get activeAudioElement(): HTMLAudioElement | null {
@@ -398,40 +416,64 @@ class AudioEngine {
     }
   }
 
-  public updateMediaSession() {
+  public updateMediaSession(forcePositionSync = false) {
     if (typeof window === 'undefined' || !('mediaSession' in navigator)) return;
 
     try {
       if (this.currentTrack) {
-        const artworkList: MediaImage[] = this.currentTrack.coverUrl
-          ? [
-              { src: this.currentTrack.coverUrl, sizes: '512x512', type: 'image/jpeg' },
-              { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
-            ]
-          : [
-              { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-              { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
-              { src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
-            ];
+        const rawCover = this.currentTrack.coverUrl || '';
+        const safeCover =
+          rawCover &&
+          !rawCover.startsWith('data:image/svg') &&
+          !(rawCover.startsWith('data:image/') && rawCover.length > 80000)
+            ? rawCover
+            : '';
+        const metaKey = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.currentTrack.format}|${safeCover.length}:${safeCover.slice(0, 48)}`;
 
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: this.currentTrack.title,
-          artist: this.currentTrack.artist,
-          album: `${this.currentTrack.format} · AuraSub Hi-Res`,
-          artwork: artworkList,
-        });
+        if (metaKey !== this.lastMediaMetadataKey) {
+          this.lastMediaMetadataKey = metaKey;
+          const artworkList: MediaImage[] = safeCover
+            ? [
+                { src: safeCover, sizes: '512x512', type: 'image/jpeg' },
+                { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+              ]
+            : [
+                { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+                { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+              ];
+
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: this.currentTrack.title,
+            artist: this.currentTrack.artist,
+            album: `${this.currentTrack.format} · AURA Hi RES Müzik Çalar`,
+            artwork: artworkList,
+          });
+        }
       }
 
-      navigator.mediaSession.playbackState = this.isPlaying ? 'playing' : 'paused';
+      const nextPlaybackState = this.isPlaying ? 'playing' : 'paused';
+      if (this.lastMediaPlaybackState !== nextPlaybackState) {
+        this.lastMediaPlaybackState = nextPlaybackState;
+        navigator.mediaSession.playbackState = nextPlaybackState;
+        forcePositionSync = true;
+      }
 
-      if ('setPositionState' in navigator.mediaSession && this.duration > 0) {
+      const now = Date.now();
+      if (
+        'setPositionState' in navigator.mediaSession &&
+        this.duration > 0 &&
+        Number.isFinite(this.duration) &&
+        Number.isFinite(this.currentTime) &&
+        (forcePositionSync || now - this.lastMediaPositionSyncMs >= 1000)
+      ) {
+        this.lastMediaPositionSyncMs = now;
         navigator.mediaSession.setPositionState({
           duration: Math.max(0.1, this.duration),
           playbackRate: 1,
           position: Math.min(this.duration, Math.max(0, this.currentTime)),
         });
       }
-    } catch (e) {
+    } catch {
       // Ignored
     }
   }
@@ -446,8 +488,9 @@ class AudioEngine {
   private syncNativePlaybackNotification() {
     if (!this.currentTrack) return;
     const dur = this.duration || this.currentTrack.duration || 0;
-    const cover = this.currentTrack.coverUrl || '';
-    const key = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.isPlaying}|${Math.round(dur)}|${cover}`;
+    const rawCover = this.currentTrack.coverUrl || '';
+    const cover = rawCover.startsWith('data:image/svg') ? '' : rawCover;
+    const key = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.isPlaying}|${Math.round(dur)}|${cover.length}:${cover.slice(0, 48)}`;
     if (key === this.lastNotificationStateKey) {
       const now = Date.now();
       if (this.isPlaying && now - this.lastPositionSyncMs >= 1000) {
@@ -473,8 +516,8 @@ class AudioEngine {
     );
   }
 
-  private notify() {
-    this.updateMediaSession();
+  private notify(forcePositionSync = false) {
+    this.updateMediaSession(forcePositionSync);
     this.syncNativePlaybackNotification();
     for (const listener of this.updateListeners) {
       listener();
@@ -1266,7 +1309,7 @@ class AudioEngine {
         activeEl.currentTime = this.currentTime;
       }
     }
-    this.notify();
+    this.notify(true);
   }
 
   public setVolume(vol: number) {
@@ -1279,13 +1322,13 @@ class AudioEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(val, this.ctx.currentTime, 0.02);
     }
+    this.configVersion++;
     this.notify();
   }
 
   public toggleMute() {
     this.isMuted = !this.isMuted;
     this.setVolume(this.volume);
-    this.notify();
   }
 
   public setPreAmp(gainDb: number) {
@@ -1295,6 +1338,7 @@ class AudioEngine {
       const linear = Math.pow(10, gainDb / 20);
       this.preAmpGain.gain.setTargetAtTime(linear, this.ctx.currentTime, 0.02);
     }
+    this.configVersion++;
     this.syncNativeDspConfig();
     this.notify();
   }
@@ -1307,6 +1351,7 @@ class AudioEngine {
       if (filter && this.ctx) {
         filter.gain.setTargetAtTime(gainDb, this.ctx.currentTime, 0.02);
       }
+      this.configVersion++;
       this.syncNativeDspConfig();
       this.notify();
     }
@@ -1325,6 +1370,7 @@ class AudioEngine {
       }
     });
     saveStoredConfig(STORAGE_KEYS.EQ, this.eqBands);
+    this.configVersion++;
     this.syncNativeDspConfig();
     this.notify();
   }
@@ -1336,6 +1382,7 @@ class AudioEngine {
   public setTransitionConfig(updates: Partial<PlaybackTransitionConfig>) {
     this.transitionConfig = { ...this.transitionConfig, ...updates };
     saveStoredConfig(STORAGE_KEYS.TRANSITION, this.transitionConfig);
+    this.configVersion++;
     this.notify();
   }
 
@@ -1390,6 +1437,7 @@ class AudioEngine {
       this.updateWaveShaperCurve();
     }
 
+    this.configVersion++;
     this.syncNativeDspConfig();
     this.notify();
   }
@@ -1408,6 +1456,7 @@ class AudioEngine {
       this.dacConfig.oversamplingFactor = 1;
     }
     saveStoredConfig(STORAGE_KEYS.DAC, this.dacConfig);
+    this.configVersion++;
     this.notify();
   }
 
@@ -1417,6 +1466,7 @@ class AudioEngine {
     if (this.limiterNode && this.ctx) {
       this.limiterNode.threshold.setTargetAtTime(enabled ? -0.4 : 0, this.ctx.currentTime, 0.02);
     }
+    this.configVersion++;
     this.syncNativeDspConfig();
     this.notify();
   }
@@ -1433,7 +1483,10 @@ class AudioEngine {
       }
     }
     if (!this.subAnalyser) return 0;
-    const data = new Uint8Array(this.subAnalyser.frequencyBinCount);
+    if (!this.subExcursionBuf || this.subExcursionBuf.length !== this.subAnalyser.frequencyBinCount) {
+      this.subExcursionBuf = new Uint8Array(this.subAnalyser.frequencyBinCount);
+    }
+    const data = this.subExcursionBuf;
     this.subAnalyser.getByteFrequencyData(data);
 
     let sum = 0;
@@ -1466,8 +1519,14 @@ class AudioEngine {
       return { leftRms: 0, rightRms: 0, leftPeak: 0, rightPeak: 0 };
     }
 
-    const leftData = new Float32Array(this.leftAnalyser.fftSize);
-    const rightData = new Float32Array(this.rightAnalyser.fftSize);
+    if (!this.leftTimeScratch || this.leftTimeScratch.length !== this.leftAnalyser.fftSize) {
+      this.leftTimeScratch = new Float32Array(this.leftAnalyser.fftSize);
+    }
+    if (!this.rightTimeScratch || this.rightTimeScratch.length !== this.rightAnalyser.fftSize) {
+      this.rightTimeScratch = new Float32Array(this.rightAnalyser.fftSize);
+    }
+    const leftData = this.leftTimeScratch;
+    const rightData = this.rightTimeScratch;
     this.leftAnalyser.getFloatTimeDomainData(leftData);
     this.rightAnalyser.getFloatTimeDomainData(rightData);
 
@@ -1600,8 +1659,6 @@ class AudioEngine {
       bitDepth,
       hardwareBypassEnabled: this.bluetoothConfig.isHardwareBypassed,
     });
-
-    this.notify();
   }
 
   public setHardwareBypass(enabled: boolean) {
@@ -1614,7 +1671,6 @@ class AudioEngine {
       hardwareBypassEnabled: enabled,
     });
     NativeBridge.nativeSetRoutingPreference(this.dacConfig.usbDacMode ? 'usbdac' : 'bluetooth', enabled);
-    this.notify();
   }
 
   public setUsbDacMode(enabled: boolean) {
@@ -1627,7 +1683,6 @@ class AudioEngine {
       enabled ? 'usbdac' : 'bluetooth',
       enabled || this.dacConfig.hardwareBypassEnabled
     );
-    this.notify();
   }
 
   public setUsbDacDevice(device: UsbDacDevice) {
@@ -1638,7 +1693,6 @@ class AudioEngine {
       bitPerfectTransfer: true,
     });
     NativeBridge.nativeSetRoutingPreference('usbdac', true);
-    this.notify();
   }
 
   public setDynamicBassLevel(levelDb: number) {
@@ -1734,7 +1788,10 @@ class AudioEngine {
       };
     }
 
-    const data = new Uint8Array(this.subAnalyser.frequencyBinCount);
+    if (!this.subBassFreqScratch || this.subBassFreqScratch.length !== this.subAnalyser.frequencyBinCount) {
+      this.subBassFreqScratch = new Uint8Array(this.subAnalyser.frequencyBinCount);
+    }
+    const data = this.subBassFreqScratch;
     this.subAnalyser.getByteFrequencyData(data);
 
     const subSum = (data[0] || 0) * 0.7 + (data[1] || 0) * 0.9;
@@ -1746,7 +1803,10 @@ class AudioEngine {
     const upperSum = (data[3] || 0) * 0.4 + (data[4] || 0) * 0.8 + (data[5] || 0) * 0.8;
     const upperEnergy = Math.min(100, (upperSum / 400) * 100);
 
-    const floatData = new Float32Array(this.subAnalyser.fftSize);
+    if (!this.subBassTimeScratch || this.subBassTimeScratch.length !== this.subAnalyser.fftSize) {
+      this.subBassTimeScratch = new Float32Array(this.subAnalyser.fftSize);
+    }
+    const floatData = this.subBassTimeScratch;
     this.subAnalyser.getFloatTimeDomainData(floatData);
     let peak = 0;
     let sumSq = 0;

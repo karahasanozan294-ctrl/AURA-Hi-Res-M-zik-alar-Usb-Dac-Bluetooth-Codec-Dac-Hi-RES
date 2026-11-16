@@ -78,7 +78,7 @@ bubblewrap build`;
   const capacitorCommands = `npm install
 npm run build
 npm install @capacitor/core @capacitor/cli @capacitor/android
-npx cap init "AuraSub Hi-Res Audio Player" "app.aurasub.hiresplayer" --web-dir=dist
+npx cap init "AURA Hi RES Müzik Çalar" "app.aurasub.hiresplayer" --web-dir=dist
 npx cap add android
 npx cap sync android
 cd android && ./gradlew assembleDebug bundleRelease`;
@@ -116,8 +116,8 @@ cd android && ./gradlew assembleDebug bundleRelease`;
     const manifestObj = {
       packageId: 'app.aurasub.hiresplayer',
       host: 'ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app',
-      name: 'AuraSub Hi-Res Audio Player',
-      launcherName: 'AuraSub',
+      name: 'AURA Hi RES Müzik Çalar',
+      launcherName: 'AURA Hi RES',
       display: 'standalone',
       themeColor: '#111113',
       backgroundColor: '#111113',
@@ -380,7 +380,7 @@ cd android && ./gradlew assembleDebug bundleRelease`;
                 <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
                 <div>
                   <div className="font-bold text-emerald-300 text-sm">
-                    AuraSub Zaten Uygulama Olarak Kurulu!
+                    AURA Hi RES Müzik Çalar Zaten Uygulama Olarak Kurulu!
                   </div>
                   <p className="text-[11px] text-emerald-200/80 mt-0.5">
                     Şu anda bağımsız tam ekran (Standalone) modunda çalışıyorsunuz.
@@ -424,7 +424,7 @@ cd android && ./gradlew assembleDebug bundleRelease`;
               <div className="sm:col-span-5 flex flex-col items-center gap-2">
                 <div className="bg-white p-2.5 rounded-xl shadow-lg">
                   {qrDataUrl ? (
-                    <img src={qrDataUrl} alt="AuraSub QR Kod" className="w-36 h-36 block rounded-lg" />
+                    <img src={qrDataUrl} alt="AURA Hi RES Müzik Çalar QR Kod" className="w-36 h-36 block rounded-lg" />
                   ) : (
                     <div className="w-36 h-36 flex items-center justify-center text-neutral-800 text-xs font-mono">
                       Hazırlanıyor...
@@ -487,7 +487,7 @@ cd android && ./gradlew assembleDebug bundleRelease`;
                     GitHub ile Bilgisayarsız Doğrudan Telefona .APK Üretme Hazır!
                   </span>
                   <p className="text-emerald-200/80 text-[11px] mt-1">
-                    Projenizin içinde hazır <code>.github/workflows/build-apk.yml</code> otomasyonu tanımlıdır. GitHub'a aktardığınızda bulut sunucular 2 dakikada doğrudan telefona kurulabilen <strong><code>AuraSub-HiRes-Player.apk</code></strong> dosyasını derleyip deponuzun <strong>Releases (Sürümler)</strong> sayfasında yayınlar.
+                    Projenizin içinde hazır <code>.github/workflows/build-apk.yml</code> otomasyonu tanımlıdır. GitHub'a aktardığınızda bulut sunucular 2 dakikada doğrudan telefona kurulabilen <strong><code>AURA-Hi-RES-Muzik-Calar.apk</code></strong> dosyasını derleyip deponuzun <strong>Releases (Sürümler)</strong> sayfasında yayınlar.
                   </p>
                 </div>
               </div>
@@ -497,7 +497,7 @@ cd android && ./gradlew assembleDebug bundleRelease`;
                 <ol className="list-decimal list-inside space-y-1">
                   <li>AI Studio sağ üst menüden projeyi <strong>GitHub'a Aktar (Export / Push to GitHub)</strong> veya ZIP olarak indirip GitHub deponuza yükleyin.</li>
                   <li>GitHub'da <strong>Actions</strong> sekmesi otomatik başlar (yeşil tik olana kadar ~2 dk bekleyin).</li>
-                  <li>Deponuzun sağ menüsünden <strong>Releases &rarr; AuraSub Hi-Res Audio Player</strong> sayfasını telefonunuzda açıp <strong><code>AuraSub-HiRes-Player.apk</code></strong> dosyasına dokunun — zip açmadan doğrudan telefonunuza kurulur!</li>
+                  <li>Deponuzun sağ menüsünden <strong>Releases &rarr; AURA Hi RES Müzik Çalar</strong> sayfasını telefonunuzda açıp <strong><code>AURA-Hi-RES-Muzik-Calar.apk</code></strong> dosyasına dokunun — zip açmadan doğrudan telefonunuza kurulur!</li>
                 </ol>
               </div>
             </div>

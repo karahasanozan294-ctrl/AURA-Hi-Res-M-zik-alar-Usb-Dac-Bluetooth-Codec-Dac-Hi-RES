@@ -106,7 +106,7 @@ export const SubwooferVisualizer: React.FC<SubwooferVisualizerProps> = ({
               {/* Inverted Dust Cap with tactile metallic finish */}
               <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-gradient-to-br from-neutral-900 via-neutral-950 to-neutral-900 border border-neutral-700/60 shadow-2xl flex flex-col items-center justify-center text-center p-2">
                 <span className="text-[10px] font-bold tracking-widest text-neutral-400 uppercase">
-                  AuraSub
+                  AURA Hi RES
                 </span>
                 <span className="text-[8px] font-mono-numbers text-amber-500/80 tracking-tight">
                   {subConfig.cutoffHz}Hz·LR24

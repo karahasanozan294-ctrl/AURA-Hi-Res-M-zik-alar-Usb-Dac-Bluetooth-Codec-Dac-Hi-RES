@@ -92,6 +92,34 @@ export interface NativeDspConfig {
   eqGains: number[];
 }
 
+export interface DeviceMusicFolderInfo {
+  path: string;
+  name: string;
+  displayPath: string;
+  audioCount: number;
+  lrcCount: number;
+}
+
+export interface DeviceStorageRootInfo {
+  path: string;
+  name: string;
+}
+
+export interface DirectoryChildInfo {
+  path: string;
+  name: string;
+  hasSubdirs: boolean;
+  directAudioCount: number;
+}
+
+export interface DirectoryBrowseResult {
+  permissionDenied: boolean;
+  path: string;
+  parentPath: string;
+  currentAudioCount: number;
+  directories: DirectoryChildInfo[];
+}
+
 interface AuraSubNativeInterface {
   getPermissionStatus(): string;
   requestAllPermissions(): void;
@@ -99,6 +127,9 @@ interface AuraSubNativeInterface {
   requestStoragePermission(): void;
   getAudioHardwareInfo(): string;
   scanInternalMusic(): string;
+  listDeviceMusicFolders?(): string;
+  listDirectoryChildren?(dirPath: string): string;
+  scanSpecificFolders?(folderPathsJson: string, includeSubfolders: boolean): string;
   readLyricText(filePath: string): string;
   showPlaybackNotification(title: string, artist: string, audioSpec: string, isPlaying: boolean): void;
   showMediaNotification?(
@@ -132,6 +163,8 @@ interface AuraSubNativeInterface {
   extractEmbeddedCoverDataUrl?(filePath: string): string;
   fetchOnlineCoverNative?(title: string, artist: string): string;
   setSystemBarTheme?(isLight: boolean): void;
+  saveNativeLibraryJson?(json: string): boolean;
+  loadNativeLibraryJson?(): string;
 }
 
 declare global {
@@ -259,7 +292,7 @@ export const NativeBridge = {
       try {
         if (typeof window.AuraSubNative.showMediaNotification === 'function') {
           window.AuraSubNative.showMediaNotification(
-            title || 'AuraSub',
+            title || 'AURA Hi RES Müzik Çalar',
             artist || 'Hi-Res Audio',
             audioSpec || '24-Bit Lossless',
             isPlaying,
@@ -270,7 +303,7 @@ export const NativeBridge = {
           return;
         }
         window.AuraSubNative.showPlaybackNotification(
-          title || 'AuraSub',
+          title || 'AURA Hi RES Müzik Çalar',
           artist || 'Hi-Res Audio',
           audioSpec || '24-Bit Lossless',
           isPlaying
@@ -417,6 +450,115 @@ export const NativeBridge = {
     };
   },
 
+  convertNativeScanPayload(rawJson: string): {
+    tracks: AudioTrack[];
+    matchedLyricsCount: number;
+  } {
+    const parsed = JSON.parse(rawJson);
+    const audioItems: Array<{
+      id: string;
+      title: string;
+      artist: string;
+      album: string;
+      durationMs: number;
+      path: string;
+      contentUri?: string;
+      mimeType: string;
+      sizeBytes: number;
+      albumId?: string;
+    }> = Array.isArray(parsed.audio) ? parsed.audio : [];
+
+    const lrcItems: Array<{
+      name: string;
+      path: string;
+    }> = Array.isArray(parsed.lyrics) ? parsed.lyrics : [];
+
+    const lrcMap = new Map<string, { name: string; path: string }>();
+    for (const lrc of lrcItems) {
+      const key = normalizeSongKey(lrc.name);
+      if (key) lrcMap.set(key, lrc);
+    }
+
+    const tracks: AudioTrack[] = [];
+    let matchedLyricsCount = 0;
+
+    for (const item of audioItems) {
+      const fileName = item.path.split('/').pop() || item.title || 'Bilinmeyen Parça';
+      const format = detectFormatFromPathOrMime(item.path, item.mimeType || '');
+      const durationSec = Math.max(1, Math.round((item.durationMs || 0) / 1000));
+      const bitrateKbps =
+        durationSec > 0 && item.sizeBytes > 0
+          ? Math.round((item.sizeBytes * 8) / durationSec / 1000)
+          : format === 'FLAC' || format === 'WAV' || format === 'ALAC'
+          ? 1050
+          : 320;
+      const bitDepth: BitDepth = format === 'FLAC' || format === 'WAV' || format === 'ALAC' ? '24' : '16';
+
+      const fileKey = normalizeSongKey(fileName);
+      const titleKey = normalizeSongKey(item.title);
+      const artistTitleKey = normalizeSongKey(`${item.artist} ${item.title}`);
+
+      let matchedLrc = lrcMap.get(fileKey) || lrcMap.get(titleKey) || lrcMap.get(artistTitleKey);
+      if (!matchedLrc && titleKey.length >= 3) {
+        for (const [k, candidate] of lrcMap.entries()) {
+          if (k.includes(titleKey) || titleKey.includes(k)) {
+            matchedLrc = candidate;
+            break;
+          }
+        }
+      }
+
+      let lyricsText: string | undefined;
+      let syncedLyrics = undefined;
+      let lrcFileName: string | undefined;
+
+      if (matchedLrc) {
+        try {
+          const text = window.AuraSubNative?.readLyricText(matchedLrc.path) || '';
+          if (text && text.trim().length > 0) {
+            lyricsText = text;
+            syncedLyrics = parseLrcLyrics(text);
+            lrcFileName = matchedLrc.name;
+            matchedLyricsCount++;
+          }
+        } catch {}
+      }
+
+      let coverUrl: string | undefined = undefined;
+      if (tracks.length < 12 && window.AuraSubNative?.extractEmbeddedCoverDataUrl) {
+        try {
+          const embedded = window.AuraSubNative.extractEmbeddedCoverDataUrl(item.path);
+          if (embedded && embedded.startsWith('data:image/')) {
+            coverUrl = embedded;
+          }
+        } catch {}
+      }
+
+      tracks.push({
+        id: `android-${item.id}-${fileName}`,
+        title: item.title || fileName.replace(/\.[^/.]+$/, ''),
+        artist: item.artist && item.artist !== '<unknown>' ? item.artist : 'Bilinmeyen Sanatçı',
+        album: item.album && item.album !== '<unknown>' ? item.album : 'Telefon Hafızası',
+        duration: durationSec,
+        format,
+        sampleRate: format === 'FLAC' || format === 'WAV' || format === 'ALAC' ? 96000 : 48000,
+        bitDepth,
+        bitrateKbps,
+        sourceType: 'file',
+        objectUrl: convertNativeFilePathToUrl(item.path) || item.contentUri || '',
+        nativePath: item.path,
+        contentUri: item.contentUri || undefined,
+        coverUrl,
+        lyrics: lyricsText,
+        syncedLyrics,
+        lrcFileName,
+        hasSeparateLrc: !!lrcFileName,
+      });
+    }
+
+    return { tracks, matchedLyricsCount };
+  },
+
   async scanInternalStorageMusic(): Promise<{
     tracks: AudioTrack[];
     matchedLyricsCount: number;
@@ -436,115 +578,138 @@ export const NativeBridge = {
 
     try {
       const rawJson = window.AuraSubNative.scanInternalMusic();
-      const parsed = JSON.parse(rawJson);
-      const audioItems: Array<{
-        id: string;
-        title: string;
-        artist: string;
-        album: string;
-        durationMs: number;
-        path: string;
-        contentUri?: string;
-        mimeType: string;
-        sizeBytes: number;
-        albumId?: string;
-      }> = Array.isArray(parsed.audio) ? parsed.audio : [];
-
-      const lrcItems: Array<{
-        name: string;
-        path: string;
-      }> = Array.isArray(parsed.lyrics) ? parsed.lyrics : [];
-
-      // Index .lrc files by normalized stem and folder
-      const lrcMap = new Map<string, { name: string; path: string }>();
-      for (const lrc of lrcItems) {
-        const key = normalizeSongKey(lrc.name);
-        if (key) lrcMap.set(key, lrc);
-      }
-
-      const tracks: AudioTrack[] = [];
-      let matchedLyricsCount = 0;
-
-      for (const item of audioItems) {
-        const fileName = item.path.split('/').pop() || item.title || 'Bilinmeyen Parça';
-        const format = detectFormatFromPathOrMime(item.path, item.mimeType || '');
-        const durationSec = Math.max(1, Math.round((item.durationMs || 0) / 1000));
-        const bitrateKbps =
-          durationSec > 0 && item.sizeBytes > 0
-            ? Math.round((item.sizeBytes * 8) / durationSec / 1000)
-            : format === 'FLAC' || format === 'WAV' || format === 'ALAC'
-            ? 1050
-            : 320;
-        const bitDepth: BitDepth = format === 'FLAC' || format === 'WAV' || format === 'ALAC' ? '24' : '16';
-
-        // Match individual separate LRC file if present
-        const fileKey = normalizeSongKey(fileName);
-        const titleKey = normalizeSongKey(item.title);
-        const artistTitleKey = normalizeSongKey(`${item.artist} ${item.title}`);
-
-        let matchedLrc = lrcMap.get(fileKey) || lrcMap.get(titleKey) || lrcMap.get(artistTitleKey);
-        if (!matchedLrc && titleKey.length >= 3) {
-          for (const [k, candidate] of lrcMap.entries()) {
-            if (k.includes(titleKey) || titleKey.includes(k)) {
-              matchedLrc = candidate;
-              break;
-            }
-          }
-        }
-
-        let lyricsText: string | undefined;
-        let syncedLyrics = undefined;
-        let lrcFileName: string | undefined;
-
-        if (matchedLrc) {
-          try {
-            const text = window.AuraSubNative.readLyricText(matchedLrc.path);
-            if (text && text.trim().length > 0) {
-              lyricsText = text;
-              syncedLyrics = parseLrcLyrics(text);
-              lrcFileName = matchedLrc.name;
-              matchedLyricsCount++;
-            }
-          } catch {}
-        }
-
-        // Android 10+ WebView cannot render content:// albumart URIs inside <img>.
-        // Try extracting real embedded picture for fast initial tracks; others auto-resolve cleanly on play/enrich.
-        let coverUrl: string | undefined = undefined;
-        if (tracks.length < 12 && window.AuraSubNative?.extractEmbeddedCoverDataUrl) {
-          try {
-            const embedded = window.AuraSubNative.extractEmbeddedCoverDataUrl(item.path);
-            if (embedded && embedded.startsWith('data:image/')) {
-              coverUrl = embedded;
-            }
-          } catch {}
-        }
-
-        tracks.push({
-          id: `android-${item.id}-${fileName}`,
-          title: item.title || fileName.replace(/\.[^/.]+$/, ''),
-          artist: item.artist && item.artist !== '<unknown>' ? item.artist : 'Bilinmeyen Sanatçı',
-          album: item.album && item.album !== '<unknown>' ? item.album : 'Telefon Hafızası',
-          duration: durationSec,
-          format,
-          sampleRate: format === 'FLAC' || format === 'WAV' || format === 'ALAC' ? 96000 : 48000,
-          bitDepth,
-          bitrateKbps,
-          sourceType: 'file',
-          objectUrl: convertNativeFilePathToUrl(item.path) || item.contentUri || '',
-          nativePath: item.path,
-          contentUri: item.contentUri || undefined,
-          coverUrl,
-          lyrics: lyricsText,
-          syncedLyrics,
-          lrcFileName,
-          hasSeparateLrc: !!lrcFileName,
-        });
-      }
-
+      const { tracks, matchedLyricsCount } = this.convertNativeScanPayload(rawJson);
       return { tracks, matchedLyricsCount, permissionDenied: false };
     } catch (e) {
       console.error('scanInternalStorageMusic error:', e);
+      return { tracks: [], matchedLyricsCount: 0, permissionDenied: false };
+    }
+  },
+
+  async listDeviceMusicFolders(): Promise<{
+    permissionDenied: boolean;
+    roots: DeviceStorageRootInfo[];
+    folders: DeviceMusicFolderInfo[];
+  }> {
+    if (typeof window === 'undefined' || !window.AuraSubNative?.listDeviceMusicFolders) {
+      return { permissionDenied: false, roots: [], folders: [] };
+    }
+
+    const status = this.getPermissionStatus();
+    if (!status.storageGranted) {
+      const granted = await this.requestStoragePermission();
+      if (!granted) {
+        return { permissionDenied: true, roots: [], folders: [] };
+      }
+    }
+
+    try {
+      const raw = window.AuraSubNative.listDeviceMusicFolders();
+      const parsed = JSON.parse(raw);
+      return {
+        permissionDenied: !!parsed.permissionDenied,
+        roots: Array.isArray(parsed.roots) ? parsed.roots : [],
+        folders: Array.isArray(parsed.folders) ? parsed.folders : [],
+      };
+    } catch (e) {
+      console.warn('listDeviceMusicFolders failed:', e);
+      return { permissionDenied: false, roots: [], folders: [] };
+    }
+  },
+
+  async listDirectoryChildren(dirPath = ''): Promise<DirectoryBrowseResult> {
+    if (typeof window === 'undefined' || !window.AuraSubNative?.listDirectoryChildren) {
+      return {
+        permissionDenied: false,
+        path: '',
+        parentPath: '',
+        currentAudioCount: 0,
+        directories: [],
+      };
+    }
+
+    const status = this.getPermissionStatus();
+    if (!status.storageGranted) {
+      const granted = await this.requestStoragePermission();
+      if (!granted) {
+        return {
+          permissionDenied: true,
+          path: '',
+          parentPath: '',
+          currentAudioCount: 0,
+          directories: [],
+        };
+      }
+    }
+
+    try {
+      const raw = window.AuraSubNative.listDirectoryChildren(dirPath);
+      const parsed = JSON.parse(raw);
+      return {
+        permissionDenied: !!parsed.permissionDenied,
+        path: typeof parsed.path === 'string' ? parsed.path : '',
+        parentPath: typeof parsed.parentPath === 'string' ? parsed.parentPath : '',
+        currentAudioCount: Number(parsed.currentAudioCount) || 0,
+        directories: Array.isArray(parsed.directories) ? parsed.directories : [],
+      };
+    } catch (e) {
+      console.warn('listDirectoryChildren failed:', e);
+      return {
+        permissionDenied: false,
+        path: dirPath,
+        parentPath: '',
+        currentAudioCount: 0,
+        directories: [],
+      };
+    }
+  },
+
+  async scanSpecificFolders(
+    folderPaths: string[],
+    includeSubfolders = true
+  ): Promise<{
+    tracks: AudioTrack[];
+    matchedLyricsCount: number;
+    permissionDenied: boolean;
+  }> {
+    if (typeof window === 'undefined' || !window.AuraSubNative) {
+      return { tracks: [], matchedLyricsCount: 0, permissionDenied: false };
+    }
+
+    const status = this.getPermissionStatus();
+    if (!status.storageGranted) {
+      const granted = await this.requestStoragePermission();
+      if (!granted) {
+        return { tracks: [], matchedLyricsCount: 0, permissionDenied: true };
+      }
+    }
+
+    if (!window.AuraSubNative.scanSpecificFolders) {
+      // Fallback for older APK without scanSpecificFolders method: filter full scan client-side
+      const full = await this.scanInternalStorageMusic();
+      const normSet = folderPaths.map((p) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase());
+      const filtered = full.tracks.filter((t) => {
+        const p = (t.nativePath || '').replace(/\\/g, '/').toLowerCase();
+        return normSet.some((dir) =>
+          includeSubfolders ? p.startsWith(`${dir}/`) : p.slice(0, p.lastIndexOf('/')) === dir
+        );
+      });
+      return {
+        tracks: filtered,
+        matchedLyricsCount: filtered.filter((t) => t.hasSeparateLrc).length,
+        permissionDenied: full.permissionDenied,
+      };
+    }
+
+    try {
+      const rawJson = window.AuraSubNative.scanSpecificFolders(
+        JSON.stringify(folderPaths),
+        includeSubfolders
+      );
+      const { tracks, matchedLyricsCount } = this.convertNativeScanPayload(rawJson);
+      return { tracks, matchedLyricsCount, permissionDenied: false };
+    } catch (e) {
+      console.error('scanSpecificFolders error:', e);
       return { tracks: [], matchedLyricsCount: 0, permissionDenied: false };
     }
   },
@@ -686,5 +851,28 @@ export const NativeBridge = {
     try {
       window?.AuraSubNative?.setSystemBarTheme?.(isLight);
     } catch {}
+  },
+
+  saveNativeLibraryJson(json: string): boolean {
+    if (typeof window === 'undefined' || !window.AuraSubNative?.saveNativeLibraryJson) {
+      return false;
+    }
+    try {
+      return !!window.AuraSubNative.saveNativeLibraryJson(json);
+    } catch {
+      return false;
+    }
+  },
+
+  loadNativeLibraryJson(): string | null {
+    if (typeof window === 'undefined' || !window.AuraSubNative?.loadNativeLibraryJson) {
+      return null;
+    }
+    try {
+      const res = window.AuraSubNative.loadNativeLibraryJson();
+      return typeof res === 'string' && res.trim().length > 0 ? res : null;
+    } catch {
+      return null;
+    }
   },
 };

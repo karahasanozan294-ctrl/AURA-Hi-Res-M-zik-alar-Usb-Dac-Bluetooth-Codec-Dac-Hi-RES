@@ -32,6 +32,12 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
 
     let currentLeft = 0;
     let currentRight = 0;
+    let lastDegL = -45;
+    let lastDegR = -45;
+    let lastBarL = 0;
+    let lastBarR = 0;
+    let lastPeakL = false;
+    let lastPeakR = false;
 
     const renderMeters = () => {
       const { leftRms, rightRms, leftPeak: lp, rightPeak: rp } = audioEngine.getStereoLevels();
@@ -40,17 +46,41 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
       currentLeft += (leftRms - currentLeft) * 0.22;
       currentRight += (rightRms - currentRight) * 0.22;
 
+      if (currentLeft < 0.0005 && leftRms === 0) currentLeft = 0;
+      if (currentRight < 0.0005 && rightRms === 0) currentRight = 0;
+
       // Needle sweep from -45 deg to +45 deg
-      const degL = -45 + Math.min(90, Math.pow(currentLeft, 0.65) * 90);
-      const degR = -45 + Math.min(90, Math.pow(currentRight, 0.65) * 90);
+      const degL = Math.round((-45 + Math.min(90, Math.pow(currentLeft, 0.65) * 90)) * 10) / 10;
+      const degR = Math.round((-45 + Math.min(90, Math.pow(currentRight, 0.65) * 90)) * 10) / 10;
+      const barL = Math.min(100, Math.round(currentLeft * 120));
+      const barR = Math.min(100, Math.round(currentRight * 120));
+      const pkL = lp >= 0.98;
+      const pkR = rp >= 0.98;
 
-      setLeftAngle(degL);
-      setRightAngle(degR);
-      setLeftBar(Math.min(100, Math.round(currentLeft * 120)));
-      setRightBar(Math.min(100, Math.round(currentRight * 120)));
-
-      setLeftPeak(lp >= 0.98);
-      setRightPeak(rp >= 0.98);
+      if (degL !== lastDegL) {
+        lastDegL = degL;
+        setLeftAngle(degL);
+      }
+      if (degR !== lastDegR) {
+        lastDegR = degR;
+        setRightAngle(degR);
+      }
+      if (barL !== lastBarL) {
+        lastBarL = barL;
+        setLeftBar(barL);
+      }
+      if (barR !== lastBarR) {
+        lastBarR = barR;
+        setRightBar(barR);
+      }
+      if (pkL !== lastPeakL) {
+        lastPeakL = pkL;
+        setLeftPeak(pkL);
+      }
+      if (pkR !== lastPeakR) {
+        lastPeakR = pkR;
+        setRightPeak(pkR);
+      }
 
       animRef.current = requestAnimationFrame(renderMeters);
     };
@@ -59,7 +89,7 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
     return () => {
       if (animRef.current) cancelAnimationFrame(animRef.current);
     };
-  }, []);
+  }, [isPowerSaving]);
 
   const renderMeterFace = (channelLabel: string, angle: number, barPct: number, isPeak: boolean) => (
     <div data-album-overlay="true" className="flex-1 bg-black border border-[#f2efeb]/15 p-2.5 relative overflow-hidden flex flex-col justify-between h-28 sm:h-32">

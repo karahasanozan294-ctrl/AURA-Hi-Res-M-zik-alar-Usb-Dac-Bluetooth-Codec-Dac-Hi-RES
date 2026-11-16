@@ -141,12 +141,14 @@ export function findBestMatchingTrack(
  * automatically matches and embeds lyrics into each respective song!
  */
 export async function scanDirectoryViaApi(
-  onProgress?: (foundCount: number, currentName: string) => void
-): Promise<{ tracks: AudioTrack[]; matchedLyricsCount: number }> {
+  onProgress?: (foundCount: number, currentName: string) => void,
+  options?: { includeSubfolders?: boolean }
+): Promise<{ tracks: AudioTrack[]; matchedLyricsCount: number; folderName: string }> {
   if (!('showDirectoryPicker' in window)) {
     throw new Error('DirectoryPickerNotSupported');
   }
 
+  const includeSubfolders = options?.includeSubfolders ?? true;
   const dirHandle = await (window as any).showDirectoryPicker({
     mode: 'read',
   });
@@ -154,7 +156,7 @@ export async function scanDirectoryViaApi(
   const audioFiles: File[] = [];
   const lyricFiles: File[] = [];
 
-  async function traverseDir(handle: any) {
+  async function traverseDir(handle: any, depth = 0) {
     for await (const entry of handle.values()) {
       if (entry.kind === 'file') {
         if (isAudioFile(entry.name)) {
@@ -167,9 +169,9 @@ export async function scanDirectoryViaApi(
           const file = await entry.getFile();
           lyricFiles.push(file);
         }
-      } else if (entry.kind === 'directory') {
+      } else if (entry.kind === 'directory' && includeSubfolders) {
         try {
-          await traverseDir(entry);
+          await traverseDir(entry, depth + 1);
         } catch (e) {
           console.warn('Could not read subfolder:', entry.name, e);
         }
@@ -177,7 +179,7 @@ export async function scanDirectoryViaApi(
     }
   }
 
-  await traverseDir(dirHandle);
+  await traverseDir(dirHandle, 0);
 
   // 1. Convert audio files to AudioTrack models
   const tracks: AudioTrack[] = [];
@@ -211,7 +213,11 @@ export async function scanDirectoryViaApi(
   // 3. Persist scanned library to phone's IndexedDB
   await MusicDatabase.saveTracks(tracks);
 
-  return { tracks, matchedLyricsCount };
+  return {
+    tracks,
+    matchedLyricsCount,
+    folderName: dirHandle?.name || 'Seçili Klasör',
+  };
 }
 
 /**
@@ -220,9 +226,22 @@ export async function scanDirectoryViaApi(
  */
 export async function processScannedFileList(
   fileList: FileList | File[],
-  onProgress?: (processedCount: number, totalCount: number, currentName: string) => void
-): Promise<{ tracks: AudioTrack[]; matchedLyricsCount: number }> {
-  const allFiles = Array.from(fileList);
+  onProgress?: (processedCount: number, totalCount: number, currentName: string) => void,
+  options?: { includeSubfolders?: boolean }
+): Promise<{ tracks: AudioTrack[]; matchedLyricsCount: number; folderName?: string }> {
+  const includeSubfolders = options?.includeSubfolders ?? true;
+  const rawFiles = Array.from(fileList);
+  const firstRel = (rawFiles[0] as any)?.webkitRelativePath as string | undefined;
+  const folderName = firstRel && firstRel.includes('/') ? firstRel.split('/')[0] : undefined;
+
+  const allFiles = includeSubfolders
+    ? rawFiles
+    : rawFiles.filter((f) => {
+        const rel = (f as any)?.webkitRelativePath as string | undefined;
+        if (!rel) return true;
+        return rel.split('/').length <= 2;
+      });
+
   const audioFiles = allFiles.filter(
     (f) => isAudioFile(f.name) || f.type.startsWith('audio/') || f.type === 'video/mp4'
   );
@@ -264,7 +283,7 @@ export async function processScannedFileList(
   // Persist to IndexedDB
   await MusicDatabase.saveTracks(tracks);
 
-  return { tracks, matchedLyricsCount };
+  return { tracks, matchedLyricsCount, folderName };
 }
 
 /**

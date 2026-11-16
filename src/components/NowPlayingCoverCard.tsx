@@ -23,6 +23,7 @@ import { AudioTrack, LyricLine } from '../types/audio';
 import { extract24BitRgbFromImage, RgbColorInfo } from '../utils/rgbExtractor';
 import { AnalogVuMeters } from './AnalogVuMeters';
 import { SpectrumVisualizer } from './SpectrumVisualizer';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export interface NowPlayingCoverCardProps {
   currentTrack: AudioTrack | null;
@@ -72,6 +73,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   subwooferEnabled = true,
   isPowerSaving = false,
 }) => {
+  const { t } = useLanguage();
   const [viewMode, setViewMode] = useState<'cover' | 'lyrics' | 'analyzer'>('cover');
   const [activeLineIndex, setActiveLineIndex] = useState<number>(-1);
   const [isDisliked, setIsDisliked] = useState(false);
@@ -246,7 +248,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 />
                 <div className="flex flex-col items-center gap-0.5 max-w-full">
                   <span className="font-bold text-sm text-white/95 line-clamp-1">
-                    {currentTrack?.title || 'AuraSub Hi-Res'}
+                    {currentTrack?.title || 'AURA Hi RES Müzik Çalar'}
                   </span>
                   <span className="text-[11px] font-mono tracking-wider uppercase text-amber-300/85">
                     {currentTrack?.format || 'FLAC'} · {formatRateText}
@@ -322,8 +324,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                     setViewMode('lyrics');
                   }}
                   className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-amber-400 flex items-center justify-center transition-colors cursor-pointer"
-                  title="Şarkı Sözleri"
-                  aria-label="Şarkı Sözleri"
+                  title={t.lyrics}
+                  aria-label={t.lyrics}
                 >
                   <Mic2 className="w-3.5 h-3.5" />
                 </button>
@@ -334,8 +336,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                     if (onOpenPlaylist) onOpenPlaylist();
                   }}
                   className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                  title="Kitaplığı Aç"
-                  aria-label="Kitaplığı Aç"
+                  title={t.libraryTitle}
+                  aria-label={t.libraryTitle}
                 >
                   <ListMusic className="w-3.5 h-3.5" />
                 </button>
@@ -373,7 +375,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/10">
               <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
                 <Mic2 className="w-3.5 h-3.5" />
-                Şarkı Sözleri
+                {t.lyrics}
               </span>
               <button
                 type="button"
@@ -381,7 +383,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 className="text-xs text-white/70 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
               >
                 <Disc3 className="w-3.5 h-3.5" />
-                <span>Kapağa Dön</span>
+                <span>{t.coverView}</span>
               </button>
             </div>
 
@@ -417,7 +419,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
               ) : (
                 <div className="flex-1 flex flex-col items-center justify-center text-center p-4 gap-2 text-white/50">
                   <FileText className="w-7 h-7 opacity-40" />
-                  <span className="text-xs">Şarkı sözü bulunamadı</span>
+                  <span className="text-xs">{t.noLyricsShort}</span>
                 </div>
               )}
             </div>
@@ -428,7 +430,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             <div className="flex items-center justify-between px-1">
               <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
                 <Activity className="w-3.5 h-3.5" />
-                Canlı VU Metre & Spektrum
+                {t.liveAnalyzer}
               </span>
               <button
                 type="button"
@@ -436,7 +438,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 className="text-xs text-neutral-300 hover:text-amber-400 flex items-center gap-1 cursor-pointer"
               >
                 <Disc3 className="w-3.5 h-3.5" />
-                <span>Kapak</span>
+                <span>{t.coverView}</span>
               </button>
             </div>
             <AnalogVuMeters isPowerSaving={isPowerSaving} />
@@ -491,8 +493,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 ? 'bg-amber-400 text-black font-mono text-xs font-bold'
                 : 'w-10 bg-white/10 hover:bg-white/20 text-white/75 hover:text-white'
             }`}
-            title="Uyku Zamanlayıcısı"
-            aria-label="Uyku Zamanlayıcısı"
+            title={t.sleepTimer}
+            aria-label={t.sleepTimer}
           >
             <Clock className="w-4 h-4 shrink-0" />
             {sleepTimerActive && sleepTimerRemaining && (
@@ -510,10 +512,10 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 ? 'bg-white/15 text-amber-400 border border-amber-400/40'
                 : 'bg-white/10 hover:bg-white/20 text-white/60 hover:text-white'
             }`}
-            title={`Tekrar: ${
-              repeatMode === 'one' ? 'Tek Parça' : repeatMode === 'all' ? 'Tümü' : 'Kapalı'
+            title={`${t.repeat}: ${
+              repeatMode === 'one' ? t.repeatOne : repeatMode === 'all' ? t.repeatAll : t.repeatOff
             }`}
-            aria-label="Tekrar modu"
+            aria-label={t.repeat}
           >
             {repeatMode === 'one' ? (
               <Repeat1 className="w-4 h-4 text-amber-400" />
@@ -530,8 +532,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 ? 'bg-white/15 text-amber-400 border border-amber-400/40'
                 : 'bg-white/10 hover:bg-white/20 text-white/60 hover:text-white'
             }`}
-            title={`Karışık: ${isShuffle ? 'Açık' : 'Kapalı'}`}
-            aria-label="Karışık çalma"
+            title={t.shuffle}
+            aria-label={t.shuffle}
           >
             <Shuffle className="w-4 h-4" />
           </button>
@@ -541,12 +543,12 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
       {/* ================================================================= */}
       {/* 4. UNOBSTRUCTED SYMMETRIC MIRROR WAVEFORM SCRUBBER                */}
       {/* ================================================================= */}
-      <div className="w-full flex flex-col gap-1 px-1 mt-2">
+      <div dir="ltr" className="w-full flex flex-col gap-1 px-1 mt-2">
         <div
           ref={waveformRef}
           onClick={handleWaveformClick}
           className="w-full h-11 sm:h-12 flex items-center justify-between gap-[2px] sm:gap-[3px] py-0.5 cursor-pointer group"
-          title="Parçada atlamak için dalga formuna dokunun"
+          title={t.seekWaveformHint}
         >
           {waveformBars.map((heightPercent, idx) => {
             const isPlayed = idx <= currentBarIndex;
@@ -593,8 +595,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           type="button"
           onClick={onPrevious}
           className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/15 shadow-lg transition-transform active:scale-95 cursor-pointer"
-          title="Önceki Parça"
-          aria-label="Önceki parça"
+          title={t.prevTrack}
+          aria-label={t.prevTrack}
         >
           <SkipBack className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
         </button>
@@ -604,8 +606,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           data-play-btn="true"
           onClick={onPlayPause}
           className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-full bg-white text-black flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer"
-          title={isPlaying ? 'Duraklat' : 'Oynat'}
-          aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
+          title={isPlaying ? t.pause : t.play}
+          aria-label={isPlaying ? t.pause : t.play}
         >
           {isPlaying ? (
             <Pause className="w-7 h-7 fill-current" />
@@ -618,8 +620,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           type="button"
           onClick={onNext}
           className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/15 shadow-lg transition-transform active:scale-95 cursor-pointer"
-          title="Sonraki Parça"
-          aria-label="Sonraki parça"
+          title={t.nextTrack}
+          aria-label={t.nextTrack}
         >
           <SkipForward className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
         </button>

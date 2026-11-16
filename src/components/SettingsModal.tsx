@@ -34,7 +34,11 @@ import {
   RefreshCw,
   FolderSearch,
   Sun,
+  Globe,
+  Search,
 } from 'lucide-react';
+import { useLanguage } from '../i18n/LanguageContext';
+import { SUPPORTED_LANGUAGES } from '../i18n/translations';
 import {
   AppTheme,
   AudioTrack,
@@ -213,7 +217,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenMusicScanner,
   onInternalTracksAdded,
 }) => {
+  const { t, language, setLanguage, languageInfo } = useLanguage();
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const [langSearch, setLangSearch] = useState('');
   const [selectedDurationMins, setSelectedDurationMins] = useState<number>(() => {
     return sleepTimerConfig?.durationMinutes || 30;
   });
@@ -307,7 +313,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setPermissionStatus(updated);
     if (granted) {
       NativeBridge.showPlaybackNotification(
-        'AuraSub Bildirim Testi',
+        'AURA Hi RES Bildirim Testi',
         'Hi-Res Ses Motoru Hazır',
         `${hardwareInfo?.nativeSampleRateHz || hardwareSampleRate} Hz · 24-Bit`,
         true
@@ -315,7 +321,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setHwStatusMessage('Bildirim izni verildi ve durum çubuğuna test bildirimi gönderildi.');
     } else {
       setHwStatusMessage(
-        'Bildirim izni henüz onaylanmadı. Telefon Ayarları > Uygulamalar > AuraSub bölümünden de kontrol edebilirsiniz.'
+        'Bildirim izni henüz onaylanmadı. Telefon Ayarları > Uygulamalar > AURA Hi RES Müzik Çalar bölümünden de kontrol edebilirsiniz.'
       );
     }
   };
@@ -397,10 +403,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm sm:text-base font-bold text-[#f2efeb] flex items-center gap-2">
-                AuraSub Ses & Sistem Ayarları
+                {t.settingsTitle}
               </h2>
               <p className="text-[11px] text-[#f2efeb]/60">
-                Subwoofer, Dinamik Bas, Tüm Ses Çıkışları, Ekolayzır ve Ekran Kalibrasyonu
+                {t.settingsSubtitle}
               </p>
             </div>
           </div>
@@ -409,17 +415,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               onClick={onToggleFullscreen}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 transition-colors"
-              title={isFullscreen ? 'Tam Ekrandan Çık' : 'Tam Ekran Modu'}
+              title={isFullscreen ? t.exitFullscreen : t.fullscreen}
             >
               {isFullscreen ? (
                 <>
                   <Minimize className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="hidden sm:inline">Pencereli</span>
+                  <span className="hidden sm:inline">{t.exitFullscreen}</span>
                 </>
               ) : (
                 <>
                   <Maximize className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="hidden sm:inline">Tam Ekran</span>
+                  <span className="hidden sm:inline">{t.fullscreen}</span>
                 </>
               )}
             </button>
@@ -427,7 +433,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               onClick={onClose}
               className="p-1.5 text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 rounded-xl transition-colors"
-              title="Kapat"
+              title={t.close}
             >
               <X className="w-5 h-5" />
             </button>
@@ -446,7 +452,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Waves className="w-3.5 h-3.5" />
-            <span>Subwoofer Bas Ayarları</span>
+            <span>{t.tabSubwoofer}</span>
           </button>
 
           {/* TAB: DYNAMIC BASS */}
@@ -459,7 +465,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Dinamik Bas Ayarları</span>
+            <span>{t.tabDynamicBass}</span>
           </button>
 
           {/* TAB: ALL AUDIO OUTPUTS */}
@@ -472,7 +478,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
-            <span>Tüm Ses Çıkışları</span>
+            <span>{t.tabOutputs}</span>
           </button>
 
           {/* TAB: PHONE AUDIO HARDWARE & PERMISSIONS */}
@@ -485,7 +491,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Cpu className="w-3.5 h-3.5" />
-            <span>Ses Donanımı & İzinler</span>
+            <span>{t.tabHardware}</span>
           </button>
 
           {/* TAB: EQUALIZER */}
@@ -498,7 +504,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Sliders className="w-3.5 h-3.5" />
-            <span>Ekolayzer & Preamp</span>
+            <span>{t.tabEqualizer}</span>
           </button>
 
           {/* TAB: TRANSITIONS / GAPLESS */}
@@ -511,7 +517,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>Geçiş & Gapless</span>
+            <span>{t.tabTransitions}</span>
           </button>
 
           {/* TAB: SLEEP TIMER & POWER SAVING */}
@@ -524,7 +530,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Moon className="w-3.5 h-3.5 text-amber-400" />
-            <span>Uyku & Güç Tasarrufu</span>
+            <span>{t.tabSleepTimer}</span>
             {sleepTimerConfig?.isActive && (
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse ml-0.5" />
             )}
@@ -540,7 +546,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Palette className="w-3.5 h-3.5" />
-            <span>Görünüm & 24-Bit RGB</span>
+            <span>{t.tabAppearance}</span>
           </button>
 
           {/* TAB: SHARE & QR */}
@@ -553,7 +559,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Share2 className="w-3.5 h-3.5 text-amber-400" />
-            <span>Paylaşım & QR</span>
+            <span>{t.tabShare}</span>
           </button>
         </div>
 
@@ -1119,7 +1125,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span className="text-amber-400">{bt.bitrateLabel}</span>
                           </div>
                           <p className="text-[10px] font-sans text-neutral-400 mt-1.5 pt-1.5 border-t border-neutral-800/80 leading-relaxed">
-                            Bluetooth kodeği Android sistem ayarlarından (LDAC / 96 kHz / 24-32 Bit) seçilir; AuraSub dahili sesi 32-Bit Float AudioTrack hattıyla kayıpsız aktarır.
+                            Bluetooth kodeği Android sistem ayarlarından (LDAC / 96 kHz / 24-32 Bit) seçilir; AURA Hi RES Müzik Çalar dahili sesi 32-Bit Float AudioTrack hattıyla kayıpsız aktarır.
                           </p>
                         </div>
                       ) : (
@@ -1652,10 +1658,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                     <div>
                       <h3 className="text-base font-bold text-neutral-100 flex items-center gap-2">
-                        Uyku Zamanlayıcısı & Güç Tasarrufu
+                        {t.sleepHeroTitle}
                       </h3>
                       <p className="text-xs text-neutral-400">
-                        Belirlediğiniz sürenin ardından müzik otomatik durur ve telefonunuz güç tasarrufuna geçer
+                        {t.sleepHeroDesc}
                       </p>
                     </div>
                   </div>
@@ -1665,12 +1671,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {sleepTimerConfig?.isActive ? (
                       <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 text-xs font-mono font-bold">
                         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                        GERİ SAYIM AKTİF
+                        {t.countdownActive}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-neutral-800 border border-neutral-700 text-neutral-400 text-xs font-mono font-medium">
                         <Clock className="w-3.5 h-3.5 text-neutral-500" />
-                        DEVRE DIŞI
+                        {t.timerDisabled}
                       </span>
                     )}
                   </div>
@@ -1679,7 +1685,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Big Digital Countdown Readout */}
                 <div className="flex flex-col items-center justify-center py-4 bg-neutral-950/80 rounded-2xl border border-neutral-800/80">
                   <span className="text-[11px] font-mono uppercase tracking-widest text-neutral-400 mb-1">
-                    {sleepTimerConfig?.isActive ? 'MÜZİK DURMASINA KALAN SÜRE' : 'SEÇİLEN UYKU SÜRESİ'}
+                    {sleepTimerConfig?.isActive ? t.remainingToStop : t.selectedSleepDuration}
                   </span>
                   <div className="text-5xl sm:text-6xl font-extrabold font-mono tracking-tight text-amber-400 drop-shadow-md">
                     {sleepTimerConfig?.isActive
@@ -1729,19 +1735,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => onExtendSleepTimer && onExtendSleepTimer(5)}
                         className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold border border-neutral-700 transition-colors"
                       >
-                        +5 Dk Ekle
+                        {t.add5Min}
                       </button>
                       <button
                         onClick={() => onExtendSleepTimer && onExtendSleepTimer(15)}
                         className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold border border-neutral-700 transition-colors"
                       >
-                        +15 Dk Ekle
+                        {t.add15Min}
                       </button>
                       <button
                         onClick={() => onCancelSleepTimer && onCancelSleepTimer()}
                         className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-300 text-xs font-semibold border border-red-500/40 transition-colors"
                       >
-                        Zamanlayıcıyı İptal Et
+                        {t.cancelTimer}
                       </button>
                     </div>
                   )}
@@ -1752,7 +1758,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex flex-col gap-2.5">
                 <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-2">
                   <Clock className="w-3.5 h-3.5 text-amber-400" />
-                  Hızlı Süre Seçenekleri
+                  {t.quickPresetsTitle}
                 </span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[
@@ -1799,7 +1805,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="bg-neutral-950 p-4 rounded-2xl border border-neutral-800 flex flex-col gap-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                    Özel Dakika Ayarı
+                    {t.customMinutesTitle}
                   </span>
                   <div className="flex items-center gap-2">
                     <button
@@ -1848,7 +1854,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="flex flex-col">
                     <span className="text-xs font-semibold text-neutral-200 flex items-center gap-2">
                       <Zap className="w-3.5 h-3.5 text-amber-400" />
-                      Süre Bitince OLED Güç Tasarrufu Moduna Geç
+                      {t.powerSaveOptionTitle}
                     </span>
                     <span className="text-[11px] text-neutral-500 mt-0.5">
                       Müzik durunca ekranı OLED siyahına alır, 60 FPS grafik görselleştiriciyi durdurarak batarya tüketimini sıfırlar.
@@ -1878,7 +1884,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="flex flex-col">
                     <span className="text-xs font-semibold text-neutral-200 flex items-center gap-2">
                       <Disc3 className="w-3.5 h-3.5 text-cyan-400" />
-                      Geçerli Parçanın Bitiminde Durdur
+                      {t.stopTrackEndOptionTitle}
                     </span>
                     <span className="text-[11px] text-neutral-500 mt-0.5">
                       Süre dolsa bile çalan parçayı aniden kesmez, parçanın sonuna kadar çalmasına izin verip öyle durdurur.
@@ -1908,7 +1914,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="flex flex-col">
                     <span className="text-xs font-semibold text-neutral-200 flex items-center gap-2">
                       <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-                      Yavaşça Sönümle (15s Fade-Out)
+                      {t.fadeOutOptionTitle}
                     </span>
                     <span className="text-[11px] text-neutral-500 mt-0.5">
                       Müzik kapanmadan önceki son 15 saniyede ses seviyesini kademeli olarak sıfıra indirerek tatlı bir uyku geçişi sağlar.
@@ -1946,7 +1952,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="flex-1 flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-sm transition-all shadow-lg shadow-amber-500/20"
                   >
                     <Moon className="w-4 h-4" />
-                    <span>{selectedDurationMins} Dakikalık Zamanlayıcıyı Başlat</span>
+                    <span>{t.startTimerBtn} ({selectedDurationMins}m)</span>
                   </button>
                 ) : (
                   <button
@@ -1954,7 +1960,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="flex-1 flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/40 font-bold text-sm transition-all"
                   >
                     <X className="w-4 h-4" />
-                    <span>Zamanlayıcıyı Durdur ve Sıfırla</span>
+                    <span>{t.stopResetTimerBtn}</span>
                   </button>
                 )}
 
@@ -1968,7 +1974,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="flex items-center justify-center gap-2 py-3 px-5 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 hover:text-neutral-100 font-semibold text-xs transition-colors"
                 >
                   <Zap className="w-4 h-4 text-amber-400" />
-                  <span>Şimdi Güç Tasarrufuna Geç</span>
+                  <span>{t.powerSaveNowBtn}</span>
                 </button>
               </div>
             </div>
@@ -1979,6 +1985,89 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* ========================================================= */}
           {activeTab === 'theme_rgb' && (
             <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* Uygulama Dili Seçici (Tüm Diller - Türkçe Dahil) */}
+              <div className="bg-neutral-950/80 p-4 sm:p-5 rounded-2xl border border-neutral-800 flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col">
+                    <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
+                      <Globe className="w-4 h-4 text-amber-400" />
+                      {t.languageSectionTitle}
+                    </span>
+                    <span className="text-[11px] text-neutral-400 mt-0.5">
+                      {t.languageSectionDesc}
+                    </span>
+                  </div>
+                  <span className="text-xs font-mono text-amber-400 font-semibold bg-amber-400/10 border border-amber-400/30 px-2.5 py-1 rounded-lg">
+                    {t.languageActiveBadge}: {languageInfo.flag} {languageInfo.nativeName}
+                  </span>
+                </div>
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={langSearch}
+                    onChange={(e) => setLangSearch(e.target.value)}
+                    placeholder="Türkçe, English, Deutsch, العربية, 日本語, Español..."
+                    className="w-full bg-neutral-900 border border-neutral-800 rounded-xl pl-8 pr-8 py-2 text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-amber-400/60"
+                  />
+                  {langSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setLangSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-200"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 max-h-60 overflow-y-auto pr-1">
+                  {SUPPORTED_LANGUAGES.filter((opt) => {
+                    const q = langSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      opt.nativeName.toLowerCase().includes(q) ||
+                      opt.englishName.toLowerCase().includes(q) ||
+                      opt.code.toLowerCase().includes(q)
+                    );
+                  }).map((opt) => {
+                    const isSelected = language === opt.code;
+                    return (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => setLanguage(opt.code)}
+                        className={`p-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? 'bg-amber-400/15 border-amber-400 ring-1 ring-amber-400/40'
+                            : 'bg-neutral-900/70 border-neutral-800 hover:border-neutral-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-base leading-none shrink-0">{opt.flag}</span>
+                          <div className="flex flex-col min-w-0">
+                            <span className="text-xs font-bold text-neutral-100 truncate">
+                              {opt.nativeName}
+                            </span>
+                            <span className="text-[10px] text-neutral-400 truncate">
+                              {opt.englishName}
+                            </span>
+                          </div>
+                        </div>
+                        {isSelected ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        ) : (
+                          <span className="text-[9px] font-mono uppercase text-neutral-500 shrink-0">
+                            {opt.code}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Görünüm Modu: Karanlık / Aydınlık Tema Seçici */}
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between">
@@ -1988,10 +2077,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                       <Sun className="w-3.5 h-3.5 text-amber-400" />
                     )}
-                    Görünüm Modu (Karanlık / Aydınlık Tema)
+                    {t.appearanceModeTitle}
                   </span>
                   <span className="text-xs font-mono text-amber-400 font-semibold">
-                    {colorMode === 'dark' ? 'Karanlık Tema Etkin' : 'Aydınlık Tema Etkin'}
+                    {colorMode === 'dark' ? t.darkActive : t.lightActive}
                   </span>
                 </div>
 
@@ -2009,9 +2098,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <Moon className="w-5 h-5 text-amber-400" />
                       </div>
                       <div className="flex flex-col">
-                        <span className="text-sm font-bold text-neutral-100">Karanlık Tema</span>
+                        <span className="text-sm font-bold text-neutral-100">{t.darkTheme}</span>
                         <span className="text-[11px] text-neutral-400">
-                          Gece dinleme ve OLED siyah stüdyo arayüzü
+                          {t.darkThemeDesc}
                         </span>
                       </div>
                     </div>
@@ -2033,9 +2122,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <Sun className="w-5 h-5 text-[#d97706]" />
                       </div>
                       <div className="flex flex-col">
-                        <span className="text-sm font-bold text-neutral-100">Aydınlık Tema</span>
+                        <span className="text-sm font-bold text-neutral-100">{t.lightTheme}</span>
                         <span className="text-[11px] text-neutral-400">
-                          Gündüz netliği ve ferah yüksek kontrast modu
+                          {t.lightThemeDesc}
                         </span>
                       </div>
                     </div>
@@ -2087,10 +2176,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
                     <Palette className="w-3.5 h-3.5 text-amber-400" />
-                    Uygulama Teması ve Vurgu Rengi
+                    {t.themeAccentTitle}
                   </span>
                   <span className="text-xs font-mono text-amber-400 font-semibold">
-                    Etkin: {currentThemeObj.name}
+                    {t.activeLabel}: {currentThemeObj.name}
                   </span>
                 </div>
 
@@ -2161,7 +2250,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {qrDataUrl && (
                     <img
                       src={qrDataUrl}
-                      alt="AuraSub Mobil QR Kod"
+                      alt="AURA Hi RES Müzik Çalar Mobil QR Kod"
                       className="w-36 h-36 rounded-xl border border-amber-400/30 p-1 bg-black"
                     />
                   )}

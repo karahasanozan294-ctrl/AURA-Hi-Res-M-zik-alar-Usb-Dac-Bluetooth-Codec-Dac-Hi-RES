@@ -1,4 +1,4 @@
-name: Build AuraSub Android APK
+name: Build AURA Hi RES Müzik Çalar Android APK
 
 on:
   workflow_dispatch:
@@ -38,12 +38,12 @@ jobs:
         run: |
           npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           rm -f capacitor.config.json capacitor.config.ts
-          npx cap init "AuraSub" "app.aurasub.hiresplayer" --web-dir=dist
+          npx cap init "AURA Hi RES Müzik Çalar" "app.aurasub.hiresplayer" --web-dir=dist
           rm -rf android
           npx cap add android
           npx cap sync android
 
-      - name: Apply AuraSub Icons, Permissions & Native Android Bridge
+      - name: Apply AURA Hi RES Icons, Permissions & Native Android Bridge
         run: |
           for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
             dir="android/app/src/main/res/mipmap-$density"
@@ -60,20 +60,20 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../AuraSub-HiRes-Player.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../AURA-Hi-RES-Muzik-Calar.apk
           ./gradlew bundleRelease || true
           AAB_FILE=$(find app/build/outputs/bundle -name "*.aab" | head -n 1 || true)
           if [ -n "$AAB_FILE" ]; then
-            cp "$AAB_FILE" ../AuraSub-PlayStore.aab
+            cp "$AAB_FILE" ../AURA-Hi-RES-PlayStore.aab
           fi
 
       - name: Upload APK & AAB as Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: AuraSub-Android-Builds
+          name: AURA-Hi-RES-Android-Builds
           path: |
-            AuraSub-HiRes-Player.apk
-            AuraSub-PlayStore.aab
+            AURA-Hi-RES-Muzik-Calar.apk
+            AURA-Hi-RES-PlayStore.aab
           if-no-files-found: warn
 
       - name: Publish Direct Download APK to GitHub Releases
@@ -81,14 +81,14 @@ jobs:
         continue-on-error: true
         with:
           tag_name: v1.0.0-latest
-          name: AuraSub Hi-Res Audio Player (Direct Phone APK)
+          name: AURA Hi RES Müzik Çalar (Direct Phone APK)
           body: |
-            Telefonunuza doğrudan indirip kurabileceğiniz çevrimdışı AuraSub Android APK paketi.
-            - `AuraSub-HiRes-Player.apk`: Doğrudan Android telefona kurulum için (zip açmaya gerek yok).
-            - `AuraSub-PlayStore.aab`: Google Play Console yüklemesi için.
+            Telefonunuza doğrudan indirip kurabileceğiniz çevrimdışı AURA Hi RES Müzik Çalar Android APK paketi.
+            - `AURA-Hi-RES-Muzik-Calar.apk`: Doğrudan Android telefona kurulum için (zip açmaya gerek yok).
+            - `AURA-Hi-RES-PlayStore.aab`: Google Play Console yüklemesi için.
           files: |
-            AuraSub-HiRes-Player.apk
-            AuraSub-PlayStore.aab
+            AURA-Hi-RES-Muzik-Calar.apk
+            AURA-Hi-RES-PlayStore.aab
           fail_on_unmatched_files: false
           make_latest: true
         env:

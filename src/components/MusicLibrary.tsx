@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { AudioTrack } from '../types/audio';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export type LibraryCategoryId =
   | 'home'
@@ -48,6 +49,8 @@ interface MusicLibraryProps {
   onRemoveTrack: (trackId: string) => void;
   onAddFiles: (files: FileList) => void;
   onOpenScanner: () => void;
+  onOpenFolderPicker?: () => void;
+  selectedFolders?: string[];
   onShufflePlayAll: (subset?: AudioTrack[]) => void;
 }
 
@@ -102,8 +105,11 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
   onRemoveTrack,
   onAddFiles,
   onOpenScanner,
+  onOpenFolderPicker,
+  selectedFolders = [],
   onShufflePlayAll,
 }) => {
+  const { t } = useLanguage();
   const [activeCategory, setActiveCategory] = useState<LibraryCategoryId>('home');
   const [selectedFolderPath, setSelectedFolderPath] = useState<string | null>(null);
   const [hierarchyPath, setHierarchyPath] = useState<string>('');
@@ -462,26 +468,26 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
     if (selectedFolderPath) return getFolderDisplayName(selectedFolderPath);
     if (selectedAlbumName) return selectedAlbumName;
     if (selectedArtistName) return selectedArtistName;
-    if (selectedFormatFilter) return `${selectedFormatFilter} Kayıtları`;
+    if (selectedFormatFilter) return selectedFormatFilter;
     switch (activeCategory) {
       case 'all':
-        return 'Tüm Şarkılar';
+        return t.allSongs;
       case 'folders':
-        return 'Klasörler';
+        return t.folders;
       case 'hierarchy':
-        return hierarchyPath || 'Klasör Hiyerarşisi';
+        return hierarchyPath || t.hierarchy;
       case 'albums':
-        return 'Albümler';
+        return t.albums;
       case 'artists':
-        return 'Sanatçılar';
+        return t.artists;
       case 'album_artists':
-        return 'Albüm Sanatçıları';
+        return t.albumArtists;
       case 'formats':
-        return 'Formatlar & Hi-Res';
+        return t.formats;
       case 'favorites':
-        return 'Favoriler';
+        return t.favorites;
       default:
-        return 'Kitaplık';
+        return t.libraryTitle;
     }
   };
 
@@ -489,55 +495,55 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
   const categories = [
     {
       id: 'all' as LibraryCategoryId,
-      title: 'Tüm Şarkılar',
-      subtitle: `${tracks.length} parça · Karışık veya sıralı`,
+      title: t.allSongs,
+      subtitle: `${tracks.length} ${t.tracksUnit}`,
       icon: Music,
       tintBg: 'bg-sky-500/15',
       tintText: 'text-sky-400',
     },
     {
       id: 'folders' as LibraryCategoryId,
-      title: 'Klasörler',
-      subtitle: `${folderGroups.length} müzik klasörü`,
+      title: t.folders,
+      subtitle: `${folderGroups.length} ${t.foldersUnit}`,
       icon: Folder,
       tintBg: 'bg-blue-500/15',
       tintText: 'text-blue-400',
     },
     {
       id: 'hierarchy' as LibraryCategoryId,
-      title: 'Klasör Hiyerarşisi',
-      subtitle: 'Dizin ağacı ile gezinin',
+      title: t.hierarchy,
+      subtitle: `${folderGroups.length} ${t.foldersUnit}`,
       icon: FolderTree,
       tintBg: 'bg-indigo-500/15',
       tintText: 'text-indigo-400',
     },
     {
       id: 'albums' as LibraryCategoryId,
-      title: 'Albümler',
-      subtitle: `${albumGroups.length} albüm koleksiyonu`,
+      title: t.albums,
+      subtitle: `${albumGroups.length} ${t.albumsUnit}`,
       icon: Disc3,
       tintBg: 'bg-violet-500/15',
       tintText: 'text-violet-400',
     },
     {
       id: 'artists' as LibraryCategoryId,
-      title: 'Sanatçılar',
-      subtitle: `${artistGroups.length} sanatçı`,
+      title: t.artists,
+      subtitle: `${artistGroups.length}`,
       icon: Mic2,
       tintBg: 'bg-purple-500/15',
       tintText: 'text-purple-400',
     },
     {
       id: 'album_artists' as LibraryCategoryId,
-      title: 'Albüm Sanatçıları',
-      subtitle: 'Sanatçı bazlı albüm arşivi',
+      title: t.albumArtists,
+      subtitle: `${artistGroups.length}`,
       icon: UserCheck,
       tintBg: 'bg-fuchsia-500/15',
       tintText: 'text-fuchsia-400',
     },
     {
       id: 'formats' as LibraryCategoryId,
-      title: 'Formatlar & Hi-Res',
+      title: t.formats,
       subtitle: `${formatGroups.map((f) => f.format).slice(0, 3).join(' · ') || 'FLAC · MP3'}`,
       icon: Layers,
       tintBg: 'bg-teal-500/15',
@@ -545,8 +551,8 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
     },
     {
       id: 'favorites' as LibraryCategoryId,
-      title: 'Favoriler',
-      subtitle: `${favoriteTracks.length} beğenilen parça`,
+      title: t.favorites,
+      subtitle: `${favoriteTracks.length} ${t.tracksUnit}`,
       icon: Heart,
       tintBg: 'bg-rose-500/15',
       tintText: 'text-rose-400',
@@ -616,8 +622,8 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
               type="button"
               onClick={handleBackNavigation}
               className="min-w-[44px] min-h-[44px] rounded-2xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/50 flex items-center justify-center text-neutral-200 transition-colors cursor-pointer shrink-0"
-              aria-label="Geri"
-              title="Geri"
+              aria-label={t.back}
+              title={t.back}
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -627,33 +633,62 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
               {getHeaderContext()}
             </h2>
             <p className="text-xs text-neutral-400 font-mono-numbers mt-0.5">
-              {tracks.length} parça · {albumGroups.length} albüm · {folderGroups.length} klasör
+              {tracks.length} {t.tracksUnit} · {albumGroups.length} {t.albumsUnit} · {folderGroups.length} {t.foldersUnit}
             </p>
           </div>
         </div>
 
         {/* Right Primary Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenFolderPicker || onOpenScanner}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-sm shadow-amber-500/20"
+            title={t.pickFolderBtn}
+          >
+            <FolderOpen className="w-4 h-4" />
+            <span>{t.pickFolderBtn}</span>
+          </button>
           <button
             type="button"
             onClick={onOpenScanner}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            title="Depolamadaki müzik klasörlerini tara"
+            className="min-h-[40px] px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            title={t.scanFolder}
           >
             <FolderSearch className="w-4 h-4 text-amber-400" />
-            <span>Klasör Tara</span>
+            <span>{t.scanFolder}</span>
           </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            title="Cihazdan ses dosyası seç"
+            className="min-h-[40px] px-3 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            title={t.addFileBtn}
           >
             <Plus className="w-4 h-4 text-amber-400" />
-            <span>Dosya Ekle</span>
+            <span>{t.addFileBtn}</span>
           </button>
         </div>
       </div>
+
+      {/* Active Selective Folder Filter Notice */}
+      {selectedFolders.length > 0 && (
+        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <FolderOpen className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="text-neutral-300 truncate">
+              <strong className="text-amber-300">{t.selectedFolderActiveLabel}:</strong>{' '}
+              {selectedFolders.map((p) => p.split('/').pop() || p).join(', ')}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenFolderPicker || onOpenScanner}
+            className="text-[11px] font-bold text-amber-400 hover:underline shrink-0 cursor-pointer"
+          >
+            {t.pickFolderBtn}
+          </button>
+        </div>
+      )}
 
       {/* Inline Search + Play Actions Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
@@ -663,7 +698,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Şarkı, sanatçı, albüm veya format ara..."
+            placeholder={t.searchPlaceholder}
             className="w-full min-h-[44px] bg-neutral-900/90 border border-neutral-800 rounded-2xl pl-10 pr-10 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-amber-400/60 transition-colors"
           />
           {searchQuery && (
@@ -671,7 +706,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
               type="button"
               onClick={() => setSearchQuery('')}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-neutral-400 hover:text-neutral-200 cursor-pointer"
-              aria-label="Aramayı temizle"
+              aria-label="Clear search"
             >
               <X className="w-4 h-4" />
             </button>
@@ -688,7 +723,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
             className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-2xl bg-[#f2efeb] text-[#111113] hover:bg-amber-400 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
-            <span>Tümünü Çal</span>
+            <span>{t.playAll}</span>
           </button>
           <button
             type="button"
@@ -700,7 +735,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
             className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Shuffle className="w-3.5 h-3.5 text-amber-400" />
-            <span>Karışık</span>
+            <span>{t.shuffleBtn}</span>
           </button>
         </div>
       </div>
@@ -712,12 +747,12 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between px-1">
             <span className="text-xs font-semibold text-neutral-400">
-              Arama Sonuçları ({displayedHomeSearchTracks.length})
+              {t.searchResults} ({displayedHomeSearchTracks.length})
             </span>
           </div>
           {displayedHomeSearchTracks.length === 0 ? (
             <div className="p-8 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center text-sm text-neutral-400">
-              “{searchQuery}” ile eşleşen parça bulunamadı.
+              “{searchQuery}” — 0
             </div>
           ) : (
             displayedHomeSearchTracks.map(renderTrackRow)
@@ -767,14 +802,14 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between px-1">
                 <h3 className="text-sm font-bold text-neutral-200 tracking-tight">
-                  Öne Çıkan Albümler
+                  {t.featuredAlbums}
                 </h3>
                 <button
                   type="button"
                   onClick={() => handleOpenCategory('albums')}
                   className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer"
                 >
-                  Tümünü Gör
+                  {t.seeAll}
                 </button>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3">
@@ -814,7 +849,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                         {album.name}
                       </span>
                       <span className="text-[11px] text-neutral-400 truncate">
-                        {album.artist} · {album.tracks.length} parça
+                        {album.artist} · {album.tracks.length} {t.tracksUnit}
                       </span>
                     </div>
                   </button>
@@ -827,14 +862,14 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between px-1">
               <h3 className="text-sm font-bold text-neutral-200 tracking-tight">
-                Son Parçalar ({tracks.length})
+                {t.allSongs} ({tracks.length})
               </h3>
               <button
                 type="button"
                 onClick={() => handleOpenCategory('all')}
                 className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer"
               >
-                Tüm Liste
+                {t.seeAll}
               </button>
             </div>
             <div className="flex flex-col gap-2">
@@ -1069,7 +1104,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                   {album.name}
                 </span>
                 <span className="text-xs text-neutral-400 truncate mt-0.5">
-                  {album.artist} · {album.tracks.length} parça
+                  {album.artist} · {album.tracks.length} {t.tracksUnit}
                 </span>
               </div>
             </button>
@@ -1108,7 +1143,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                       {artist.name}
                     </span>
                     <span className="text-xs text-neutral-400 mt-0.5">
-                      {artist.albumsCount} albüm · {artist.tracks.length} parça
+                      {artist.albumsCount} {t.albumsUnit} · {artist.tracks.length} {t.tracksUnit}
                     </span>
                   </div>
                 </div>
@@ -1140,14 +1175,14 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                   </span>
                   <span className="text-xs text-neutral-400">
                     {grp.format === 'FLAC' || grp.format === 'ALAC' || grp.format === 'WAV'
-                      ? 'Kayıpsız Hi-Res Ses'
-                      : 'Sıkıştırılmış Ses Akışı'}
+                      ? 'Hi-Res Lossless'
+                      : 'Compressed Audio'}
                   </span>
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-mono-numbers text-neutral-300 font-semibold">
-                  {grp.tracks.length} parça
+                  {grp.tracks.length} {t.tracksUnit}
                 </span>
                 <ChevronRight className="w-4 h-4 text-neutral-500" />
               </div>

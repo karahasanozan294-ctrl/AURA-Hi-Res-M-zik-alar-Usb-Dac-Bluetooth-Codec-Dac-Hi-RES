@@ -186,16 +186,20 @@ export async function createTrackFromFile(file: File): Promise<AudioTrack> {
 
   const syncedLyrics = embeddedLyrics ? parseLrcLyrics(embeddedLyrics) : undefined;
 
+  const safeFileSlug = `${file.name}-${file.size}-${file.lastModified}`
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '_');
+
   return new Promise((resolve) => {
     const tempAudio = new Audio();
-    tempAudio.src = objectUrl;
+    let settled = false;
 
     const buildTrack = (dur: number): AudioTrack => ({
-      id: `file-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+      id: `file-${safeFileSlug}`,
       title,
       artist,
       album: `${format} Dosya Kaynağı`,
-      duration: dur,
+      duration: Number.isFinite(dur) && dur > 0 ? dur : 180,
       format,
       sampleRate: defaultSampleRate,
       bitDepth: defaultBitDepth,
@@ -209,12 +213,32 @@ export async function createTrackFromFile(file: File): Promise<AudioTrack> {
       syncedLyrics,
     });
 
-    tempAudio.addEventListener('loadedmetadata', () => {
-      resolve(buildTrack(tempAudio.duration || 180));
-    });
+    const cleanupAudio = () => {
+      tempAudio.removeEventListener('loadedmetadata', onLoaded);
+      tempAudio.removeEventListener('error', onError);
+      try {
+        tempAudio.pause();
+        tempAudio.removeAttribute('src');
+        tempAudio.load();
+      } catch {}
+    };
 
-    tempAudio.addEventListener('error', () => {
-      resolve(buildTrack(180));
-    });
+    const finish = (dur: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      cleanupAudio();
+      resolve(buildTrack(dur));
+    };
+
+    const onLoaded = () => finish(tempAudio.duration || 180);
+    const onError = () => finish(180);
+
+    const timeoutId = window.setTimeout(() => finish(180), 2500);
+
+    tempAudio.preload = 'metadata';
+    tempAudio.addEventListener('loadedmetadata', onLoaded);
+    tempAudio.addEventListener('error', onError);
+    tempAudio.src = objectUrl;
   });
 }

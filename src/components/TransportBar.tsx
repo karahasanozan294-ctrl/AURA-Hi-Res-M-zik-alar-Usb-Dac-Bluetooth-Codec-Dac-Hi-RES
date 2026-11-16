@@ -118,7 +118,7 @@ export const TransportBar: React.FC<TransportBarProps> = ({
                 {currentTrack?.title || 'Seismic Sweep'}
               </span>
               <span className="label-industrial text-[8px] sm:text-[9px] truncate">
-                {currentTrack?.artist || 'AuraSub'}
+                {currentTrack?.artist || 'AURA Hi RES Müzik Çalar'}
               </span>
             </div>
           </div>

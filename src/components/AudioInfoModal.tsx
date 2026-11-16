@@ -28,7 +28,7 @@ export const AudioInfoModal: React.FC<AudioInfoModalProps> = ({
           </div>
           <div>
             <h2 className="text-base font-bold text-neutral-100">
-              AuraSub Odyofil Ses Mimarisi Kılavuzu
+              AURA Hi RES Müzik Çalar — Odyofil Ses Mimarisi
             </h2>
             <p className="text-xs text-neutral-400">
               Bluetooth Codecleri, Donanım Bypass, Dinamik Bas ve 16-32 Bit DAC Standartları
@@ -44,7 +44,7 @@ export const AudioInfoModal: React.FC<AudioInfoModalProps> = ({
           </div>
           <p className="text-xs text-neutral-300 leading-relaxed">
             Android işletim sistemi ve standart tarayıcılar, tüm sesleri dahili <strong>AudioFlinger</strong> mikseri üzerinden <strong>48 kHz / 16-bit</strong> seviyesine zorunlu olarak yeniden örnekler (downsampling). 
-            AuraSub <strong>Donanım Bypass (Direct DAC)</strong> modu sayesinde bu mikseri atlar; <strong>Sony LDAC (96 kHz / 990 kbps)</strong>, <strong>LHDC v5 (192 kHz / 1000 kbps)</strong> ve <strong>aptX Lossless (Bit-Perfect CD/Hi-Res)</strong> codecleri üzerinden kulaklığınıza ve DAC ünitenize 96 kHz veya 192 kHz 32-bit kayıpsız iletim sunar.
+            AURA Hi RES Müzik Çalar <strong>Donanım Bypass (Direct DAC)</strong> modu sayesinde bu mikseri atlar; <strong>Sony LDAC (96 kHz / 990 kbps)</strong>, <strong>LHDC v5 (192 kHz / 1000 kbps)</strong> ve <strong>aptX Lossless (Bit-Perfect CD/Hi-Res)</strong> codecleri üzerinden kulaklığınıza ve DAC ünitenize 96 kHz veya 192 kHz 32-bit kayıpsız iletim sunar.
           </p>
         </div>
 

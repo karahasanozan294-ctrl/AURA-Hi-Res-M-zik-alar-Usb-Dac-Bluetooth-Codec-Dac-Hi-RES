@@ -23,8 +23,27 @@ if (fs.existsSync(manifestPath)) {
   if (!manifest.includes('android:requestLegacyExternalStorage')) {
     manifest = manifest.replace(/<application\b/, '<application android:requestLegacyExternalStorage="true"');
   }
+  if (!manifest.includes('android:largeHeap')) {
+    manifest = manifest.replace(/<application\b/, '<application android:largeHeap="true"');
+  }
+  if (!manifest.includes('AuraPlaybackService')) {
+    manifest = manifest.replace(
+      '</application>',
+      '    <service android:name=".AuraPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>'
+    );
+  }
   fs.writeFileSync(manifestPath, manifest, 'utf8');
-  console.log('Updated AndroidManifest.xml with audio, storage, bluetooth & notification permissions.');
+  console.log('Updated AndroidManifest.xml with largeHeap, AuraPlaybackService, audio, storage, bluetooth & notification permissions.');
+}
+
+const stringsXmlPath = path.join('android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
+if (fs.existsSync(stringsXmlPath)) {
+  let stringsXml = fs.readFileSync(stringsXmlPath, 'utf8');
+  stringsXml = stringsXml
+    .replace(/<string name="app_name">.*?<\/string>/g, '<string name="app_name">AURA Hi RES Müzik Çalar</string>')
+    .replace(/<string name="title_activity_main">.*?<\/string>/g, '<string name="title_activity_main">AURA Hi RES Müzik Çalar</string>');
+  fs.writeFileSync(stringsXmlPath, stringsXml, 'utf8');
+  console.log('Updated Android strings.xml app_name to AURA Hi RES Müzik Çalar.');
 }
 
 const javaDir = path.join('android', 'app', 'src', 'main', 'java', 'app', 'aurasub', 'hiresplayer');
@@ -37,6 +56,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.Service;
+import android.content.pm.ServiceInfo;
 import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
@@ -74,6 +95,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.IBinder;
+import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.View;
@@ -98,6 +121,7 @@ import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
@@ -134,6 +158,9 @@ public class MainActivity extends BridgeActivity {
     private BroadcastReceiver mediaActionReceiver = null;
     private volatile String cachedCoverUrl = "";
     private volatile Bitmap cachedCoverBitmap = null;
+    private final Object libraryFileLock = new Object();
+    private final Object dspLock = new Object();
+    private PowerManager.WakeLock playbackWakeLock = null;
 
     // Native Direct AudioTrack Bypass Player State
     private final Object playerLock = new Object();
@@ -297,30 +324,34 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void resetAllDspFilters() {
-        dspSubLp1.reset();
-        dspSubLp2.reset();
-        for (Biquad bq : dspEqBiquads) {
-            bq.reset();
+        synchronized (dspLock) {
+            dspSubLp1.reset();
+            dspSubLp2.reset();
+            for (Biquad bq : dspEqBiquads) {
+                bq.reset();
+            }
+            dspDynEnv = 0.0;
+            lastSubBranchRms = 0f;
         }
-        dspDynEnv = 0.0;
-        lastSubBranchRms = 0f;
     }
 
     private void refreshDspCoefficientsIfNeeded(int sampleRate) {
-        if (!dspDirty && dspLastSampleRate == sampleRate) return;
-        dspLastSampleRate = sampleRate;
-        dspDirty = false;
-        double sr = Math.max(8000.0, (double) sampleRate);
-        dspSubLp1.setLowPass(sr, dspCutoffHz, dspResonanceQ);
-        dspSubLp2.setLowPass(sr, dspCutoffHz, dspResonanceQ);
-        for (int i = 0; i < 10; i++) {
-            double gainDb = dspEqGains[i];
-            if (i == 0) {
-                dspEqBiquads[i].setLowShelf(sr, EQ_FREQS[i], gainDb);
-            } else if (i == 9) {
-                dspEqBiquads[i].setHighShelf(sr, EQ_FREQS[i], gainDb);
-            } else {
-                dspEqBiquads[i].setPeaking(sr, EQ_FREQS[i], 1.4, gainDb);
+        synchronized (dspLock) {
+            if (!dspDirty && dspLastSampleRate == sampleRate) return;
+            dspLastSampleRate = sampleRate;
+            dspDirty = false;
+            double sr = Math.max(8000.0, (double) sampleRate);
+            dspSubLp1.setLowPass(sr, dspCutoffHz, dspResonanceQ);
+            dspSubLp2.setLowPass(sr, dspCutoffHz, dspResonanceQ);
+            for (int i = 0; i < 10; i++) {
+                double gainDb = dspEqGains[i];
+                if (i == 0) {
+                    dspEqBiquads[i].setLowShelf(sr, EQ_FREQS[i], gainDb);
+                } else if (i == 9) {
+                    dspEqBiquads[i].setHighShelf(sr, EQ_FREQS[i], gainDb);
+                } else {
+                    dspEqBiquads[i].setPeaking(sr, EQ_FREQS[i], 1.4, gainDb);
+                }
             }
         }
     }
@@ -502,9 +533,62 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private synchronized void updatePlaybackWakeLock(boolean active) {
+        try {
+            if (active) {
+                if (playbackWakeLock == null) {
+                    PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                    if (pm != null) {
+                        playbackWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AuraSub:AudioPlaybackLock");
+                        playbackWakeLock.setReferenceCounted(false);
+                    }
+                }
+                if (playbackWakeLock != null && !playbackWakeLock.isHeld()) {
+                    playbackWakeLock.acquire(4 * 60 * 60 * 1000L);
+                }
+            } else {
+                if (playbackWakeLock != null && playbackWakeLock.isHeld()) {
+                    playbackWakeLock.release();
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void updateForegroundPlaybackService(boolean isPlaying, String title, String artist) {
+        try {
+            Intent svc = new Intent(MainActivity.this, AuraPlaybackService.class);
+            svc.putExtra("isPlaying", isPlaying);
+            svc.putExtra("title", title != null ? title : "AURA Hi RES Müzik Çalar");
+            svc.putExtra("artist", artist != null ? artist : "Hi-Res Audio");
+            if (isPlaying) {
+                ContextCompat.startForegroundService(MainActivity.this, svc);
+            } else {
+                startService(svc);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void stopForegroundPlaybackService() {
+        try {
+            Intent svc = new Intent(MainActivity.this, AuraPlaybackService.class);
+            stopService(svc);
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_MODERATE) {
+            cachedCoverBitmap = null;
+            cachedCoverUrl = "";
+        }
+    }
+
     @Override
     public void onDestroy() {
         stopNativePlayback();
+        updatePlaybackWakeLock(false);
+        stopForegroundPlaybackService();
         try {
             if (mediaActionReceiver != null) {
                 unregisterReceiver(mediaActionReceiver);
@@ -599,16 +683,73 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {}
     }
 
+    private int computeBitmapSampleSize(int rawWidth, int rawHeight, int reqMaxDim) {
+        int inSampleSize = 1;
+        if (rawHeight > reqMaxDim || rawWidth > reqMaxDim) {
+            int halfH = rawHeight / 2;
+            int halfW = rawWidth / 2;
+            while ((halfH / inSampleSize) >= reqMaxDim && (halfW / inSampleSize) >= reqMaxDim) {
+                inSampleSize *= 2;
+            }
+        }
+        return Math.max(1, inSampleSize);
+    }
+
+    private Bitmap decodeSampledBitmapFromBytes(byte[] data, int maxDim) {
+        if (data == null || data.length == 0) return null;
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
+            opts.inSampleSize = computeBitmapSampleSize(opts.outWidth, opts.outHeight, maxDim);
+            opts.inJustDecodeBounds = false;
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+            if (bmp != null && (bmp.getWidth() > maxDim || bmp.getHeight() > maxDim)) {
+                float scale = Math.min((float) maxDim / bmp.getWidth(), (float) maxDim / bmp.getHeight());
+                int w = Math.max(1, Math.round(bmp.getWidth() * scale));
+                int h = Math.max(1, Math.round(bmp.getHeight() * scale));
+                Bitmap scaled = Bitmap.createScaledBitmap(bmp, w, h, true);
+                if (scaled != bmp) {
+                    bmp.recycle();
+                }
+                return scaled;
+            }
+            return bmp;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private Bitmap decodeStreamBytesSafe(InputStream is, int maxBytes) {
+        if (is == null) return null;
+        try {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = is.read(buf)) != -1) {
+                total += read;
+                if (total > maxBytes) return null;
+                baos.write(buf, 0, read);
+            }
+            return decodeSampledBitmapFromBytes(baos.toByteArray(), 512);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private Bitmap resolveArtworkBitmap(String coverUrl) {
         if (coverUrl != null && !coverUrl.isEmpty() && coverUrl.equals(cachedCoverUrl) && cachedCoverBitmap != null) {
             return cachedCoverBitmap;
         }
         Bitmap loaded = null;
-        if (coverUrl != null && !coverUrl.isEmpty()) {
+        if (coverUrl != null && !coverUrl.isEmpty() && !coverUrl.startsWith("data:image/svg")) {
             try {
                 if (coverUrl.startsWith("content://")) {
                     try (InputStream is = getContentResolver().openInputStream(Uri.parse(coverUrl))) {
-                        if (is != null) loaded = BitmapFactory.decodeStream(is);
+                        loaded = decodeStreamBytesSafe(is, 6 * 1024 * 1024);
                     }
                 } else if (coverUrl.startsWith("http://") || coverUrl.startsWith("https://")) {
                     HttpURLConnection conn = (HttpURLConnection) new URL(coverUrl).openConnection();
@@ -617,27 +758,31 @@ public class MainActivity extends BridgeActivity {
                     conn.setDoInput(true);
                     conn.connect();
                     try (InputStream is = conn.getInputStream()) {
-                        loaded = BitmapFactory.decodeStream(is);
+                        loaded = decodeStreamBytesSafe(is, 6 * 1024 * 1024);
                     }
                     conn.disconnect();
                 } else if (coverUrl.startsWith("data:image/")) {
                     int commaIdx = coverUrl.indexOf(',');
-                    if (commaIdx > 0) {
+                    if (commaIdx > 0 && coverUrl.length() < 4_000_000) {
                         byte[] decoded = Base64.decode(coverUrl.substring(commaIdx + 1), Base64.DEFAULT);
-                        loaded = BitmapFactory.decodeByteArray(decoded, 0, decoded.length);
+                        loaded = decodeSampledBitmapFromBytes(decoded, 512);
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Throwable ignored) {}
         }
         if (loaded == null) {
             try {
                 loaded = BitmapFactory.decodeResource(getResources(), getApplicationInfo().icon);
-            } catch (Exception ignored) {}
+            } catch (Throwable ignored) {}
         }
         if (loaded != null && (loaded.getWidth() > 512 || loaded.getHeight() > 512)) {
             try {
-                loaded = Bitmap.createScaledBitmap(loaded, 512, 512, true);
-            } catch (Exception ignored) {}
+                Bitmap scaled = Bitmap.createScaledBitmap(loaded, 512, 512, true);
+                if (scaled != loaded) {
+                    loaded.recycle();
+                }
+                loaded = scaled;
+            } catch (Throwable ignored) {}
         }
         if (loaded != null && coverUrl != null) {
             cachedCoverUrl = coverUrl;
@@ -685,13 +830,15 @@ public class MainActivity extends BridgeActivity {
             long positionMs,
             String coverUrl
     ) {
+        updatePlaybackWakeLock(isPlaying);
+        updateForegroundPlaybackService(isPlaying, title, artist);
         if (!isNotificationGranted()) return;
         new Thread(() -> {
             Bitmap artwork = resolveArtworkBitmap(coverUrl);
             runOnUiThread(() -> {
                 try {
                     createNotificationChannel();
-                    String safeTitle = (title != null && !title.isEmpty()) ? title : "AuraSub";
+                    String safeTitle = (title != null && !title.isEmpty()) ? title : "AURA Hi RES Müzik Çalar";
                     String safeArtist = (artist != null && !artist.isEmpty()) ? artist : "Hi-Res Audio";
                     String safeSpec = (audioSpec != null && !audioSpec.isEmpty()) ? audioSpec : "24-Bit Lossless";
 
@@ -815,7 +962,7 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
-                    "AuraSub Müzik Oynatıcı",
+                    "AURA Hi RES Müzik Çalar",
                     NotificationManager.IMPORTANCE_LOW
             );
             channel.setDescription("Çalan müzik ve ses motoru kontrolleri");
@@ -1263,6 +1410,180 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private String normalizeDirPath(String rawPath) {
+        if (rawPath == null) return "";
+        String p = rawPath.trim().replace('\\\\', '/');
+        while (p.length() > 1 && p.endsWith("/")) {
+            p = p.substring(0, p.length() - 1);
+        }
+        return p;
+    }
+
+    private boolean isFileInsideSelectedFolders(String filePath, List<String> selectedDirs, boolean includeSubfolders) {
+        if (filePath == null || filePath.isEmpty() || selectedDirs.isEmpty()) return false;
+        File f = new File(filePath);
+        String parent = normalizeDirPath(f.getParent());
+        if (parent.isEmpty()) return false;
+        String parentLower = parent.toLowerCase(Locale.ROOT);
+        for (String dir : selectedDirs) {
+            String dirLower = dir.toLowerCase(Locale.ROOT);
+            if (parentLower.equals(dirLower)) {
+                return true;
+            }
+            if (includeSubfolders && parentLower.startsWith(dirLower + "/")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void collectFolderStatsRecursive(
+            File dir,
+            int depth,
+            Map<String, int[]> statsByDir,
+            int[] visitedBudget
+    ) {
+        if (dir == null || !dir.exists() || !dir.isDirectory() || depth > 7 || visitedBudget[0] <= 0) return;
+        String dirName = dir.getName();
+        if (dirName.startsWith(".")) return;
+        String dirPathLower = dir.getAbsolutePath().toLowerCase(Locale.ROOT);
+        if (dirPathLower.contains("/android/data")
+                || dirPathLower.contains("/android/obb")
+                || dirPathLower.endsWith("/.thumbnails")
+                || dirPathLower.endsWith("/ringtones")
+                || dirPathLower.endsWith("/notifications")
+                || dirPathLower.endsWith("/alarms")
+                || dirPathLower.endsWith("/whatsapp voice notes")) {
+            return;
+        }
+        visitedBudget[0]--;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        int audioCount = 0;
+        int lrcCount = 0;
+        List<File> subDirs = new ArrayList<>();
+        for (File f : files) {
+            if (f.isDirectory()) {
+                subDirs.add(f);
+            } else if (f.isFile()) {
+                String lower = f.getName().toLowerCase(Locale.ROOT);
+                if (lower.endsWith(".lrc")) {
+                    lrcCount++;
+                } else if (isAudioFileName(lower)) {
+                    if (f.length() >= 16384 || lower.endsWith(".flac") || lower.endsWith(".wav")) {
+                        audioCount++;
+                    }
+                }
+            }
+        }
+        if (audioCount > 0) {
+            String norm = normalizeDirPath(dir.getAbsolutePath());
+            int[] existing = statsByDir.get(norm);
+            if (existing == null) {
+                statsByDir.put(norm, new int[]{audioCount, lrcCount});
+            } else {
+                existing[0] = Math.max(existing[0], audioCount);
+                existing[1] = Math.max(existing[1], lrcCount);
+            }
+        }
+        for (File sub : subDirs) {
+            collectFolderStatsRecursive(sub, depth + 1, statsByDir, visitedBudget);
+        }
+    }
+
+    private void collectSelectedFolderAudioAndLrc(
+            File dir,
+            int depth,
+            boolean includeSubfolders,
+            Map<String, JSONObject> audioByPath,
+            Map<String, JSONObject> lrcByPath,
+            int[] extraMetaBudget
+    ) {
+        if (dir == null || !dir.exists() || !dir.isDirectory() || depth > 10) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                if (includeSubfolders && !f.getName().startsWith(".")) {
+                    collectSelectedFolderAudioAndLrc(f, depth + 1, true, audioByPath, lrcByPath, extraMetaBudget);
+                }
+                continue;
+            }
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            String filePath = f.getAbsolutePath();
+            String lowerName = name.toLowerCase(Locale.ROOT);
+
+            if (lowerName.endsWith(".lrc")) {
+                if (!lrcByPath.containsKey(filePath)) {
+                    try {
+                        JSONObject obj = new JSONObject();
+                        obj.put("name", name);
+                        obj.put("path", filePath);
+                        lrcByPath.put(filePath, obj);
+                    } catch (Exception ignored) {}
+                }
+                continue;
+            }
+
+            if (isAudioFileName(lowerName)) {
+                String canonicalKey = filePath.toLowerCase(Locale.ROOT);
+                if (audioByPath.containsKey(canonicalKey)) continue;
+                long size = f.length();
+                if (size < 16384 && !lowerName.endsWith(".flac") && !lowerName.endsWith(".wav")) continue;
+
+                try {
+                    String baseName = name.replaceFirst("\\\\.[^.]+$", "");
+                    String parsedTitle = baseName;
+                    String parsedArtist = "Bilinmeyen Sanatçı";
+                    String parsedAlbum = f.getParentFile() != null ? f.getParentFile().getName() : "Telefon Hafızası";
+                    long parsedDurMs = 0L;
+
+                    int dashIdx = baseName.indexOf(" - ");
+                    if (dashIdx > 0 && dashIdx < baseName.length() - 3) {
+                        parsedArtist = baseName.substring(0, dashIdx).trim();
+                        parsedTitle = baseName.substring(dashIdx + 3).trim();
+                    }
+
+                    if (extraMetaBudget[0] > 0) {
+                        extraMetaBudget[0]--;
+                        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                        try {
+                            mmr.setDataSource(filePath);
+                            String mt = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                            String ma = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                            String mal = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);
+                            String md = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                            if (mt != null && !mt.trim().isEmpty()) parsedTitle = mt.trim();
+                            if (ma != null && !ma.trim().isEmpty()) parsedArtist = ma.trim();
+                            if (mal != null && !mal.trim().isEmpty()) parsedAlbum = mal.trim();
+                            if (md != null && !md.trim().isEmpty()) {
+                                parsedDurMs = Long.parseLong(md.trim());
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            try { mmr.release(); } catch (Exception ignored) {}
+                        }
+                    }
+
+                    String cUri = resolveContentUriForPath(filePath);
+                    JSONObject item = new JSONObject();
+                    item.put("id", "fs-" + Math.abs(filePath.hashCode()));
+                    item.put("title", parsedTitle);
+                    item.put("artist", parsedArtist);
+                    item.put("album", parsedAlbum);
+                    item.put("durationMs", parsedDurMs);
+                    item.put("path", filePath);
+                    item.put("contentUri", cUri);
+                    item.put("mimeType", "audio/*");
+                    item.put("sizeBytes", size);
+                    item.put("albumId", "0");
+                    audioByPath.put(canonicalKey, item);
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
     public class AuraSubNativeBridge {
 
         @JavascriptInterface
@@ -1361,6 +1682,8 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void hidePlaybackNotification() {
+            updatePlaybackWakeLock(false);
+            stopForegroundPlaybackService();
             runOnUiThread(() -> {
                 try {
                     NotificationManagerCompat.from(MainActivity.this).cancel(NOTIFICATION_ID);
@@ -1820,7 +2143,11 @@ public class MainActivity extends BridgeActivity {
                                     processPcmWithDsp(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding, sr);
                                     updatePcmTelemetry(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding);
                                     ByteBuffer writeBuf = ByteBuffer.wrap(dspWorkBuf, 0, workSize);
-                                    track.write(writeBuf, workSize, AudioTrack.WRITE_BLOCKING);
+                                    int written = track.write(writeBuf, workSize, AudioTrack.WRITE_BLOCKING);
+                                    if (written < 0) {
+                                        codec.releaseOutputBuffer(outIdx, false);
+                                        break;
+                                    }
                                 }
                                 nativeCurrentTimeSec = info.presentationTimeUs / 1_000_000.0;
                             }
@@ -1832,7 +2159,7 @@ public class MainActivity extends BridgeActivity {
                             }
                         }
                     }
-                } catch (Exception primaryEx) {
+                } catch (Throwable primaryEx) {
                     // Clean up primary decoder before trying Android MediaPlayer fallback
                     if (track != null) {
                         try { track.stop(); track.release(); } catch (Exception ignored) {}
@@ -1917,7 +2244,7 @@ public class MainActivity extends BridgeActivity {
                             startedOk[0] = true;
                             startupLatch.countDown();
                             return;
-                        } catch (Exception fallbackEx) {
+                        } catch (Throwable fallbackEx) {
                             releaseFallbackMediaPlayer();
                         }
                     }
@@ -2539,6 +2866,327 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String listDeviceMusicFolders() {
+            JSONObject result = new JSONObject();
+            JSONArray rootsArr = new JSONArray();
+            JSONArray foldersArr = new JSONArray();
+
+            if (!isStorageGranted()) {
+                try {
+                    result.put("permissionDenied", true);
+                    result.put("roots", rootsArr);
+                    result.put("folders", foldersArr);
+                } catch (Exception ignored) {}
+                return result.toString();
+            }
+
+            List<File> storageRoots = collectStorageRoots();
+            String primaryRootPath = "";
+            for (int i = 0; i < storageRoots.size(); i++) {
+                File r = storageRoots.get(i);
+                String rp = normalizeDirPath(r.getAbsolutePath());
+                if (i == 0) primaryRootPath = rp;
+                try {
+                    JSONObject rObj = new JSONObject();
+                    rObj.put("path", rp);
+                    rObj.put("name", i == 0 ? "Dahili Depolama" : ("Depolama (" + r.getName() + ")"));
+                    rootsArr.put(rObj);
+                } catch (Exception ignored) {}
+            }
+
+            Map<String, int[]> statsByDir = new LinkedHashMap<>();
+            Map<String, Set<String>> seenMediaStorePaths = new java.util.HashMap<>();
+
+            // Fast index via MediaStore.Audio
+            ContentResolver cr = getContentResolver();
+            try {
+                String[] projection = {
+                        MediaStore.Audio.Media.DATA,
+                        MediaStore.Audio.Media.DISPLAY_NAME
+                };
+                try (Cursor c = cr.query(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        projection,
+                        null,
+                        null,
+                        null
+                )) {
+                    if (c != null) {
+                        int dataCol = c.getColumnIndex(MediaStore.Audio.Media.DATA);
+                        while (c.moveToNext()) {
+                            String audioPath = dataCol >= 0 ? c.getString(dataCol) : null;
+                            if (audioPath == null || audioPath.isEmpty() || isSkippedAudioPath(audioPath)) continue;
+                            if (!isAudioFileName(audioPath)) continue;
+                            File af = new File(audioPath);
+                            String parent = normalizeDirPath(af.getParent());
+                            if (parent.isEmpty()) continue;
+                            Set<String> seen = seenMediaStorePaths.get(parent);
+                            if (seen == null) {
+                                seen = new HashSet<>();
+                                seenMediaStorePaths.put(parent, seen);
+                            }
+                            if (seen.add(audioPath.toLowerCase(Locale.ROOT))) {
+                                int[] cnt = statsByDir.get(parent);
+                                if (cnt == null) {
+                                    statsByDir.put(parent, new int[]{1, 0});
+                                } else {
+                                    cnt[0]++;
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // Filesystem pass across storage roots so unindexed folders & .lrc counts appear immediately
+            int[] dirBudget = new int[]{600};
+            for (File root : storageRoots) {
+                collectFolderStatsRecursive(root, 0, statsByDir, dirBudget);
+            }
+
+            List<Map.Entry<String, int[]>> sortedEntries = new ArrayList<>(statsByDir.entrySet());
+            java.util.Collections.sort(sortedEntries, (a, b) -> a.getKey().compareToIgnoreCase(b.getKey()));
+
+            for (Map.Entry<String, int[]> entry : sortedEntries) {
+                String dirPath = entry.getKey();
+                int[] counts = entry.getValue();
+                if (counts[0] <= 0) continue;
+                File df = new File(dirPath);
+                String displayPath = dirPath;
+                if (!primaryRootPath.isEmpty() && dirPath.startsWith(primaryRootPath)) {
+                    displayPath = dirPath.substring(primaryRootPath.length());
+                    if (displayPath.startsWith("/")) displayPath = displayPath.substring(1);
+                    if (displayPath.isEmpty()) displayPath = "Dahili Depolama (Kök)";
+                }
+                try {
+                    JSONObject fObj = new JSONObject();
+                    fObj.put("path", dirPath);
+                    fObj.put("name", df.getName().isEmpty() ? dirPath : df.getName());
+                    fObj.put("displayPath", displayPath);
+                    fObj.put("audioCount", counts[0]);
+                    fObj.put("lrcCount", counts[1]);
+                    foldersArr.put(fObj);
+                } catch (Exception ignored) {}
+            }
+
+            try {
+                result.put("permissionDenied", false);
+                result.put("roots", rootsArr);
+                result.put("folders", foldersArr);
+            } catch (Exception ignored) {}
+            return result.toString();
+        }
+
+        @JavascriptInterface
+        public String listDirectoryChildren(String dirPath) {
+            JSONObject result = new JSONObject();
+            JSONArray dirsArr = new JSONArray();
+            if (!isStorageGranted()) {
+                try {
+                    result.put("permissionDenied", true);
+                    result.put("directories", dirsArr);
+                } catch (Exception ignored) {}
+                return result.toString();
+            }
+
+            File targetDir;
+            if (dirPath == null || dirPath.trim().isEmpty()) {
+                List<File> roots = collectStorageRoots();
+                targetDir = !roots.isEmpty() ? roots.get(0) : Environment.getExternalStorageDirectory();
+            } else {
+                targetDir = new File(dirPath);
+            }
+
+            String currentPath = targetDir != null ? normalizeDirPath(targetDir.getAbsolutePath()) : "";
+            String parentPath = (targetDir != null && targetDir.getParentFile() != null)
+                    ? normalizeDirPath(targetDir.getParentFile().getAbsolutePath())
+                    : "";
+
+            int currentAudioCount = 0;
+            if (targetDir != null && targetDir.exists() && targetDir.isDirectory()) {
+                File[] children = targetDir.listFiles();
+                if (children != null) {
+                    List<File> subDirs = new ArrayList<>();
+                    for (File child : children) {
+                        if (child.isDirectory() && !child.getName().startsWith(".")) {
+                            subDirs.add(child);
+                        } else if (child.isFile() && isAudioFileName(child.getName())) {
+                            currentAudioCount++;
+                        }
+                    }
+                    java.util.Collections.sort(subDirs, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+                    for (File sub : subDirs) {
+                        int directAudio = 0;
+                        boolean hasSubdirs = false;
+                        File[] grandChildren = sub.listFiles();
+                        if (grandChildren != null) {
+                            for (File gc : grandChildren) {
+                                if (gc.isDirectory() && !gc.getName().startsWith(".")) {
+                                    hasSubdirs = true;
+                                } else if (gc.isFile() && isAudioFileName(gc.getName())) {
+                                    directAudio++;
+                                }
+                            }
+                        }
+                        try {
+                            JSONObject dObj = new JSONObject();
+                            dObj.put("path", normalizeDirPath(sub.getAbsolutePath()));
+                            dObj.put("name", sub.getName());
+                            dObj.put("hasSubdirs", hasSubdirs);
+                            dObj.put("directAudioCount", directAudio);
+                            dirsArr.put(dObj);
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+
+            try {
+                result.put("permissionDenied", false);
+                result.put("path", currentPath);
+                result.put("parentPath", parentPath);
+                result.put("currentAudioCount", currentAudioCount);
+                result.put("directories", dirsArr);
+            } catch (Exception ignored) {}
+            return result.toString();
+        }
+
+        @JavascriptInterface
+        public String scanSpecificFolders(String folderPathsJson, boolean includeSubfolders) {
+            JSONObject result = new JSONObject();
+            JSONArray audioArr = new JSONArray();
+            JSONArray lrcArr = new JSONArray();
+            Map<String, JSONObject> audioByPath = new LinkedHashMap<>();
+            Map<String, JSONObject> lrcByPath = new LinkedHashMap<>();
+
+            if (!isStorageGranted()) {
+                try {
+                    result.put("audio", audioArr);
+                    result.put("lyrics", lrcArr);
+                } catch (Exception ignored) {}
+                return result.toString();
+            }
+
+            List<String> selectedDirs = new ArrayList<>();
+            try {
+                JSONArray arr = new JSONArray(folderPathsJson != null ? folderPathsJson : "[]");
+                for (int i = 0; i < arr.length(); i++) {
+                    String p = normalizeDirPath(arr.optString(i, ""));
+                    if (!p.isEmpty()) selectedDirs.add(p);
+                }
+            } catch (Exception ignored) {}
+
+            if (selectedDirs.isEmpty()) {
+                try {
+                    result.put("audio", audioArr);
+                    result.put("lyrics", lrcArr);
+                } catch (Exception ignored) {}
+                return result.toString();
+            }
+
+            ContentResolver cr = getContentResolver();
+
+            // Layer 1: MediaStore.Audio filtered strictly to selected folder(s)
+            try {
+                String[] projection = {
+                        MediaStore.Audio.Media._ID,
+                        MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.DISPLAY_NAME,
+                        MediaStore.Audio.Media.ARTIST,
+                        MediaStore.Audio.Media.ALBUM,
+                        MediaStore.Audio.Media.DURATION,
+                        MediaStore.Audio.Media.DATA,
+                        MediaStore.Audio.Media.MIME_TYPE,
+                        MediaStore.Audio.Media.SIZE,
+                        MediaStore.Audio.Media.ALBUM_ID
+                };
+                try (Cursor c = cr.query(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        projection,
+                        null,
+                        null,
+                        MediaStore.Audio.Media.TITLE + " ASC"
+                )) {
+                    if (c != null) {
+                        int idCol = c.getColumnIndex(MediaStore.Audio.Media._ID);
+                        int titleCol = c.getColumnIndex(MediaStore.Audio.Media.TITLE);
+                        int dispCol = c.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME);
+                        int artistCol = c.getColumnIndex(MediaStore.Audio.Media.ARTIST);
+                        int albumCol = c.getColumnIndex(MediaStore.Audio.Media.ALBUM);
+                        int durCol = c.getColumnIndex(MediaStore.Audio.Media.DURATION);
+                        int dataCol = c.getColumnIndex(MediaStore.Audio.Media.DATA);
+                        int mimeCol = c.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE);
+                        int sizeCol = c.getColumnIndex(MediaStore.Audio.Media.SIZE);
+                        int albIdCol = c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID);
+
+                        while (c.moveToNext()) {
+                            String audioPath = dataCol >= 0 ? c.getString(dataCol) : "";
+                            if (audioPath == null || audioPath.isEmpty()) continue;
+                            if (!isFileInsideSelectedFolders(audioPath, selectedDirs, includeSubfolders)) continue;
+
+                            String dispName = dispCol >= 0 ? c.getString(dispCol) : "";
+                            String mimeStr = mimeCol >= 0 ? c.getString(mimeCol) : "";
+                            if (!isAudioFileName(audioPath) && (mimeStr == null || !mimeStr.startsWith("audio/"))) {
+                                continue;
+                            }
+
+                            long rowId = idCol >= 0 ? c.getLong(idCol) : 0L;
+                            long dur = durCol >= 0 ? c.getLong(durCol) : 0L;
+                            long size = sizeCol >= 0 ? c.getLong(sizeCol) : 0L;
+                            String cUri = rowId > 0
+                                    ? ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, rowId).toString()
+                                    : "";
+
+                            String fallbackName = (dispName != null && !dispName.isEmpty())
+                                    ? dispName.replaceFirst("\\\\.[^.]+$", "")
+                                    : new File(audioPath).getName().replaceFirst("\\\\.[^.]+$", "");
+                            String rawTitle = titleCol >= 0 ? c.getString(titleCol) : "";
+                            String finalTitle = (rawTitle != null && !rawTitle.trim().isEmpty()) ? rawTitle.trim() : fallbackName;
+
+                            JSONObject item = new JSONObject();
+                            item.put("id", String.valueOf(rowId > 0 ? rowId : Math.abs(audioPath.hashCode())));
+                            item.put("title", finalTitle);
+                            item.put("artist", artistCol >= 0 ? c.getString(artistCol) : "");
+                            item.put("album", albumCol >= 0 ? c.getString(albumCol) : "");
+                            item.put("durationMs", dur);
+                            item.put("path", audioPath);
+                            item.put("contentUri", cUri);
+                            item.put("mimeType", (mimeStr != null && !mimeStr.isEmpty()) ? mimeStr : "audio/*");
+                            item.put("sizeBytes", size);
+                            item.put("albumId", albIdCol >= 0 ? String.valueOf(c.getLong(albIdCol)) : "0");
+                            audioByPath.put(audioPath.toLowerCase(Locale.ROOT), item);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // Layer 2: Direct filesystem scan strictly inside selected folder(s)
+            int[] extraMetaBudget = new int[]{180};
+            for (String dirPath : selectedDirs) {
+                collectSelectedFolderAudioAndLrc(
+                        new File(dirPath),
+                        0,
+                        includeSubfolders,
+                        audioByPath,
+                        lrcByPath,
+                        extraMetaBudget
+                );
+            }
+
+            for (JSONObject obj : audioByPath.values()) {
+                audioArr.put(obj);
+            }
+            for (JSONObject obj : lrcByPath.values()) {
+                lrcArr.put(obj);
+            }
+
+            try {
+                result.put("audio", audioArr);
+                result.put("lyrics", lrcArr);
+            } catch (Exception ignored) {}
+            return result.toString();
+        }
+
+        @JavascriptInterface
         public String readLyricText(String filePath) {
             if (filePath == null || filePath.isEmpty()) return "";
             StringBuilder sb = new StringBuilder();
@@ -2556,6 +3204,7 @@ public class MainActivity extends BridgeActivity {
         public String extractEmbeddedCoverDataUrl(String filePath) {
             if (filePath == null || filePath.isEmpty() || !isStorageGranted()) return "";
             MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+            Bitmap bmp = null;
             try {
                 try {
                     mmr.setDataSource(filePath);
@@ -2566,22 +3215,18 @@ public class MainActivity extends BridgeActivity {
                 }
                 byte[] art = mmr.getEmbeddedPicture();
                 if (art == null || art.length == 0) return "";
-                Bitmap bmp = BitmapFactory.decodeByteArray(art, 0, art.length);
+                bmp = decodeSampledBitmapFromBytes(art, 512);
                 if (bmp == null) return "";
-                int maxDim = 512;
-                if (bmp.getWidth() > maxDim || bmp.getHeight() > maxDim) {
-                    float scale = Math.min((float) maxDim / bmp.getWidth(), (float) maxDim / bmp.getHeight());
-                    int w = Math.max(1, Math.round(bmp.getWidth() * scale));
-                    int h = Math.max(1, Math.round(bmp.getHeight() * scale));
-                    bmp = Bitmap.createScaledBitmap(bmp, w, h, true);
-                }
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                bmp.compress(Bitmap.CompressFormat.JPEG, 88, baos);
+                bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos);
                 return "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 return "";
             } finally {
-                try { mmr.release(); } catch (Exception ignored) {}
+                if (bmp != null) {
+                    try { bmp.recycle(); } catch (Throwable ignored) {}
+                }
+                try { mmr.release(); } catch (Throwable ignored) {}
             }
         }
 
@@ -2698,10 +3343,178 @@ public class MainActivity extends BridgeActivity {
         public void setSystemBarTheme(final boolean isLight) {
             runOnUiThread(() -> applySystemBarTheme(isLight));
         }
+
+        @JavascriptInterface
+        public boolean saveNativeLibraryJson(String json) {
+            if (json == null) return false;
+            synchronized (libraryFileLock) {
+                try {
+                    File target = new File(getFilesDir(), "aurasub_library.json");
+                    File tmp = new File(getFilesDir(), "aurasub_library.json.tmp");
+                    try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                        fos.write(json.getBytes(StandardCharsets.UTF_8));
+                        fos.getFD().sync();
+                    }
+                    if (!tmp.renameTo(target)) {
+                        try (FileOutputStream fos2 = new FileOutputStream(target)) {
+                            fos2.write(json.getBytes(StandardCharsets.UTF_8));
+                        }
+                        tmp.delete();
+                    }
+                    return true;
+                } catch (Throwable ignored) {
+                    return false;
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public String loadNativeLibraryJson() {
+            synchronized (libraryFileLock) {
+                File target = new File(getFilesDir(), "aurasub_library.json");
+                if (!target.exists() || !target.isFile()) return "";
+                try (FileInputStream fis = new FileInputStream(target);
+                     ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[16384];
+                    int read;
+                    while ((read = fis.read(buf)) != -1) {
+                        baos.write(buf, 0, read);
+                    }
+                    return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+                } catch (Throwable ignored) {
+                    return "";
+                }
+            }
+        }
+    }
+}
+`;
+
+const playbackServiceJava = `package app.aurasub.hiresplayer;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+
+public class AuraPlaybackService extends Service {
+    private static final String CHANNEL_ID = "aurasub_playback_channel";
+    private static final int NOTIFICATION_ID = 2026;
+    private PowerManager.WakeLock wakeLock = null;
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL_ID,
+                    "AURA Hi RES Müzik Çalar",
+                    NotificationManager.IMPORTANCE_LOW
+            );
+            ch.setShowBadge(false);
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) nm.createNotificationChannel(ch);
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        boolean isPlaying = intent != null && intent.getBooleanExtra("isPlaying", true);
+        String title = intent != null && intent.getStringExtra("title") != null
+                ? intent.getStringExtra("title") : "AURA Hi RES Müzik Çalar";
+        String artist = intent != null && intent.getStringExtra("artist") != null
+                ? intent.getStringExtra("artist") : "Hi-Res Audio";
+
+        try {
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int piFlags = Build.VERSION.SDK_INT >= 23
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(this, 0, openIntent, piFlags);
+
+            Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, CHANNEL_ID)
+                    : new Notification.Builder(this);
+            nb.setSmallIcon(getApplicationInfo().icon)
+                    .setContentTitle(title)
+                    .setContentText(artist)
+                    .setOngoing(isPlaying)
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(pi);
+
+            if (isPlaying) {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(NOTIFICATION_ID, nb.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                } else {
+                    startForeground(NOTIFICATION_ID, nb.build());
+                }
+                acquireWakeLock();
+            } else {
+                releaseWakeLock();
+                if (Build.VERSION.SDK_INT >= 24) {
+                    stopForeground(STOP_FOREGROUND_DETACH);
+                } else {
+                    stopForeground(false);
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        return START_NOT_STICKY;
+    }
+
+    private void acquireWakeLock() {
+        try {
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AuraSub:ServiceAudioLock");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                wakeLock.acquire(4 * 60 * 60 * 1000L);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        releaseWakeLock();
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
+    public void onDestroy() {
+        releaseWakeLock();
+        super.onDestroy();
     }
 }
 `;
 
 const javaFilePath = path.join(javaDir, 'MainActivity.java');
 fs.writeFileSync(javaFilePath, mainActivityJava, 'utf8');
-console.log('Successfully generated native MainActivity.java with Direct AudioTrack & Bluetooth/USB DAC support at:', javaFilePath);
+const serviceFilePath = path.join(javaDir, 'AuraPlaybackService.java');
+fs.writeFileSync(serviceFilePath, playbackServiceJava, 'utf8');
+console.log('Successfully generated native MainActivity.java & AuraPlaybackService.java at:', javaDir);

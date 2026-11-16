@@ -34,8 +34,10 @@ import { MusicDatabase } from './utils/musicDatabase';
 import { parseLrcLyrics } from './utils/lyricsParser';
 import { NativeBridge } from './utils/nativeBridge';
 import { isUsableCoverUrl, searchOnlineMetadata } from './utils/metadataFetcher';
+import { useLanguage } from './i18n/LanguageContext';
 
 export default function App() {
+  const { t } = useLanguage();
   const [tracks, setTracks] = useState<AudioTrack[]>(DEFAULT_DEMO_TRACKS);
   const [currentTrack, setCurrentTrack] = useState<AudioTrack | null>(DEFAULT_DEMO_TRACKS[0]);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -112,6 +114,19 @@ export default function App() {
   });
   const [isMobileTestOpen, setIsMobileTestOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [scannerInitialMode, setScannerInitialMode] = useState<'main' | 'folderPicker'>('main');
+  const [selectedMusicFolders, setSelectedMusicFolders] = useState<string[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('aurasub_selected_folders');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === 'string');
+        }
+      } catch {}
+    }
+    return [];
+  });
   const [isLyricsOpen, setIsLyricsOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('subwoofer');
@@ -187,6 +202,10 @@ export default function App() {
     setIsSettingsOpen(true);
   };
 
+  const userModifiedLibraryRef = React.useRef(false);
+  const tracksRef = React.useRef<AudioTrack[]>(tracks);
+  tracksRef.current = tracks;
+
   // Sync state with audioEngine & check offline / IndexedDB
   useEffect(() => {
     // 1. Initialize default track in audioEngine
@@ -195,14 +214,33 @@ export default function App() {
     // 2. Load saved offline music library from phone's IndexedDB + native backup
     MusicDatabase.loadSavedTracks().then((savedTracks) => {
       if (savedTracks.length > 0) {
-        const merged = [...savedTracks, ...DEFAULT_DEMO_TRACKS];
-        setSavedCount(savedTracks.length);
+        const keyFor = (t: AudioTrack) => (t.nativePath || t.id).toLowerCase();
+        const byKey = new Map<string, AudioTrack>();
+
+        // Preserve any tracks the user added while IndexedDB was initializing
+        const currentUserTracks = tracksRef.current.filter((t) => t.sourceType === 'file');
+        for (const t of currentUserTracks) {
+          byKey.set(keyFor(t), t);
+        }
+        for (const s of savedTracks) {
+          const k = keyFor(s);
+          if (!byKey.has(k)) {
+            byKey.set(k, s);
+          }
+        }
+
+        const recoveredFileTracks = Array.from(byKey.values());
+        const merged = [...recoveredFileTracks, ...DEFAULT_DEMO_TRACKS];
+        setSavedCount(recoveredFileTracks.length);
         setTracks(merged);
-        const lastId = MusicDatabase.getLastTrackId();
-        const resumedTrack =
-          (lastId ? merged.find((t) => t.id === lastId) : undefined) || savedTracks[0];
-        setCurrentTrack(resumedTrack);
-        audioEngine.setTrack(resumedTrack);
+
+        if (!userModifiedLibraryRef.current) {
+          const lastId = MusicDatabase.getLastTrackId();
+          const resumedTrack =
+            (lastId ? merged.find((t) => t.id === lastId) : undefined) || recoveredFileTracks[0];
+          setCurrentTrack(resumedTrack);
+          audioEngine.setTrack(resumedTrack);
+        }
       }
     });
 
@@ -214,24 +252,55 @@ export default function App() {
       }
     }
 
-    // 3. AudioEngine subscriber
+    // 3. AudioEngine subscriber (only clone config objects when configVersion changes)
+    let lastConfigVer = -1;
+    let lastIsPlaying = audioEngine.isPlaying;
+    let lastTime = -1;
+    let lastDur = -1;
+
     const unsubscribe = audioEngine.subscribe(() => {
-      setIsPlaying(audioEngine.isPlaying);
-      setCurrentTime(audioEngine.currentTime);
-      setDuration(audioEngine.duration || 250);
-      setVolume(audioEngine.volume);
-      setIsMuted(audioEngine.isMuted);
-      setPreAmpDb(audioEngine.preAmpGainDb);
-      setLimiterEnabled(audioEngine.limiterEnabled);
-      setSubConfig({ ...audioEngine.subConfig });
-      setDacConfig({ ...audioEngine.dacConfig });
-      setBluetoothConfig({ ...audioEngine.bluetoothConfig });
-      setTransitionConfig({ ...audioEngine.transitionConfig });
-      setEqBands([...audioEngine.eqBands]);
+      if (audioEngine.isPlaying !== lastIsPlaying) {
+        lastIsPlaying = audioEngine.isPlaying;
+        setIsPlaying(lastIsPlaying);
+      }
+      if (Math.abs(audioEngine.currentTime - lastTime) >= 0.04) {
+        lastTime = audioEngine.currentTime;
+        setCurrentTime(lastTime);
+      }
+      const nextDur = audioEngine.duration || 250;
+      if (Math.abs(nextDur - lastDur) >= 0.1) {
+        lastDur = nextDur;
+        setDuration(nextDur);
+      }
+
+      if (audioEngine.configVersion !== lastConfigVer) {
+        lastConfigVer = audioEngine.configVersion;
+        setVolume(audioEngine.volume);
+        setIsMuted(audioEngine.isMuted);
+        setPreAmpDb(audioEngine.preAmpGainDb);
+        setLimiterEnabled(audioEngine.limiterEnabled);
+        setSubConfig({ ...audioEngine.subConfig });
+        setDacConfig({ ...audioEngine.dacConfig });
+        setBluetoothConfig({ ...audioEngine.bluetoothConfig });
+        setTransitionConfig({ ...audioEngine.transitionConfig });
+        setEqBands([...audioEngine.eqBands]);
+      }
     });
+
+    // Flush library metadata snapshot if app moves to background
+    const handleBackgroundFlush = () => {
+      if (document.hidden) {
+        const fileTracks = tracksRef.current.filter((t) => t.sourceType === 'file');
+        if (fileTracks.length > 0) {
+          MusicDatabase.saveTracks(fileTracks);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleBackgroundFlush);
 
     return () => {
       unsubscribe();
+      document.removeEventListener('visibilitychange', handleBackgroundFlush);
     };
   }, []);
 
@@ -367,7 +436,7 @@ export default function App() {
       }
 
       if (latest.powerSaveOnComplete) {
-        setPowerSaveReason('Uyku Zamanlayıcısı Tamamlandı');
+        setPowerSaveReason(t.sleepCompletedReason);
         setIsPowerSavingMode(true);
       }
 
@@ -613,19 +682,52 @@ export default function App() {
       newTracks.push(track);
     }
     if (newTracks.length > 0) {
-      setTracks((prev) => [...newTracks, ...prev]);
-      setSavedCount((c) => c + newTracks.length);
+      userModifiedLibraryRef.current = true;
+      const keyFor = (t: AudioTrack) => (t.nativePath || t.id).toLowerCase();
+      const currentTracks = tracksRef.current;
+      const byKey = new Map<string, AudioTrack>();
+      const nextList: AudioTrack[] = [];
+
+      for (const nt of newTracks) {
+        const k = keyFor(nt);
+        if (!byKey.has(k)) {
+          byKey.set(k, nt);
+          nextList.push(nt);
+        }
+      }
+      for (const existing of currentTracks) {
+        const k = keyFor(existing);
+        if (!byKey.has(k)) {
+          byKey.set(k, existing);
+          nextList.push(existing);
+        }
+      }
+
+      setTracks(nextList);
+      setSavedCount(nextList.filter((t) => t.sourceType === 'file').length);
       await MusicDatabase.saveTracks(newTracks);
       handleSelectTrack(newTracks[0]);
     }
   };
 
-  const handleTracksScanned = async (scannedTracks: AudioTrack[]) => {
+  const handleTracksScanned = async (
+    scannedTracks: AudioTrack[],
+    options?: { replaceExisting?: boolean; selectedFolders?: string[] }
+  ) => {
+    if (options?.selectedFolders) {
+      setSelectedMusicFolders(options.selectedFolders);
+      try {
+        localStorage.setItem('aurasub_selected_folders', JSON.stringify(options.selectedFolders));
+      } catch {}
+    }
+
     if (scannedTracks.length === 0) return;
 
+    userModifiedLibraryRef.current = true;
+    const currentTracks = tracksRef.current;
     const keyFor = (t: AudioTrack) => (t.nativePath || t.contentUri || t.id).toLowerCase();
     const mergedMap = new Map<string, AudioTrack>();
-    for (const existing of tracks) {
+    for (const existing of currentTracks) {
       mergedMap.set(keyFor(existing), existing);
     }
 
@@ -642,6 +744,7 @@ export default function App() {
         nextList.push({
           ...prevTrack,
           ...incoming,
+          file: incoming.file || prevTrack.file,
           coverUrl: incoming.coverUrl || prevTrack.coverUrl,
           lyrics: incoming.lyrics || prevTrack.lyrics,
           syncedLyrics:
@@ -657,22 +760,33 @@ export default function App() {
       }
     }
 
-    for (const existing of tracks) {
-      const k = keyFor(existing);
-      if (!seenKeys.has(k)) {
-        seenKeys.add(k);
-        nextList.push(existing);
+    if (!options?.replaceExisting) {
+      for (const existing of currentTracks) {
+        const k = keyFor(existing);
+        if (!seenKeys.has(k)) {
+          seenKeys.add(k);
+          nextList.push(existing);
+        }
       }
     }
 
     setTracks(nextList);
     const fileTracks = nextList.filter((t) => t.sourceType === 'file');
     setSavedCount(fileTracks.length);
+
+    if (options?.replaceExisting) {
+      await MusicDatabase.clearAll();
+    }
     await MusicDatabase.saveTracks(fileTracks.length > 0 ? fileTracks : scannedTracks);
     handleSelectTrack(nextList[0] || scannedTracks[0]);
   };
 
   const handleClearLibrary = async () => {
+    userModifiedLibraryRef.current = true;
+    setSelectedMusicFolders([]);
+    try {
+      localStorage.removeItem('aurasub_selected_folders');
+    } catch {}
     await MusicDatabase.clearAll();
     setSavedCount(0);
     setTracks(DEFAULT_DEMO_TRACKS);
@@ -680,11 +794,12 @@ export default function App() {
   };
 
   const handleRemoveTrack = async (trackId: string) => {
+    userModifiedLibraryRef.current = true;
     await MusicDatabase.removeTrack(trackId);
-    setSavedCount((c) => Math.max(0, c - 1));
-    setTracks((prev) => prev.filter((t) => t.id !== trackId));
-    if (currentTrack?.id === trackId && tracks.length > 1) {
-      const remaining = tracks.filter((t) => t.id !== trackId);
+    const remaining = tracksRef.current.filter((t) => t.id !== trackId);
+    setTracks(remaining);
+    setSavedCount(remaining.filter((t) => t.sourceType === 'file').length);
+    if (currentTrack?.id === trackId && remaining.length > 0) {
       handleSelectTrack(remaining[0]);
     }
   };
@@ -868,14 +983,14 @@ export default function App() {
               <aside className="hidden lg:flex lg:col-span-5 flex-col gap-4 w-full">
                 <div className="flex flex-col gap-1.5">
                   <span className="label-industrial text-[10px] text-[#f2efeb]/60 tracking-wider px-1">
-                    Stereo Analog VU Metre
+                    {t.stereoVuMeters}
                   </span>
                   <AnalogVuMeters isPowerSaving={isPowerSavingMode} />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
                   <span className="label-industrial text-[10px] text-[#f2efeb]/60 tracking-wider px-1">
-                    60 FPS FFT Spektrum ve Crossover
+                    {t.fftSpectrumTitle}
                   </span>
                   <SpectrumVisualizer
                     cutoffHz={subConfig.cutoffHz}
@@ -897,7 +1012,15 @@ export default function App() {
             onSelectTrack={handleSelectTrack}
             onRemoveTrack={handleRemoveTrack}
             onAddFiles={handleAddFiles}
-            onOpenScanner={() => setIsScannerOpen(true)}
+            onOpenScanner={() => {
+              setScannerInitialMode('main');
+              setIsScannerOpen(true);
+            }}
+            onOpenFolderPicker={() => {
+              setScannerInitialMode('folderPicker');
+              setIsScannerOpen(true);
+            }}
+            selectedFolders={selectedMusicFolders}
             onShufflePlayAll={handleShufflePlaySubset}
           />
         )}
@@ -921,7 +1044,10 @@ export default function App() {
         activeView={activeView}
         onSelectView={handleSelectView}
         onOpenAudioSettings={(tab) => handleOpenSettingsWithTab(tab)}
-        onOpenScanner={() => setIsScannerOpen(true)}
+        onOpenScanner={() => {
+          setScannerInitialMode('main');
+          setIsScannerOpen(true);
+        }}
       />
 
       {/* Unified Settings Modal */}
@@ -992,6 +1118,8 @@ export default function App() {
         onClearLibrary={handleClearLibrary}
         savedTrackCount={savedCount}
         existingTracks={tracks}
+        selectedFolders={selectedMusicFolders}
+        initialMode={scannerInitialMode}
         onUpdateTracks={(updated) => {
           setTracks(updated);
           MusicDatabase.saveTracks(updated);
