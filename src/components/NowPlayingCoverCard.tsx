@@ -48,6 +48,8 @@ export interface NowPlayingCoverCardProps {
   cutoffHz?: number;
   subwooferEnabled?: boolean;
   isPowerSaving?: boolean;
+  dacBitDepth?: string;
+  nativePcmBits?: number;
 }
 
 export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
@@ -72,6 +74,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   cutoffHz = 80,
   subwooferEnabled = true,
   isPowerSaving = false,
+  dacBitDepth = '24',
+  nativePcmBits,
 }) => {
   const { t } = useLanguage();
   const [viewMode, setViewMode] = useState<'cover' | 'lyrics' | 'analyzer'>('cover');
@@ -190,6 +194,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
     ? `${currentTrack.bitrateKbps} kbps`
     : '1045 kbps';
   const formatCodecText = currentTrack?.format || 'FLAC';
+  const effectivePcmBits = nativePcmBits || dacBitDepth || currentTrack?.bitDepth || '24';
 
   const hasRenderableCover =
     !!currentTrack?.coverUrl &&
@@ -647,6 +652,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
         title="DAC ve Ses Çıkışı Ayarları"
       >
         <span>{formatRateText}</span>
+        <span aria-hidden="true">·</span>
+        <span className="text-cyan-300 font-semibold">{effectivePcmBits}-Bit PCM</span>
         <span aria-hidden="true">·</span>
         <span>{formatBitrateText}</span>
         <span aria-hidden="true">·</span>

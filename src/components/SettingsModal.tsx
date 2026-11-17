@@ -38,18 +38,24 @@ import {
   Sun,
   Globe,
   Search,
+  AlertTriangle,
+  Bluetooth,
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES } from '../i18n/translations';
 import {
   AppTheme,
+  AudioOutputDriver,
   AudioTrack,
   BluetoothCodec,
   BluetoothCodecConfig,
   ColorMode,
   DacConfig,
   EqualizerBand,
+  Pipeline64Mode,
   PlaybackTransitionConfig,
+  SampleFormatMode,
+  SampleRateMode,
   SleepTimerConfig,
   SubwooferConfig,
   TargetSampleRate,
@@ -258,7 +264,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen && activeTab === 'hardware') {
+    if (isOpen && (activeTab === 'hardware' || activeTab === 'output')) {
       refreshHardwareAndPermissions();
     }
   }, [isOpen, activeTab, hardwareSampleRate]);
@@ -322,7 +328,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       NativeBridge.showPlaybackNotification(
         'AURA Hi RES Bildirim Testi',
         'Hi-Res Ses Motoru Hazır',
-        `${hardwareInfo?.nativeSampleRateHz || hardwareSampleRate} Hz · 24-Bit`,
+        `${hardwareInfo?.nativeSampleRateHz || hardwareSampleRate} Hz · ${dacConfig.bitDepth}-Bit PCM`,
         true
       );
       setHwStatusMessage('Bildirim izni verildi ve durum çubuğuna test bildirimi gönderildi.');
@@ -378,6 +384,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { rate: 48000, label: '48.0 kHz', sublabel: 'Stüdyo Prodüksiyon', badge: 'Standart' },
     { rate: 88200, label: '88.2 kHz', sublabel: '2x CD Katı Hi-Res', badge: '2x CD' },
     { rate: 96000, label: '96.0 kHz', sublabel: 'Stüdyo Master Hi-Res', badge: 'Hi-Res' },
+    { rate: 176400, label: '176.4 kHz', sublabel: '4x CD Katı Ultra Master', badge: '4x CD' },
     { rate: 192000, label: '192.0 kHz', sublabel: 'Odyofil Ultra Master', badge: 'Ultra' },
     { rate: 384000, label: '384.0 kHz', sublabel: 'DXD Stüdyo Master', badge: 'DXD' },
     { rate: 748000, label: '748.0 kHz', sublabel: 'Ultra DAC DSD Rekonstrüksiyon', badge: 'DSD' },
@@ -892,143 +899,431 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* ========================================================= */}
-          {/* 3. TÜM SES ÇIKIŞLARI (BLUETOOTH, DAC, USB DAC, ROUTING) */}
+          {/* 3. TÜM SES ÇIKIŞLARI (PRO OUTPUT: SÜRÜCÜ, FORMAT, 64-BIT) */}
           {/* ========================================================= */}
-          {activeTab === 'output' && (
-            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
-              {/* Audio Output Routing Selector */}
-              <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-3">
-                <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
-                  <Radio className="w-4 h-4 text-cyan-400" />
-                  Aktif Ses Çıkışı Yönlendirme
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {[
-                    { id: 'speaker', label: 'Dahili Hoparlör', icon: Speaker, desc: 'Stereo Mobil Çıkış' },
-                    { id: 'headphones', label: '3.5mm Kulaklık', icon: Headphones, desc: 'Analog Hi-Fi Jack' },
-                    { id: 'bluetooth', label: 'Bluetooth Hi-Res', icon: Radio, desc: 'LDAC / LHDC / aptX' },
-                    { id: 'usbdac', label: 'USB OTG DAC', icon: Usb, desc: '384k/32-Bit Direct' },
-                  ].map((route) => {
-                    const isSelected = audioRouting === route.id;
-                    const Icon = route.icon;
-                    return (
-                      <button
-                        key={route.id}
-                        onClick={() => {
-                          setAudioRouting(route.id as any);
-                          NativeBridge.nativeSetRoutingPreference(route.id as any, dacConfig.hardwareBypassEnabled);
-                          if (route.id === 'usbdac') {
-                            onToggleUsbDacMode(true);
-                          }
-                        }}
-                        className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1.5 ${
-                          isSelected
-                            ? 'bg-neutral-900 border-cyan-400 text-cyan-400 shadow-md ring-1 ring-cyan-400/40'
-                            : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:border-neutral-700'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <Icon className="w-4 h-4" />
-                          {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400" />}
-                        </div>
-                        <span className="text-xs font-bold text-neutral-100">{route.label}</span>
-                        <span className="text-[10px] text-neutral-400">{route.desc}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+          {activeTab === 'output' && (() => {
+            const nativeDirect = audioEngine.getNativeDirectStatus();
+            const currentDriver: AudioOutputDriver = dacConfig.outputDriver || 'audiotrack';
+            const currentRateMode: SampleRateMode = dacConfig.sampleRateMode || 'follow';
+            const currentFormatMode: SampleFormatMode = dacConfig.sampleFormatMode || 'auto';
+            const currentPipeline64: Pipeline64Mode = dacConfig.pipeline64Bit || 'enabled';
 
-              {/* Hardware Direct DAC Bypass */}
-              <div className="bg-[#17171a] p-4 rounded-xl border border-emerald-500/30 flex items-center justify-between gap-4">
-                <div>
-                  <h3 className="text-xs sm:text-sm font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4" />
-                    Donanım Mikseri Bypass (Direct DAC Mode)
-                  </h3>
-                  <p className="text-xs text-neutral-400 mt-0.5">
-                    Android ses mikserini (AudioFlinger 48kHz kısıtlaması) baypas ederek bit-perfect saf ses aktarır.
-                  </p>
-                </div>
-                <button
-                  onClick={() => onToggleHardwareBypass(!dacConfig.hardwareBypassEnabled)}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                    dacConfig.hardwareBypassEnabled
-                      ? 'bg-emerald-500 text-neutral-950 shadow-md shadow-emerald-500/20'
-                      : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
-                  }`}
-                >
-                  {dacConfig.hardwareBypassEnabled ? 'BYPASS: AKTİF' : 'BYPASS: KAPALI'}
-                </button>
-              </div>
+            const driverOptions: Array<{
+              id: AudioOutputDriver;
+              label: string;
+              badge: string;
+              desc: string;
+            }> = [
+              { id: 'aaudio', label: 'AAudio', badge: 'NDK C++', desc: 'Düşük gecikmeli modern NDK yolu' },
+              { id: 'audiotrack', label: 'AudioTrack', badge: 'Standart', desc: 'Yüksek uyumluluk & kararlılık' },
+              { id: 'hires', label: 'Hi-Res', badge: 'Direct', desc: 'Yüksek çözünürlüklü doğrudan hat' },
+              { id: 'opensles', label: 'OpenSL ES', badge: 'NDK SL', desc: 'Alternatif donanım NDK kuyruğu' },
+            ];
 
-              {/* Bluetooth Codecs */}
-              <div className="flex flex-col gap-2.5">
-                <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                  Bluetooth Hi-Res Kodek Seçimi
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {bluetoothCodecs.map((codec) => {
-                    const isSelected = bluetoothConfig.codec === codec.id;
-                    return (
-                      <button
-                        key={codec.id}
-                        onClick={() => onSelectBluetoothCodec(codec.id)}
-                        className={`p-3 rounded-xl border text-left transition-all ${
-                          isSelected
-                            ? 'bg-neutral-900 border-blue-400 text-blue-400 font-bold shadow-md ring-1 ring-blue-400/40'
-                            : 'bg-[#17171a] border-neutral-800 text-neutral-400 hover:border-neutral-700'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-neutral-100">{codec.name}</span>
-                          {isSelected && <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />}
-                        </div>
-                        <div className="text-[10px] text-neutral-400 mt-1">{codec.rate}</div>
-                        <div className="text-[10px] text-cyan-400 font-mono mt-0.5">{codec.bitrate}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+            const rateModeOptions: Array<{ id: SampleRateMode; label: string }> = [
+              { id: 'follow', label: 'Parçayı Takip Et' },
+              { id: 'codec', label: 'Codec' },
+              { id: 'auto', label: 'Otomatik' },
+            ];
 
-              {/* DAC Resolution: Bit Depth & Sample Rates */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Bit Depth */}
-                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-2.5">
-                  <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                    DAC Kuantalama Derinliği (Bit Depth)
-                  </span>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['16', '24', '32'] as const).map((bits) => (
-                      <button
-                        key={bits}
-                        onClick={() => onDacConfigChange({ bitDepth: bits })}
-                        className={`py-2 px-1 rounded-lg border text-center transition-all ${
-                          dacConfig.bitDepth === bits
-                            ? 'bg-amber-400 text-neutral-950 border-amber-400 font-bold shadow-sm'
-                            : 'bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-white'
-                        }`}
-                      >
-                        <div className="text-xs font-bold font-mono">{bits}-Bit</div>
-                        <div className="text-[9px] opacity-75 mt-0.5">
-                          {bits === '16' ? 'CD' : bits === '24' ? 'Master' : 'Float'}
-                        </div>
-                      </button>
-                    ))}
+            const formatModeOptions: Array<{ id: SampleFormatMode; label: string }> = [
+              { id: 'codec', label: 'Codec' },
+              { id: 'auto', label: 'Otomatik' },
+              { id: '16', label: '16 bit' },
+              { id: '24', label: '24 bit' },
+              { id: '32', label: '32 bit' },
+              { id: 'float32', label: 'Float32' },
+              { id: '32_8_24', label: '32 (8.24) bit' },
+            ];
+
+            const pipeline64Options: Array<{ id: Pipeline64Mode; label: string }> = [
+              { id: 'auto', label: 'Otomatik' },
+              { id: 'enabled', label: 'Etkinleştir' },
+              { id: 'disabled', label: 'Devre dışı bırak' },
+            ];
+
+            const bt = hardwareInfo?.activeBluetooth;
+            const usb = hardwareInfo?.activeUsbDac;
+            const driverDisplayName =
+              nativeDirect?.activeDriver ||
+              (currentDriver === 'aaudio'
+                ? 'AAudio'
+                : currentDriver === 'opensles'
+                  ? 'OpenSL ES'
+                  : currentDriver === 'hires'
+                    ? 'Hi-Res Direct'
+                    : 'AudioTrack');
+
+            const deviceDisplayLine = bt?.connected
+              ? `Bluetooth · ${bt.deviceName} ${bt.codecName} ${bt.bitsPerSample || 24} Bit ${Math.round((bt.sampleRateHz || 48000) / 1000)} kHz`
+              : usb?.connected
+                ? `USB DAC · ${usb.deviceName}`
+                : nativeDirect?.activeDeviceName ||
+                  hardwareInfo?.outputDevices?.[0]?.name ||
+                  (audioRouting === 'headphones'
+                    ? '3.5mm / Kablolu Kulaklık'
+                    : audioRouting === 'usbdac'
+                      ? 'USB OTG DAC'
+                      : audioRouting === 'bluetooth'
+                        ? 'Bluetooth Ses Çıkışı'
+                        : 'Dahili Hoparlör');
+
+            const selectedFmtLabel =
+              nativeDirect?.selectedFormatLabel ||
+              formatModeOptions.find((f) => f.id === currentFormatMode)?.label ||
+              'Otomatik';
+
+            const usedFmtLabel =
+              nativeDirect?.usedFormatLabel ||
+              `${dacConfig.bitDepth} bit · ${
+                dacConfig.targetSampleRate === 44100
+                  ? '44.1 kHz'
+                  : dacConfig.targetSampleRate === 88200
+                    ? '88.2 kHz'
+                    : dacConfig.targetSampleRate === 176400
+                      ? '176.4 kHz'
+                      : `${(dacConfig.targetSampleRate / 1000).toFixed(1)} kHz`
+              }`;
+
+            const outputFmtLabel =
+              nativeDirect?.outputFormatLabel ||
+              nativeDirect?.pcmEncodingLabel ||
+              usedFmtLabel;
+
+            const isPipeline64On =
+              nativeDirect?.active
+                ? nativeDirect.pipeline64Active !== false
+                : currentPipeline64 !== 'disabled';
+
+            return (
+              <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+                {/* 1. ÇIKIŞ SÜRÜCÜSÜ (AAudio / AudioTrack / Hi-Res / OpenSL ES) */}
+                <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-blue-500/30 flex flex-col gap-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                        <Cpu className="w-4 h-4 text-blue-400" />
+                        Çıkış Sürücüsü
+                      </h3>
+                      <p className="text-[11px] text-neutral-400 mt-0.5">
+                        Android ses motoru sürücü mimarisi (Sorun durumunda otomatik güvenli yedeğe düşer)
+                      </p>
+                    </div>
+                    <span className="text-[10px] font-mono px-2.5 py-1 rounded-lg bg-blue-500/15 text-blue-300 border border-blue-500/30 font-bold">
+                      {driverDisplayName}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {driverOptions.map((drv) => {
+                      const isSelected = currentDriver === drv.id;
+                      return (
+                        <button
+                          key={drv.id}
+                          onClick={() => onDacConfigChange({ outputDriver: drv.id })}
+                          className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1 ${
+                            isSelected
+                              ? 'bg-blue-500 text-white border-blue-400 shadow-md shadow-blue-500/20'
+                              : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-neutral-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-bold">{drv.label}</span>
+                            <span
+                              className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                                isSelected
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-neutral-900 text-neutral-400 border border-neutral-800'
+                              }`}
+                            >
+                              {drv.badge}
+                            </span>
+                          </div>
+                          <span className={`text-[10px] leading-tight ${isSelected ? 'text-blue-50' : 'text-neutral-500'}`}>
+                            {drv.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Live Hardware / Driver Readout (Poweramp-style status rows) */}
+                  <div className="bg-neutral-950/90 rounded-xl border border-neutral-800/90 p-3.5 flex flex-col gap-2 text-xs">
+                    <div className="flex items-start gap-2.5">
+                      <Bluetooth className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                      <div className="flex flex-col">
+                        <span className="text-[11px] text-neutral-400">Çıkış Cihazı</span>
+                        <span className="text-xs font-semibold text-neutral-100">{deviceDisplayLine}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5 pt-2 border-t border-neutral-800/70">
+                      <Radio className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+                      <div className="flex flex-col">
+                        <span className="text-[11px] text-neutral-400">Aktif Sürücü</span>
+                        <span className="text-xs font-semibold text-cyan-300">{driverDisplayName}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5 pt-2 border-t border-neutral-800/70">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <div className="flex flex-col">
+                        <span className="text-[11px] text-neutral-400">Kullanılan</span>
+                        <span className="text-xs font-mono font-semibold text-emerald-400">
+                          {nativeDirect?.active ? `Etkin (${outputFmtLabel})` : `Hazır (${outputFmtLabel})`}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                {/* USB DAC Mode Toggle */}
-                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col justify-between">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
-                      <Usb className="w-4 h-4 text-emerald-400" />
-                      USB OTG DAC Sürücüsü (UAC 2.0)
+                {/* 2. ÖRNEKLEME HIZI (Parçayı Takip Et / Codec / Otomatik + 44.1 - 748 kHz) */}
+                <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider">
+                      Örnekleme Hızı
+                    </h3>
+                    <p className="text-[11px] text-neutral-400 mt-0.5">
+                      Ses çıkışı için kullanılacak örnekleme hızı modu veya sabit Hz değeri.
+                    </p>
+                  </div>
+
+                  {/* Mode Pills */}
+                  <div className="grid grid-cols-3 gap-2">
+                    {rateModeOptions.map((m) => {
+                      const isSelected = currentRateMode === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          onClick={() => onDacConfigChange({ sampleRateMode: m.id })}
+                          className={`py-2 px-2.5 rounded-xl border text-xs font-bold transition-all ${
+                            isSelected
+                              ? 'bg-blue-500 text-white border-blue-400 shadow-sm'
+                              : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-neutral-700'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Fixed Sample Rates Grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                    {sampleRates.map((s) => {
+                      const isSelected = currentRateMode === 'fixed' && dacConfig.targetSampleRate === s.rate;
+                      return (
+                        <button
+                          key={s.rate}
+                          onClick={() =>
+                            onDacConfigChange({
+                              sampleRateMode: 'fixed',
+                              targetSampleRate: s.rate,
+                            })
+                          }
+                          className={`p-2.5 rounded-xl border text-left transition-all ${
+                            isSelected
+                              ? 'bg-blue-500/20 border-blue-400 text-blue-300 font-bold shadow-md ring-1 ring-blue-400/40'
+                              : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                          }`}
+                        >
+                          <div className="flex justify-between items-center">
+                            <span className="text-xs font-bold font-mono text-neutral-100">{s.label}</span>
+                            <span className="text-[9px] px-1 py-0.2 rounded bg-neutral-900 text-neutral-400 border border-neutral-800">
+                              {s.badge}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-neutral-500 mt-1">{s.sublabel}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. ÖRNEKLEME BİÇİMİ (Codec / Otomatik / 16 / 24 / 32 / Float32 / 32 (8.24)) */}
+                <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-3.5">
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider">
+                      Örnekleme Biçimi
+                    </h3>
+                    <p className="text-[11px] text-neutral-400 mt-0.5">
+                      Çıkış için kullanılan PCM örnekleme biçimi ve bit çözünürlüğü.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {formatModeOptions.map((fmt) => {
+                      const isSelected = currentFormatMode === fmt.id;
+                      return (
+                        <button
+                          key={fmt.id}
+                          onClick={() => onDacConfigChange({ sampleFormatMode: fmt.id })}
+                          className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
+                            isSelected
+                              ? 'bg-blue-500 text-white border-blue-400 shadow-md shadow-blue-500/20'
+                              : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-neutral-700'
+                          }`}
+                        >
+                          {fmt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Seçilen / Kullanılan / Çıkış summary */}
+                  <div className="bg-neutral-950/90 rounded-xl border border-neutral-800 p-3 flex flex-col gap-1 text-xs font-mono">
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">Seçilen:</span>
+                      <span className="text-neutral-100 font-bold">{selectedFmtLabel}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">Kullanılan:</span>
+                      <span className="text-cyan-400 font-bold">{usedFmtLabel}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">Çıkış:</span>
+                      <span className="text-emerald-400 font-bold">{outputFmtLabel}</span>
+                    </div>
+                  </div>
+
+                  {/* Dolby Warning */}
+                  <div className="flex items-start gap-2.5 bg-amber-500/10 border border-amber-500/25 rounded-xl p-3 text-[11px] text-amber-200/90 leading-relaxed">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      Dolby Atmos gibi genel sistem ses efektleri, standart tanımlı sesi (48 kHz / 16 bit) zorlayabilir.
                     </span>
+                  </div>
+                </div>
+
+                {/* 4. 64 BİT SES İŞLEME HATTI */}
+                <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-emerald-500/30 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider">
+                        64 Bit Ses İşleme Hattı
+                      </h3>
+                      <p className="text-[11px] text-neutral-400 mt-0.5">
+                        Kod çözücüden çıkışa kadar 64 bit kayan noktalı (double) DSP işleme hattını etkinleştirir.
+                      </p>
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono px-2.5 py-1 rounded-lg font-bold border ${
+                        isPipeline64On
+                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                          : 'bg-neutral-900 text-neutral-400 border-neutral-800'
+                      }`}
+                    >
+                      {isPipeline64On ? '64-BIT ETKİN' : '32-BIT FLOAT'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {pipeline64Options.map((opt) => {
+                      const isSelected = currentPipeline64 === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          onClick={() => onDacConfigChange({ pipeline64Bit: opt.id })}
+                          className={`py-2.5 px-2 rounded-xl border text-xs font-bold transition-all ${
+                            isSelected
+                              ? 'bg-blue-500 text-white border-blue-400 shadow-md shadow-blue-500/20'
+                              : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-neutral-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs text-neutral-300">
+                    <span className="px-1.5 py-0.5 rounded border border-neutral-700 bg-neutral-900 text-[10px] font-mono font-bold text-emerald-400">
+                      64 BIT
+                    </span>
+                    <span className="font-semibold">
+                      {isPipeline64On ? 'Etkin (IEEE 754 Double Precision DSP)' : 'Devre dışı (32-Bit Float DSP)'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Audio Output Routing Selector */}
+                <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
+                    <Radio className="w-4 h-4 text-cyan-400" />
+                    Aktif Ses Çıkışı Yönlendirme
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {[
+                      { id: 'speaker', label: 'Dahili Hoparlör', icon: Speaker, desc: 'Stereo Mobil Çıkış' },
+                      { id: 'headphones', label: '3.5mm Kulaklık', icon: Headphones, desc: 'Analog Hi-Fi Jack' },
+                      { id: 'bluetooth', label: 'Bluetooth Hi-Res', icon: Radio, desc: 'LDAC / LHDC / aptX' },
+                      { id: 'usbdac', label: 'USB OTG DAC', icon: Usb, desc: '384k/32-Bit Direct' },
+                    ].map((route) => {
+                      const isSelected = audioRouting === route.id;
+                      const Icon = route.icon;
+                      return (
+                        <button
+                          key={route.id}
+                          onClick={() => {
+                            setAudioRouting(route.id as any);
+                            NativeBridge.nativeSetRoutingPreference(route.id as any, dacConfig.hardwareBypassEnabled);
+                            if (route.id === 'usbdac') {
+                              onToggleUsbDacMode(true);
+                            }
+                          }}
+                          className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1.5 ${
+                            isSelected
+                              ? 'bg-neutral-900 border-cyan-400 text-cyan-400 shadow-md ring-1 ring-cyan-400/40'
+                              : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <Icon className="w-4 h-4" />
+                            {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400" />}
+                          </div>
+                          <span className="text-xs font-bold text-neutral-100">{route.label}</span>
+                          <span className="text-[10px] text-neutral-400">{route.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Hardware Direct DAC Bypass & USB DAC Mode Toggle */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-[#17171a] p-4 rounded-xl border border-emerald-500/30 flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4" />
+                        Donanım Bypass (Direct DAC)
+                      </h3>
+                      <p className="text-[10px] text-neutral-400 mt-1">
+                        Android ses mikseri kısıtlamalarını mümkün olduğunda atlayarak saf PCM akışı sunar.
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => onToggleHardwareBypass(!dacConfig.hardwareBypassEnabled)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 ${
+                        dacConfig.hardwareBypassEnabled
+                          ? 'bg-emerald-500 text-neutral-950 shadow-md shadow-emerald-500/20'
+                          : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                      }`}
+                    >
+                      {dacConfig.hardwareBypassEnabled ? 'AKTİF' : 'KAPALI'}
+                    </button>
+                  </div>
+
+                  <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex items-center justify-between gap-4">
+                    <div>
+                      <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
+                        <Usb className="w-4 h-4 text-emerald-400" />
+                        USB OTG DAC Sürücüsü (UAC 2.0)
+                      </span>
+                      <p className="text-[10px] text-neutral-400 mt-1">
+                        Harici Type-C kulaklık amfisi veya masaüstü DAC bağlandığında asenkron akış.
+                      </p>
+                    </div>
                     <button
                       onClick={() => onToggleUsbDacMode(!dacConfig.usbDacMode)}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 ${
                         dacConfig.usbDacMode
                           ? 'bg-emerald-500 text-neutral-950'
                           : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
@@ -1037,41 +1332,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {dacConfig.usbDacMode ? 'AKTİF' : 'KAPALI'}
                     </button>
                   </div>
-                  <p className="text-[10px] text-neutral-400 mt-2">
-                    Harici Type-C kulaklık amfisi veya masaüstü DAC bağlandığında asenkron bit-perfect akış.
-                  </p>
                 </div>
-              </div>
 
-              {/* Sample Rates (44.1 - 748 kHz) */}
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                  PCM Örnekleme Frekansı Rekonstrüksiyonu
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {sampleRates.map((s) => (
-                    <button
-                      key={s.rate}
-                      onClick={() => onDacConfigChange({ targetSampleRate: s.rate })}
-                      className={`p-2.5 rounded-xl border text-left transition-all ${
-                        dacConfig.targetSampleRate === s.rate
-                          ? 'bg-neutral-900 border-cyan-400 text-cyan-400 font-bold shadow-md'
-                          : 'bg-[#17171a] border-neutral-800 text-neutral-400 hover:border-neutral-700'
-                      }`}
-                    >
-                      <div className="flex justify-between items-center">
-                        <span className="text-xs font-bold font-mono">{s.label}</span>
-                        <span className="text-[9px] px-1 py-0.2 rounded bg-neutral-900 text-neutral-400 border border-neutral-800">
-                          {s.badge}
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-neutral-500 mt-1">{s.sublabel}</div>
-                    </button>
-                  ))}
+                {/* Bluetooth Codecs */}
+                <div className="flex flex-col gap-2.5">
+                  <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                    Bluetooth Hi-Res Kodek Profili
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {bluetoothCodecs.map((codec) => {
+                      const isSelected = bluetoothConfig.codec === codec.id;
+                      return (
+                        <button
+                          key={codec.id}
+                          onClick={() => onSelectBluetoothCodec(codec.id)}
+                          className={`p-3 rounded-xl border text-left transition-all ${
+                            isSelected
+                              ? 'bg-neutral-900 border-blue-400 text-blue-400 font-bold shadow-md ring-1 ring-blue-400/40'
+                              : 'bg-[#17171a] border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-neutral-100">{codec.name}</span>
+                            {isSelected && <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />}
+                          </div>
+                          <div className="text-[10px] text-neutral-400 mt-1">{codec.rate}</div>
+                          <div className="text-[10px] text-cyan-400 font-mono mt-0.5">{codec.bitrate}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* ========================================================= */}
           {/* 3B. TELEFON SES DONANIMI & İZİNLER PANELİ                */}
@@ -1173,7 +1467,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span className="text-amber-400">{bt.bitrateLabel}</span>
                           </div>
                           <p className="text-[10px] font-sans text-neutral-400 mt-1.5 pt-1.5 border-t border-neutral-800/80 leading-relaxed">
-                            Bluetooth kodeği Android sistem ayarlarından (LDAC / 96 kHz / 24-32 Bit) seçilir; AURA Hi RES Müzik Çalar dahili sesi 32-Bit Float AudioTrack hattıyla kayıpsız aktarır.
+                            Bluetooth kodeği Android sistem ayarlarından (LDAC / 96 kHz / 24-32 Bit) seçilir; AURA Hi RES Müzik Çalar dahili sesi 16 / 24 / 32-Bit PCM AudioTrack hattıyla kayıpsız aktarır.
                           </p>
                         </div>
                       ) : (
@@ -1222,8 +1516,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <span className="text-neutral-500">Aktif Çıkış Motoru:</span>
                           <span className="text-amber-400 font-bold">
                             {nativeDirect?.active
-                              ? `Native AudioTrack (${(nativeDirect.sampleRate / 1000).toFixed(1)}kHz / ${nativeDirect.pcmBits}-Bit${nativeDirect.pcmBits === 32 ? ' Float' : ''})`
-                              : 'WebAudio 32-Bit DSP'}
+                              ? `Native AudioTrack (${(nativeDirect.sampleRate / 1000).toFixed(1)}kHz / ${
+                                  nativeDirect.pcmEncodingLabel ||
+                                  `${nativeDirect.pcmBits}-Bit${nativeDirect.pcmBits === 32 ? ' Float' : ' PCM'}`
+                                })`
+                              : `WebAudio 32-Bit Float DSP (${dacConfig.bitDepth}-Bit)`}
                           </span>
                         </div>
                         <div className="flex justify-between">
@@ -1478,7 +1775,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </span>
                           ))
                         ) : (
-                          <span className="text-neutral-400">PCM 16/24-Bit</span>
+                          <span className="text-neutral-400">PCM 16 / 24 / 32-Bit</span>
                         )}
                       </div>
                     </div>

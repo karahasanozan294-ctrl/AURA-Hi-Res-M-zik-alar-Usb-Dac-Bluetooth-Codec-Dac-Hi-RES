@@ -114,6 +114,14 @@ export const UsbDacPanel: React.FC<UsbDacPanelProps> = ({
       useCase: '24-Bit stüdyo kayıtları & audiophile masterlar',
     },
     {
+      rate: 176400,
+      title: '176.4 kHz',
+      sublabel: '4x CD Katı Ultra Master',
+      bandwidth: '8.467 Mbps (24b)',
+      nyquist: '88.20 kHz Nyquist',
+      useCase: 'DSD64 PCM karşılığı ve 4x CD katı odyofil çıkış',
+    },
+    {
       rate: 192000,
       title: '192.0 kHz',
       sublabel: 'Ultra High-Resolution Master',

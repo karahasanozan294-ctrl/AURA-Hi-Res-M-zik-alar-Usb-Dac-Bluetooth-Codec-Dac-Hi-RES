@@ -178,12 +178,16 @@ class AudioEngine {
       hardwareBypassEnabled: true,
       usbDacMode: true,
       bitPerfectTransfer: true,
+      outputDriver: 'audiotrack',
+      sampleFormatMode: 'auto',
+      sampleRateMode: 'follow',
+      pipeline64Bit: 'enabled',
       selectedUsbDac: {
         id: 'usb-dac-reference',
         name: 'USB Audio Class 2.0 DAC (Direct Asynchronous)',
         vendorId: '0x20b1 (XMOS / ESS Sabre)',
         productId: '0x000a (Hi-Res Audio Engine)',
-        supportedRates: [44100, 48000, 88200, 96000, 192000, 384000, 748000],
+        supportedRates: [44100, 48000, 88200, 96000, 176400, 192000, 384000, 748000],
         supportedBits: ['16', '24', '32'],
         isConnected: true,
         isExclusiveDirect: true,
@@ -554,7 +558,11 @@ class AudioEngine {
     const dur = this.duration || this.currentTrack.duration || 0;
     const rawCover = this.currentTrack.coverUrl || '';
     const cover = rawCover.startsWith('data:image/svg') ? '' : rawCover;
-    const key = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.isPlaying}|${Math.round(dur)}|${cover.length}:${cover.slice(0, 48)}`;
+    const activeBits =
+      this.isNativeDirectPlaying && this.nativeDirectState?.pcmBits
+        ? String(this.nativeDirectState.pcmBits)
+        : this.dacConfig.bitDepth || this.currentTrack.bitDepth;
+    const key = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${activeBits}|${this.isPlaying}|${Math.round(dur)}|${cover.length}:${cover.slice(0, 48)}`;
     if (key === this.lastNotificationStateKey) {
       const now = Date.now();
       if (this.isPlaying && now - this.lastPositionSyncMs >= 1000) {
@@ -566,7 +574,7 @@ class AudioEngine {
     this.lastNotificationStateKey = key;
     this.lastPositionSyncMs = Date.now();
 
-    const spec = `${this.currentTrack.format} · ${this.currentTrack.bitDepth}-Bit · ${(
+    const spec = `${this.currentTrack.format} · ${activeBits}-Bit PCM · ${(
       this.currentTrack.sampleRate / 1000
     ).toFixed(1)} kHz`;
     NativeBridge.showPlaybackNotification(
@@ -807,6 +815,12 @@ class AudioEngine {
       dynamicThresholdDb: this.subConfig.dynamicThresholdDb,
       preAmpDb: this.preAmpGainDb,
       limiterEnabled: this.limiterEnabled,
+      targetBitDepth: Number(this.dacConfig.bitDepth) || 24,
+      outputDriver: this.dacConfig.outputDriver || 'audiotrack',
+      sampleFormatMode: this.dacConfig.sampleFormatMode || 'auto',
+      sampleRateMode: this.dacConfig.sampleRateMode || 'follow',
+      targetSampleRate: this.dacConfig.targetSampleRate,
+      pipeline64Bit: this.dacConfig.pipeline64Bit || 'enabled',
       eqGains: this.eqBands.map((b) => b.gain),
     });
   }
@@ -1564,19 +1578,51 @@ class AudioEngine {
 
   public setDacConfig(updates: Partial<DacConfig>) {
     this.dacConfig = { ...this.dacConfig, ...updates };
+
+    if (updates.sampleFormatMode !== undefined) {
+      if (updates.sampleFormatMode === '16') {
+        this.dacConfig.bitDepth = '16';
+      } else if (updates.sampleFormatMode === '32' || updates.sampleFormatMode === 'float32') {
+        this.dacConfig.bitDepth = '32';
+      } else {
+        this.dacConfig.bitDepth = '24';
+      }
+    } else if (updates.bitDepth !== undefined) {
+      this.dacConfig.sampleFormatMode = updates.bitDepth;
+    }
+
     if (this.dacConfig.targetSampleRate === 748000) {
       this.dacConfig.oversamplingFactor = 16;
     } else if (this.dacConfig.targetSampleRate === 384000) {
       this.dacConfig.oversamplingFactor = 8;
-    } else if (this.dacConfig.targetSampleRate === 192000) {
+    } else if (this.dacConfig.targetSampleRate === 192000 || this.dacConfig.targetSampleRate === 176400) {
       this.dacConfig.oversamplingFactor = 4;
     } else if (this.dacConfig.targetSampleRate === 96000 || this.dacConfig.targetSampleRate === 88200) {
       this.dacConfig.oversamplingFactor = 2;
     } else {
       this.dacConfig.oversamplingFactor = 1;
     }
+
     saveStoredConfig(STORAGE_KEYS.DAC, this.dacConfig);
     this.configVersion++;
+    this.syncNativeDspConfig();
+    if (
+      this.isNativeDirectPlaying &&
+      (updates.bitDepth ||
+        updates.outputDriver ||
+        updates.sampleFormatMode ||
+        updates.sampleRateMode ||
+        updates.targetSampleRate ||
+        updates.pipeline64Bit)
+    ) {
+      setTimeout(() => {
+        const st = NativeBridge.nativeGetPlaybackState();
+        if (st) {
+          this.nativeDirectState = st;
+          this.notify();
+        }
+      }, 120);
+    }
     this.notify();
   }
 

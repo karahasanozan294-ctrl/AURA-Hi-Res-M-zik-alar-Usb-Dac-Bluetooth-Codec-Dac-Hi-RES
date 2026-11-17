@@ -974,6 +974,12 @@ export default function App() {
                   cutoffHz={subConfig.cutoffHz}
                   subwooferEnabled={subConfig.enabled}
                   isPowerSaving={isPowerSavingMode}
+                  dacBitDepth={dacConfig.bitDepth}
+                  nativePcmBits={
+                    audioEngine.getNativeDirectStatus()?.active
+                      ? audioEngine.getNativeDirectStatus()?.pcmBits
+                      : undefined
+                  }
                 />
               </section>
 

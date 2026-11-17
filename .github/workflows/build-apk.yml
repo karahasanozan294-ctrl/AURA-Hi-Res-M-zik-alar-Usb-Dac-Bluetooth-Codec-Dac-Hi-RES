@@ -43,6 +43,20 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Ensure Android NDK & CMake (AAudio / OpenSL ES)
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
+          NDK_COUNT=$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | wc -l || echo 0)
+          CMAKE_COUNT=$(ls -d "$SDK_DIR"/cmake/* 2>/dev/null | wc -l || echo 0)
+          if [ "$NDK_COUNT" = "0" ] || [ "$CMAKE_COUNT" = "0" ]; then
+            SDKMGR=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || true)
+            if [ -n "$SDKMGR" ]; then
+              yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+              "$SDKMGR" --install "ndk;26.3.11579264" "cmake;3.22.1" || true
+            fi
+          fi
+
       - name: Apply AURA Hi RES Icons, Permissions & Native Android Bridge
         run: |
           for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do

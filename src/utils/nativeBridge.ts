@@ -63,6 +63,12 @@ export interface NativePlaybackState {
   sampleRate: number;
   channelCount: number;
   pcmBits: number;
+  pcmEncodingLabel?: string;
+  activeDriver?: string;
+  selectedFormatLabel?: string;
+  usedFormatLabel?: string;
+  outputFormatLabel?: string;
+  pipeline64Active?: boolean;
   activeDeviceName: string;
   activeDeviceType: string;
   isDirectBypassActive: boolean;
@@ -89,6 +95,12 @@ export interface NativeDspConfig {
   dynamicThresholdDb: number;
   preAmpDb: number;
   limiterEnabled: boolean;
+  targetBitDepth?: number;
+  outputDriver?: string;
+  sampleFormatMode?: string;
+  sampleRateMode?: string;
+  targetSampleRate?: number;
+  pipeline64Bit?: string;
   eqGains: number[];
 }
 

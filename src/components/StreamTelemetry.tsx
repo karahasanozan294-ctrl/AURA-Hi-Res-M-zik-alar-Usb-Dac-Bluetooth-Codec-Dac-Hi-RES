@@ -39,6 +39,22 @@ export const StreamTelemetry: React.FC<StreamTelemetryProps> = ({
     return `${rate} Hz`;
   };
 
+  const driverBadgeLabel =
+    dacConfig.outputDriver === 'aaudio'
+      ? 'AAudio'
+      : dacConfig.outputDriver === 'opensles'
+        ? 'OpenSL ES'
+        : dacConfig.outputDriver === 'hires'
+          ? 'Hi-Res'
+          : 'AudioTrack';
+
+  const formatBadgeLabel =
+    dacConfig.sampleFormatMode === 'float32'
+      ? 'Float32'
+      : dacConfig.sampleFormatMode === '32_8_24'
+        ? '32(8.24)'
+        : `${dacConfig.bitDepth}-Bit PCM`;
+
   return (
     <div className="w-full max-w-full overflow-hidden bg-neutral-900/90 border border-neutral-800 rounded-xl px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-y-1.5 gap-x-3 sm:gap-x-6 text-[10px] sm:text-xs font-mono-numbers">
       {/* Format & Source */}
@@ -64,14 +80,19 @@ export const StreamTelemetry: React.FC<StreamTelemetryProps> = ({
         <span className="text-emerald-400 font-medium hidden sm:inline">16.7M RENK</span>
       </div>
 
-      {/* DAC Output Engine (16/24/32-Bit / 44.1 - 384 kHz) */}
+      {/* DAC Output Engine */}
       <div className="flex items-center gap-2">
-        <span className="text-neutral-500 uppercase tracking-wider text-[10px]">DAC Çıkış</span>
+        <span className="text-neutral-500 uppercase tracking-wider text-[10px]">{driverBadgeLabel}</span>
         <span className="text-neutral-200 font-medium">
-          {dacConfig.bitDepth}-Bit
+          {formatBadgeLabel}
         </span>
         <span className="text-neutral-600">/</span>
         <span className="text-cyan-400 font-semibold">{formatRateLabel(dacConfig.targetSampleRate)}</span>
+        {dacConfig.pipeline64Bit !== 'disabled' && (
+          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 font-bold">
+            64-BIT DSP
+          </span>
+        )}
       </div>
 
       {/* USB DAC Direct Output Badge */}

@@ -22,21 +22,21 @@ export const DacSettingsPanel: React.FC<DacSettingsPanelProps> = ({
   }> = [
     {
       id: '16',
-      title: '16-Bit Audio',
+      title: '16-Bit PCM',
       desc: 'Standart CD Kalitesi (Red Book)',
       dynamicRange: '96.3 dB Dinamik Aralık',
       precision: '65,536 Kuantalama Seviyesi',
     },
     {
       id: '24',
-      title: '24-Bit Master HD',
+      title: '24-Bit PCM (Master HD)',
       desc: 'Stüdyo Kayıt Standardı (HD Lossless)',
       dynamicRange: '144.1 dB Dinamik Aralık',
       precision: '16,777,216 Kuantalama Seviyesi',
     },
     {
       id: '32',
-      title: '32-Bit Float',
+      title: '32-Bit PCM / Float',
       desc: 'Kayıpsız Stüdyo Kayan Nokta (Bit-Perfect)',
       dynamicRange: '>1500 dB Teorik Aralık',
       precision: 'Sonsuz Tavan & Sıfır Kırpılma',
@@ -82,6 +82,14 @@ export const DacSettingsPanel: React.FC<DacSettingsPanelProps> = ({
       nyquist: '48.0 kHz Nyquist',
       oversample: '2x FIR Doğrusal Faz Filtresi',
       badge: 'Hi-Res Master',
+    },
+    {
+      rate: 176400,
+      label: '176.4 kHz',
+      sublabel: '4x CD Katı Ultra Master',
+      nyquist: '88.2 kHz Nyquist',
+      oversample: '4x Tamsayı Aşırı Örnekleme',
+      badge: '4x CD Master',
     },
     {
       rate: 192000,

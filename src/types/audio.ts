@@ -2,7 +2,15 @@ export type AudioFormat = 'FLAC' | 'ALAC' | 'MP3' | 'MP4' | 'WAV' | 'AAC' | 'OGG
 
 export type BitDepth = '16' | '24' | '32';
 
-export type TargetSampleRate = 44100 | 48000 | 88200 | 96000 | 192000 | 384000 | 748000;
+export type AudioOutputDriver = 'audiotrack' | 'aaudio' | 'hires' | 'opensles';
+
+export type SampleFormatMode = 'codec' | 'auto' | '16' | '24' | '32' | 'float32' | '32_8_24';
+
+export type SampleRateMode = 'follow' | 'codec' | 'auto' | 'fixed';
+
+export type Pipeline64Mode = 'auto' | 'enabled' | 'disabled';
+
+export type TargetSampleRate = 44100 | 48000 | 88200 | 96000 | 176400 | 192000 | 384000 | 748000;
 
 export type BluetoothCodec = 'LDAC' | 'LHDC' | 'APTX_LOSSLESS' | 'APTX_HD' | 'AAC' | 'DIRECT_BYPASS';
 
@@ -81,6 +89,10 @@ export interface DacConfig {
   usbDacMode: boolean; // USB DAC Direct Output Mode
   selectedUsbDac?: UsbDacDevice;
   bitPerfectTransfer: boolean;
+  outputDriver?: AudioOutputDriver;
+  sampleFormatMode?: SampleFormatMode;
+  sampleRateMode?: SampleRateMode;
+  pipeline64Bit?: Pipeline64Mode;
 }
 
 export interface BluetoothCodecConfig {

@@ -46,6 +46,586 @@ if (fs.existsSync(stringsXmlPath)) {
   console.log('Updated Android strings.xml app_name to AURA Hi RES Müzik Çalar.');
 }
 
+const cppDir = path.join('android', 'app', 'src', 'main', 'cpp');
+fs.mkdirSync(cppDir, { recursive: true });
+
+const cmakeListsTxt = `cmake_minimum_required(VERSION 3.18.1)
+project(auranativeaudio LANGUAGES CXX)
+
+add_library(auranativeaudio SHARED
+    auranativeaudio.cpp
+)
+
+target_compile_features(auranativeaudio PRIVATE cxx_std_17)
+target_compile_options(auranativeaudio PRIVATE -O3 -Wall)
+
+find_library(log-lib log)
+find_library(dl-lib dl)
+find_library(opensles-lib OpenSLES)
+
+target_link_libraries(auranativeaudio
+    \${log-lib}
+    \${dl-lib}
+    \${opensles-lib}
+)
+`;
+
+const auraNativeAudioCpp = `#include <jni.h>
+#include <dlfcn.h>
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
+#include <vector>
+#include <deque>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
+#include <chrono>
+#include <algorithm>
+#include <android/log.h>
+#include <SLES/OpenSLES.h>
+#include <SLES/OpenSLES_Android.h>
+
+#define LOG_TAG "AuraNativeAudio"
+
+// =========================================================================
+// 1. Dynamic AAudio Loader (dlopen("libaaudio.so") — compatible with all minSdk)
+// =========================================================================
+struct AAudioStream;
+struct AAudioStreamBuilder;
+
+using fn_createStreamBuilder = int32_t (*)(AAudioStreamBuilder**);
+using fn_builderSetDeviceId = void (*)(AAudioStreamBuilder*, int32_t);
+using fn_builderSetSampleRate = void (*)(AAudioStreamBuilder*, int32_t);
+using fn_builderSetChannelCount = void (*)(AAudioStreamBuilder*, int32_t);
+using fn_builderSetFormat = void (*)(AAudioStreamBuilder*, int32_t);
+using fn_builderSetSharingMode = void (*)(AAudioStreamBuilder*, int32_t);
+using fn_builderSetPerfMode = void (*)(AAudioStreamBuilder*, int32_t);
+using fn_builderSetUsage = void (*)(AAudioStreamBuilder*, int32_t);
+using fn_builderSetContentType = void (*)(AAudioStreamBuilder*, int32_t);
+using fn_builderOpenStream = int32_t (*)(AAudioStreamBuilder*, AAudioStream**);
+using fn_builderDelete = int32_t (*)(AAudioStreamBuilder*);
+using fn_streamClose = int32_t (*)(AAudioStream*);
+using fn_streamReqStart = int32_t (*)(AAudioStream*);
+using fn_streamReqPause = int32_t (*)(AAudioStream*);
+using fn_streamReqFlush = int32_t (*)(AAudioStream*);
+using fn_streamReqStop = int32_t (*)(AAudioStream*);
+using fn_streamWrite = int32_t (*)(AAudioStream*, const void*, int32_t, int64_t);
+using fn_streamGetSampleRate = int32_t (*)(AAudioStream*);
+using fn_streamGetFormat = int32_t (*)(AAudioStream*);
+using fn_streamGetBufCap = int32_t (*)(AAudioStream*);
+using fn_streamSetBufSize = int32_t (*)(AAudioStream*, int32_t);
+
+static std::mutex gAaMutex;
+static void* gAaLib = nullptr;
+static bool gAaInitAttempted = false;
+static bool gAaLoaded = false;
+static AAudioStream* gAaStream = nullptr;
+static int32_t gAaSampleRate = 48000;
+static int32_t gAaFormat = 1; // 1=I16, 2=FLOAT, 3=I24_PACKED, 4=I32
+static int32_t gAaChannels = 2;
+
+static fn_createStreamBuilder pAaCreateBuilder = nullptr;
+static fn_builderSetDeviceId pAaSetDeviceId = nullptr;
+static fn_builderSetSampleRate pAaSetSampleRate = nullptr;
+static fn_builderSetChannelCount pAaSetChannelCount = nullptr;
+static fn_builderSetFormat pAaSetFormat = nullptr;
+static fn_builderSetSharingMode pAaSetSharingMode = nullptr;
+static fn_builderSetPerfMode pAaSetPerfMode = nullptr;
+static fn_builderSetUsage pAaSetUsage = nullptr;
+static fn_builderSetContentType pAaSetContentType = nullptr;
+static fn_builderOpenStream pAaOpenStream = nullptr;
+static fn_builderDelete pAaDeleteBuilder = nullptr;
+static fn_streamClose pAaClose = nullptr;
+static fn_streamReqStart pAaStart = nullptr;
+static fn_streamReqPause pAaPause = nullptr;
+static fn_streamReqFlush pAaFlush = nullptr;
+static fn_streamReqStop pAaStop = nullptr;
+static fn_streamWrite pAaWrite = nullptr;
+static fn_streamGetSampleRate pAaGetSampleRate = nullptr;
+static fn_streamGetFormat pAaGetFormat = nullptr;
+static fn_streamGetBufCap pAaGetBufCap = nullptr;
+static fn_streamSetBufSize pAaSetBufSize = nullptr;
+
+static bool ensureAAudioLoaded() {
+    std::lock_guard<std::mutex> lock(gAaMutex);
+    if (gAaInitAttempted) return gAaLoaded;
+    gAaInitAttempted = true;
+    gAaLib = dlopen("libaaudio.so", RTLD_NOW);
+    if (!gAaLib) return false;
+
+    pAaCreateBuilder = (fn_createStreamBuilder) dlsym(gAaLib, "AAudio_createStreamBuilder");
+    pAaSetDeviceId = (fn_builderSetDeviceId) dlsym(gAaLib, "AAudioStreamBuilder_setDeviceId");
+    pAaSetSampleRate = (fn_builderSetSampleRate) dlsym(gAaLib, "AAudioStreamBuilder_setSampleRate");
+    pAaSetChannelCount = (fn_builderSetChannelCount) dlsym(gAaLib, "AAudioStreamBuilder_setChannelCount");
+    pAaSetFormat = (fn_builderSetFormat) dlsym(gAaLib, "AAudioStreamBuilder_setFormat");
+    pAaSetSharingMode = (fn_builderSetSharingMode) dlsym(gAaLib, "AAudioStreamBuilder_setSharingMode");
+    pAaSetPerfMode = (fn_builderSetPerfMode) dlsym(gAaLib, "AAudioStreamBuilder_setPerformanceMode");
+    pAaSetUsage = (fn_builderSetUsage) dlsym(gAaLib, "AAudioStreamBuilder_setUsage");
+    pAaSetContentType = (fn_builderSetContentType) dlsym(gAaLib, "AAudioStreamBuilder_setContentType");
+    pAaOpenStream = (fn_builderOpenStream) dlsym(gAaLib, "AAudioStreamBuilder_openStream");
+    pAaDeleteBuilder = (fn_builderDelete) dlsym(gAaLib, "AAudioStreamBuilder_delete");
+    pAaClose = (fn_streamClose) dlsym(gAaLib, "AAudioStream_close");
+    pAaStart = (fn_streamReqStart) dlsym(gAaLib, "AAudioStream_requestStart");
+    pAaPause = (fn_streamReqPause) dlsym(gAaLib, "AAudioStream_requestPause");
+    pAaFlush = (fn_streamReqFlush) dlsym(gAaLib, "AAudioStream_requestFlush");
+    pAaStop = (fn_streamReqStop) dlsym(gAaLib, "AAudioStream_requestStop");
+    pAaWrite = (fn_streamWrite) dlsym(gAaLib, "AAudioStream_write");
+    pAaGetSampleRate = (fn_streamGetSampleRate) dlsym(gAaLib, "AAudioStream_getSampleRate");
+    pAaGetFormat = (fn_streamGetFormat) dlsym(gAaLib, "AAudioStream_getFormat");
+    pAaGetBufCap = (fn_streamGetBufCap) dlsym(gAaLib, "AAudioStream_getBufferCapacityInFrames");
+    pAaSetBufSize = (fn_streamSetBufSize) dlsym(gAaLib, "AAudioStream_setBufferSizeInFrames");
+
+    gAaLoaded = pAaCreateBuilder && pAaOpenStream && pAaDeleteBuilder && pAaClose && pAaStart && pAaWrite;
+    return gAaLoaded;
+}
+
+static void closeAAudioInternal() {
+    if (gAaStream) {
+        if (pAaStop) pAaStop(gAaStream);
+        if (pAaClose) pAaClose(gAaStream);
+        gAaStream = nullptr;
+    }
+}
+
+// =========================================================================
+// 2. OpenSL ES Blocking FIFO Queue Engine (16-Bit / 24-Bit / Float32)
+// =========================================================================
+struct AuraSLDataFormatPcmEx {
+    SLuint32 formatType;
+    SLuint32 numChannels;
+    SLuint32 sampleRate;
+    SLuint32 bitsPerSample;
+    SLuint32 containerSize;
+    SLuint32 channelMask;
+    SLuint32 endianness;
+    SLuint32 representation;
+};
+
+static constexpr int NUM_SL_BUFS = 4;
+static constexpr int SL_BUF_MAX_BYTES = 131072;
+
+static std::mutex gSlLifecycleMutex;
+static std::mutex gSlQueueMutex;
+static std::condition_variable gSlCv;
+static std::atomic<bool> gSlClosing{false};
+
+static SLObjectItf gSlEngineObj = nullptr;
+static SLEngineItf gSlEngineItf = nullptr;
+static SLObjectItf gSlMixObj = nullptr;
+static SLObjectItf gSlPlayerObj = nullptr;
+static SLPlayItf gSlPlayItf = nullptr;
+static SLVolumeItf gSlVolumeItf = nullptr;
+static SLAndroidSimpleBufferQueueItf gSlBufferQueue = nullptr;
+
+static std::vector<uint8_t> gSlBufs[NUM_SL_BUFS];
+static std::deque<int> gSlFreeSlots;
+static std::deque<int> gSlInFlightSlots;
+static int32_t gSlActiveRate = 48000;
+static int32_t gSlActiveFormat = 1; // 1=16bit, 2=float32, 3=24bit, 4=32bit
+
+static void SLAPIENTRY auraSlBqCallback(SLAndroidSimpleBufferQueueItf /*bq*/, void* /*ctx*/) {
+    std::lock_guard<std::mutex> lock(gSlQueueMutex);
+    if (!gSlInFlightSlots.empty()) {
+        int finishedSlot = gSlInFlightSlots.front();
+        gSlInFlightSlots.pop_front();
+        gSlFreeSlots.push_back(finishedSlot);
+    }
+    gSlCv.notify_all();
+}
+
+static void closeOpenSlInternal() {
+    gSlClosing.store(true);
+    {
+        std::lock_guard<std::mutex> qlock(gSlQueueMutex);
+        gSlCv.notify_all();
+    }
+    if (gSlPlayItf) {
+        (*gSlPlayItf)->SetPlayState(gSlPlayItf, SL_PLAYSTATE_STOPPED);
+    }
+    if (gSlBufferQueue) {
+        (*gSlBufferQueue)->Clear(gSlBufferQueue);
+    }
+    if (gSlPlayerObj) {
+        (*gSlPlayerObj)->Destroy(gSlPlayerObj);
+        gSlPlayerObj = nullptr;
+        gSlPlayItf = nullptr;
+        gSlVolumeItf = nullptr;
+        gSlBufferQueue = nullptr;
+    }
+    if (gSlMixObj) {
+        (*gSlMixObj)->Destroy(gSlMixObj);
+        gSlMixObj = nullptr;
+    }
+    if (gSlEngineObj) {
+        (*gSlEngineObj)->Destroy(gSlEngineObj);
+        gSlEngineObj = nullptr;
+        gSlEngineItf = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> qlock(gSlQueueMutex);
+        gSlFreeSlots.clear();
+        gSlInFlightSlots.clear();
+    }
+}
+
+extern "C" {
+
+JNIEXPORT jboolean JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkHasAAudio(JNIEnv*, jobject) {
+    return ensureAAudioLoaded() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkOpenAAudio(
+        JNIEnv*, jobject, jint sampleRate, jint channels, jint aaFormat, jint deviceId, jint perfMode) {
+    if (!ensureAAudioLoaded()) return JNI_FALSE;
+    std::lock_guard<std::mutex> lock(gAaMutex);
+    closeAAudioInternal();
+
+    int32_t ch = channels <= 1 ? 1 : 2;
+    int32_t sr = sampleRate > 0 ? sampleRate : 48000;
+    int32_t reqFormat = aaFormat;
+
+    // Try requested format (plus sharing mode: 0=SHARED; or perfMode 10=NONE for Hi-Res Deep Buffer)
+    int32_t candFormats[4] = {reqFormat, 2, 1, 0}; // requested, float, i16
+    for (int fIdx = 0; fIdx < 3; fIdx++) {
+        int32_t fmt = candFormats[fIdx];
+        if (fmt <= 0) continue;
+        if (fIdx > 0 && fmt == reqFormat) continue;
+
+        AAudioStreamBuilder* builder = nullptr;
+        if (pAaCreateBuilder(&builder) != 0 || !builder) continue;
+
+        if (pAaSetSampleRate) pAaSetSampleRate(builder, sr);
+        if (pAaSetChannelCount) pAaSetChannelCount(builder, ch);
+        if (pAaSetFormat) pAaSetFormat(builder, fmt);
+        if (deviceId > 0 && pAaSetDeviceId) pAaSetDeviceId(builder, deviceId);
+        if (pAaSetSharingMode) pAaSetSharingMode(builder, 0); // SHARED avoids HAL rejection on BT/Speaker
+        if (pAaSetPerfMode) pAaSetPerfMode(builder, perfMode); // 10=NONE (Hi-Res/Deep), 12=LOW_LATENCY
+        if (pAaSetUsage) pAaSetUsage(builder, 1); // AAUDIO_USAGE_MEDIA
+        if (pAaSetContentType) pAaSetContentType(builder, 2); // AAUDIO_CONTENT_TYPE_MUSIC
+
+        AAudioStream* stream = nullptr;
+        int32_t openRes = pAaOpenStream(builder, &stream);
+        pAaDeleteBuilder(builder);
+
+        if (openRes == 0 && stream != nullptr) {
+            if (pAaGetBufCap && pAaSetBufSize) {
+                int32_t cap = pAaGetBufCap(stream);
+                if (cap > 0) {
+                    int32_t desired = std::min(cap, std::max(2048, cap / 2));
+                    pAaSetBufSize(stream, desired);
+                }
+            }
+            if (pAaStart(stream) == 0) {
+                gAaStream = stream;
+                gAaChannels = ch;
+                gAaSampleRate = pAaGetSampleRate ? pAaGetSampleRate(stream) : sr;
+                gAaFormat = pAaGetFormat ? pAaGetFormat(stream) : fmt;
+                return JNI_TRUE;
+            }
+            pAaClose(stream);
+        }
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkWriteAAudio(
+        JNIEnv* env, jobject, jbyteArray data, jint offsetBytes, jint numFrames) {
+    if (!data || numFrames <= 0) return 0;
+    AAudioStream* stream = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(gAaMutex);
+        stream = gAaStream;
+    }
+    if (!stream || !pAaWrite) return -1;
+
+    jboolean isCopy = JNI_FALSE;
+    jbyte* ptr = env->GetByteArrayElements(data, &isCopy);
+    if (!ptr) return -1;
+    int32_t written = pAaWrite(stream, ptr + offsetBytes, numFrames, 1500000000LL);
+    env->ReleaseByteArrayElements(data, ptr, JNI_ABORT);
+    return written;
+}
+
+JNIEXPORT void JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkPauseAAudio(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(gAaMutex);
+    if (gAaStream && pAaPause) pAaPause(gAaStream);
+}
+
+JNIEXPORT void JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkResumeAAudio(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(gAaMutex);
+    if (gAaStream && pAaStart) pAaStart(gAaStream);
+}
+
+JNIEXPORT void JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkFlushAAudio(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(gAaMutex);
+    if (gAaStream) {
+        if (pAaPause) pAaPause(gAaStream);
+        if (pAaFlush) pAaFlush(gAaStream);
+        if (pAaStart) pAaStart(gAaStream);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkCloseAAudio(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(gAaMutex);
+    closeAAudioInternal();
+}
+
+JNIEXPORT jint JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkGetAAudioSampleRate(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(gAaMutex);
+    return gAaSampleRate;
+}
+
+JNIEXPORT jint JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkGetAAudioFormat(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(gAaMutex);
+    return gAaFormat;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkOpenOpenSl(
+        JNIEnv*, jobject, jint sampleRate, jint channels, jint reqFmt) {
+    std::lock_guard<std::mutex> lock(gSlLifecycleMutex);
+    closeOpenSlInternal();
+    gSlClosing.store(false);
+
+    int32_t ch = channels <= 1 ? 1 : 2;
+    int32_t sr = sampleRate > 0 ? sampleRate : 48000;
+    SLuint32 chMask = (ch == 1)
+            ? SL_SPEAKER_FRONT_CENTER
+            : (SL_SPEAKER_FRONT_LEFT | SL_SPEAKER_FRONT_RIGHT);
+
+    if (slCreateEngine(&gSlEngineObj, 0, nullptr, 0, nullptr, nullptr) != SL_RESULT_SUCCESS) return JNI_FALSE;
+    if ((*gSlEngineObj)->Realize(gSlEngineObj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) { closeOpenSlInternal(); return JNI_FALSE; }
+    if ((*gSlEngineObj)->GetInterface(gSlEngineObj, SL_IID_ENGINE, &gSlEngineItf) != SL_RESULT_SUCCESS) { closeOpenSlInternal(); return JNI_FALSE; }
+    if ((*gSlEngineItf)->CreateOutputMix(gSlEngineItf, &gSlMixObj, 0, nullptr, nullptr) != SL_RESULT_SUCCESS) { closeOpenSlInternal(); return JNI_FALSE; }
+    if ((*gSlMixObj)->Realize(gSlMixObj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) { closeOpenSlInternal(); return JNI_FALSE; }
+
+    SLDataLocator_AndroidSimpleBufferQueue locBq = {SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE, (SLuint32) NUM_SL_BUFS};
+    SLDataLocator_OutputMix locOutMix = {SL_DATALOCATOR_OUTPUTMIX, gSlMixObj};
+    SLDataSink audioSnk = {&locOutMix, nullptr};
+    const SLInterfaceID ids[2] = {SL_IID_ANDROIDSIMPLEBUFFERQUEUE, SL_IID_VOLUME};
+    const SLboolean req[2] = {SL_BOOLEAN_TRUE, SL_BOOLEAN_TRUE};
+
+    bool opened = false;
+    // Try extended PCM (Float32 = 2, 24-bit = 3, 32-bit = 4) when requested, else fallback cleanly to 16-bit SLDataFormat_PCM
+#if defined(SL_ANDROID_DATAFORMAT_PCM_EX)
+    if (reqFmt == 2 || reqFmt == 3 || reqFmt == 4) {
+        AuraSLDataFormatPcmEx fmtEx{};
+        fmtEx.formatType = SL_ANDROID_DATAFORMAT_PCM_EX;
+        fmtEx.numChannels = (SLuint32) ch;
+        fmtEx.sampleRate = (SLuint32) sr * 1000U;
+        fmtEx.channelMask = chMask;
+        fmtEx.endianness = SL_BYTEORDER_LITTLEENDIAN;
+        if (reqFmt == 2) {
+            fmtEx.bitsPerSample = 32;
+            fmtEx.containerSize = 32;
+            fmtEx.representation = SL_ANDROID_PCM_REPRESENTATION_FLOAT;
+        } else if (reqFmt == 3) {
+            fmtEx.bitsPerSample = 24;
+            fmtEx.containerSize = 24;
+            fmtEx.representation = SL_ANDROID_PCM_REPRESENTATION_SIGNED_INT;
+        } else {
+            fmtEx.bitsPerSample = 32;
+            fmtEx.containerSize = 32;
+            fmtEx.representation = SL_ANDROID_PCM_REPRESENTATION_SIGNED_INT;
+        }
+        SLDataSource audioSrc = {&locBq, &fmtEx};
+        if ((*gSlEngineItf)->CreateAudioPlayer(gSlEngineItf, &gSlPlayerObj, &audioSrc, &audioSnk, 2, ids, req) == SL_RESULT_SUCCESS &&
+            (*gSlPlayerObj)->Realize(gSlPlayerObj, SL_BOOLEAN_FALSE) == SL_RESULT_SUCCESS) {
+            opened = true;
+            gSlActiveFormat = reqFmt;
+            gSlActiveRate = sr;
+        } else {
+            if (gSlPlayerObj) {
+                (*gSlPlayerObj)->Destroy(gSlPlayerObj);
+                gSlPlayerObj = nullptr;
+            }
+        }
+    }
+#endif
+
+    if (!opened) {
+        SLDataFormat_PCM fmtPcm = {
+            SL_DATAFORMAT_PCM,
+            (SLuint32) ch,
+            (SLuint32) sr * 1000U,
+            SL_PCMSAMPLEFORMAT_FIXED_16,
+            SL_PCMSAMPLEFORMAT_FIXED_16,
+            chMask,
+            SL_BYTEORDER_LITTLEENDIAN
+        };
+        SLDataSource audioSrc = {&locBq, &fmtPcm};
+        if ((*gSlEngineItf)->CreateAudioPlayer(gSlEngineItf, &gSlPlayerObj, &audioSrc, &audioSnk, 2, ids, req) == SL_RESULT_SUCCESS &&
+            (*gSlPlayerObj)->Realize(gSlPlayerObj, SL_BOOLEAN_FALSE) == SL_RESULT_SUCCESS) {
+            opened = true;
+            gSlActiveFormat = 1;
+            gSlActiveRate = sr;
+        }
+    }
+
+    if (!opened || !gSlPlayerObj) {
+        closeOpenSlInternal();
+        return JNI_FALSE;
+    }
+
+    if ((*gSlPlayerObj)->GetInterface(gSlPlayerObj, SL_IID_PLAY, &gSlPlayItf) != SL_RESULT_SUCCESS ||
+        (*gSlPlayerObj)->GetInterface(gSlPlayerObj, SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &gSlBufferQueue) != SL_RESULT_SUCCESS) {
+        closeOpenSlInternal();
+        return JNI_FALSE;
+    }
+    (*gSlPlayerObj)->GetInterface(gSlPlayerObj, SL_IID_VOLUME, &gSlVolumeItf);
+    (*gSlBufferQueue)->RegisterCallback(gSlBufferQueue, auraSlBqCallback, nullptr);
+
+    {
+        std::lock_guard<std::mutex> qlock(gSlQueueMutex);
+        gSlFreeSlots.clear();
+        gSlInFlightSlots.clear();
+        for (int i = 0; i < NUM_SL_BUFS; i++) {
+            if ((int) gSlBufs[i].size() < SL_BUF_MAX_BYTES) gSlBufs[i].resize(SL_BUF_MAX_BYTES);
+            gSlFreeSlots.push_back(i);
+        }
+    }
+
+    (*gSlPlayItf)->SetPlayState(gSlPlayItf, SL_PLAYSTATE_PLAYING);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jint JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkWriteOpenSl(
+        JNIEnv* env, jobject, jbyteArray data, jint sizeBytes) {
+    if (!data || sizeBytes <= 0 || !gSlBufferQueue || gSlClosing.load()) return -1;
+    jbyte* src = env->GetByteArrayElements(data, nullptr);
+    if (!src) return -1;
+
+    int totalWritten = 0;
+    while (totalWritten < sizeBytes && !gSlClosing.load()) {
+        int slot = -1;
+        {
+            std::unique_lock<std::mutex> qlock(gSlQueueMutex);
+            gSlCv.wait_for(qlock, std::chrono::milliseconds(500), []() {
+                return !gSlFreeSlots.empty() || gSlClosing.load();
+            });
+            if (gSlClosing.load()) break;
+            if (gSlFreeSlots.empty()) continue;
+            slot = gSlFreeSlots.front();
+            gSlFreeSlots.pop_front();
+        }
+        int chunk = std::min(sizeBytes - totalWritten, SL_BUF_MAX_BYTES);
+        memcpy(gSlBufs[slot].data(), src + totalWritten, (size_t) chunk);
+        {
+            std::lock_guard<std::mutex> qlock(gSlQueueMutex);
+            gSlInFlightSlots.push_back(slot);
+        }
+        SLresult res = (*gSlBufferQueue)->Enqueue(gSlBufferQueue, gSlBufs[slot].data(), (SLuint32) chunk);
+        if (res != SL_RESULT_SUCCESS) {
+            std::lock_guard<std::mutex> qlock(gSlQueueMutex);
+            if (!gSlInFlightSlots.empty() && gSlInFlightSlots.back() == slot) {
+                gSlInFlightSlots.pop_back();
+            }
+            gSlFreeSlots.push_back(slot);
+            if (totalWritten == 0) totalWritten = -1;
+            break;
+        }
+        totalWritten += chunk;
+    }
+
+    env->ReleaseByteArrayElements(data, src, JNI_ABORT);
+    return totalWritten;
+}
+
+JNIEXPORT void JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkPauseOpenSl(JNIEnv*, jobject) {
+    if (gSlPlayItf) (*gSlPlayItf)->SetPlayState(gSlPlayItf, SL_PLAYSTATE_PAUSED);
+}
+
+JNIEXPORT void JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkResumeOpenSl(JNIEnv*, jobject) {
+    if (gSlPlayItf) (*gSlPlayItf)->SetPlayState(gSlPlayItf, SL_PLAYSTATE_PLAYING);
+}
+
+JNIEXPORT void JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkFlushOpenSl(JNIEnv*, jobject) {
+    if (gSlBufferQueue) {
+        (*gSlBufferQueue)->Clear(gSlBufferQueue);
+        std::lock_guard<std::mutex> qlock(gSlQueueMutex);
+        gSlInFlightSlots.clear();
+        gSlFreeSlots.clear();
+        for (int i = 0; i < NUM_SL_BUFS; i++) gSlFreeSlots.push_back(i);
+        gSlCv.notify_all();
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkCloseOpenSl(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(gSlLifecycleMutex);
+    closeOpenSlInternal();
+}
+
+JNIEXPORT void JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkSetOpenSlVolume(JNIEnv*, jobject, jfloat vol) {
+    if (!gSlVolumeItf) return;
+    double v = std::max(0.0, std::min(1.0, (double) vol));
+    SLmillibel mb = v <= 0.0001 ? SL_MILLIBEL_MIN : (SLmillibel) std::max((double) SL_MILLIBEL_MIN, std::min(0.0, 2000.0 * log10(v)));
+    (*gSlVolumeItf)->SetVolumeLevel(gSlVolumeItf, mb);
+}
+
+JNIEXPORT jint JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkGetOpenSlSampleRate(JNIEnv*, jobject) {
+    return gSlActiveRate;
+}
+
+JNIEXPORT jint JNICALL
+Java_app_aurasub_hiresplayer_MainActivity_nativeNdkGetOpenSlFormat(JNIEnv*, jobject) {
+    return gSlActiveFormat;
+}
+
+} // extern "C"
+`;
+
+fs.writeFileSync(path.join(cppDir, 'CMakeLists.txt'), cmakeListsTxt, 'utf8');
+fs.writeFileSync(path.join(cppDir, 'auranativeaudio.cpp'), auraNativeAudioCpp, 'utf8');
+console.log('Generated C++17 NDK audio engine (AAudio + OpenSL ES) at:', cppDir);
+
+const appGradlePath = path.join('android', 'app', 'build.gradle');
+if (fs.existsSync(appGradlePath)) {
+  let gradle = fs.readFileSync(appGradlePath, 'utf8');
+  if (!gradle.includes('CMakeLists.txt')) {
+    const sdkDir = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || '/usr/local/lib/android/sdk';
+    let detectedNdk = '';
+    let detectedCmake = '';
+    try {
+      const ndkDir = path.join(sdkDir, 'ndk');
+      if (fs.existsSync(ndkDir)) {
+        const list = fs.readdirSync(ndkDir).filter((d) => !d.startsWith('.')).sort();
+        if (list.length > 0) detectedNdk = list[list.length - 1];
+      }
+      const cmakeDir = path.join(sdkDir, 'cmake');
+      if (fs.existsSync(cmakeDir)) {
+        const list = fs.readdirSync(cmakeDir).filter((d) => !d.startsWith('.')).sort();
+        if (list.length > 0) detectedCmake = list[list.length - 1];
+      }
+    } catch {}
+
+    const ndkLine = detectedNdk ? `    ndkVersion "${detectedNdk}"\n` : '';
+    const cmakeVerLine = detectedCmake ? `            version "${detectedCmake}"\n` : '';
+    const androidExtBlock = `${ndkLine}    externalNativeBuild {\n        cmake {\n            path "src/main/cpp/CMakeLists.txt"\n${cmakeVerLine}        }\n    }`;
+
+    gradle = gradle.replace(/\bandroid\s*\{/, (m) => `${m}\n${androidExtBlock}`);
+    gradle = gradle.replace(/\bdefaultConfig\s*\{/, (m) => `${m}\n        externalNativeBuild {\n            cmake {\n                cppFlags "-O3 -std=c++17"\n            }\n        }`);
+    fs.writeFileSync(appGradlePath, gradle, 'utf8');
+    console.log('Patched android/app/build.gradle with CMake & NDK configuration.');
+  }
+}
+
 const javaDir = path.join('android', 'app', 'src', 'main', 'java', 'app', 'aurasub', 'hiresplayer');
 fs.mkdirSync(javaDir, { recursive: true });
 
@@ -175,7 +755,37 @@ public class MainActivity extends BridgeActivity {
         // Keep playback uninterrupted on transient ducks; handle permanent loss gracefully if needed
     };
 
-    // Native Direct AudioTrack Bypass Player State
+    private static final boolean NATIVE_CPP_LOADED;
+    static {
+        boolean loaded = false;
+        try {
+            System.loadLibrary("auranativeaudio");
+            loaded = true;
+        } catch (Throwable ignored) {}
+        NATIVE_CPP_LOADED = loaded;
+    }
+
+    private native boolean nativeNdkHasAAudio();
+    private native boolean nativeNdkOpenAAudio(int sampleRate, int channels, int aaFormat, int deviceId, int perfMode);
+    private native int nativeNdkWriteAAudio(byte[] data, int offsetBytes, int numFrames);
+    private native void nativeNdkPauseAAudio();
+    private native void nativeNdkResumeAAudio();
+    private native void nativeNdkFlushAAudio();
+    private native void nativeNdkCloseAAudio();
+    private native int nativeNdkGetAAudioSampleRate();
+    private native int nativeNdkGetAAudioFormat();
+
+    private native boolean nativeNdkOpenOpenSl(int sampleRate, int channels, int reqFmt);
+    private native int nativeNdkWriteOpenSl(byte[] data, int sizeBytes);
+    private native void nativeNdkPauseOpenSl();
+    private native void nativeNdkResumeOpenSl();
+    private native void nativeNdkFlushOpenSl();
+    private native void nativeNdkCloseOpenSl();
+    private native void nativeNdkSetOpenSlVolume(float vol);
+    private native int nativeNdkGetOpenSlSampleRate();
+    private native int nativeNdkGetOpenSlFormat();
+
+    // Native Direct Multi-Driver Player State (AAudio / OpenSL ES / Hi-Res / AudioTrack)
     private final Object playerLock = new Object();
     private Thread playbackThread = null;
     private volatile long playbackSessionSeq = 0L;
@@ -190,7 +800,21 @@ public class MainActivity extends BridgeActivity {
     private volatile float nativeVolume = 0.85f;
     private volatile int nativeSampleRate = 48000;
     private volatile int nativeChannels = 2;
-    private volatile int nativePcmBits = 16;
+    private volatile int nativePcmBits = 24;
+    private volatile String nativePcmEncodingLabel = "PCM 24-Bit";
+    private volatile String dspOutputDriver = "audiotrack";
+    private volatile String dspSampleFormatMode = "auto";
+    private volatile String dspSampleRateMode = "follow";
+    private volatile int dspTargetSampleRate = 96000;
+    private volatile String dspPipeline64Mode = "enabled";
+    private volatile int dspTargetBits = 24;
+    private volatile String activeOutputDriverKind = "audiotrack";
+    private volatile String nativeActiveDriver = "AudioTrack";
+    private volatile String nativeSelectedFormatLabel = "Otomatik";
+    private volatile String nativeUsedFormatLabel = "24 bit · 48.0 kHz";
+    private volatile String nativeOutputFormatLabel = "24 bit PCM · 48.0 kHz";
+    private volatile boolean nativePipeline64Active = true;
+    private volatile boolean trackReconfigureRequested = false;
     private volatile String nativeActiveDeviceName = "Android AudioTrack";
     private volatile String nativeActiveDeviceType = "Sistem Çıkışı";
     private volatile boolean nativeDirectBypassActive = true;
@@ -210,7 +834,7 @@ public class MainActivity extends BridgeActivity {
     private volatile float lastSubBranchRms = 0f;
     private final float[] meterSpectrum = new float[32];
 
-    // Native Real-Time DSP Engine State (Subwoofer, Dynamic Bass, 10-Band EQ, PreAmp, Limiter)
+    // Native Real-Time DSP Engine State (64-Bit / 32-Bit Pipeline, Subwoofer, Dynamic Bass, 10-Band EQ, PreAmp, Limiter)
     private static final double[] EQ_FREQS = {31.0, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0};
     private volatile boolean dspSubEnabled = true;
     private volatile double dspSubGainDb = 8.0;
@@ -231,6 +855,10 @@ public class MainActivity extends BridgeActivity {
     private final Biquad dspSubLp2 = new Biquad();
     private final Biquad[] dspEqBiquads = new Biquad[10];
     private double dspDynEnv = 0.0;
+
+    // 4-Point Hermite Cubic Resampler Continuity State
+    private final double[] resampPrev = new double[8];
+    private double resampPhase = 0.0;
 
     {
         for (int i = 0; i < dspEqBiquads.length; i++) {
@@ -345,6 +973,8 @@ public class MainActivity extends BridgeActivity {
             }
             dspDynEnv = 0.0;
             lastSubBranchRms = 0f;
+            java.util.Arrays.fill(resampPrev, 0.0);
+            resampPhase = 0.0;
         }
     }
 
@@ -369,9 +999,116 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void processPcmWithDsp(byte[] pcm, int sizeBytes, int channels, int encoding, int sampleRate) {
-        if (pcm == null || sizeBytes <= 0 || channels <= 0) return;
+    private int decodeBytesToStereoDouble(byte[] pcm, int sizeBytes, int srcEncoding, int srcChannels, double[] dstStereo) {
+        if (pcm == null || sizeBytes <= 0 || srcChannels <= 0) return 0;
+        int bps = (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT || srcEncoding == 22) ? 4 : (srcEncoding == 21 ? 3 : 2);
+        int srcFrameBytes = Math.max(bps, srcChannels * bps);
+        int frameCount = sizeBytes / srcFrameBytes;
+        if (frameCount <= 0) return 0;
+        ByteBuffer sbb = ByteBuffer.wrap(pcm, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
+
+        for (int f = 0; f < frameCount; f++) {
+            int base = f * srcFrameBytes;
+            double l;
+            double r;
+            if (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                l = sbb.getFloat(base);
+                r = srcChannels > 1 ? sbb.getFloat(base + 4) : l;
+            } else if (srcEncoding == 22) {
+                l = sbb.getInt(base) / 2147483648.0;
+                r = srcChannels > 1 ? (sbb.getInt(base + 4) / 2147483648.0) : l;
+            } else if (srcEncoding == 21) {
+                int vL = (pcm[base] & 0xFF) | ((pcm[base + 1] & 0xFF) << 8) | (pcm[base + 2] << 16);
+                l = vL / 8388608.0;
+                if (srcChannels > 1) {
+                    int offR = base + 3;
+                    int vR = (pcm[offR] & 0xFF) | ((pcm[offR + 1] & 0xFF) << 8) | (pcm[offR + 2] << 16);
+                    r = vR / 8388608.0;
+                } else {
+                    r = l;
+                }
+            } else {
+                l = sbb.getShort(base) / 32768.0;
+                r = srcChannels > 1 ? (sbb.getShort(base + 2) / 32768.0) : l;
+            }
+            dstStereo[f * 2] = l;
+            dstStereo[f * 2 + 1] = r;
+        }
+        return frameCount;
+    }
+
+    private int resampleStereoDouble(
+            double[] inStereo,
+            int inFrames,
+            int inRate,
+            int outRate,
+            double[] extScratch,
+            double[] outStereo
+    ) {
+        if (inFrames <= 0) return 0;
+        if (inRate <= 0 || outRate <= 0 || inRate == outRate) {
+            System.arraycopy(inStereo, 0, outStereo, 0, inFrames * 2);
+            return inFrames;
+        }
+
+        // Build contiguous extended array: 4 history frames + inFrames current frames
+        System.arraycopy(resampPrev, 0, extScratch, 0, 8);
+        System.arraycopy(inStereo, 0, extScratch, 8, inFrames * 2);
+
+        double step = (double) inRate / (double) outRate;
+        double p = resampPhase;
+        int outIdx = 0;
+        int maxOutFrames = (outStereo.length / 2) - 1;
+
+        while ((int) Math.floor(p) + 2 < inFrames && outIdx < maxOutFrames) {
+            double ep = p + 4.0;
+            int i0 = (int) Math.floor(ep);
+            if (i0 < 1) {
+                p += step;
+                continue;
+            }
+            double mu = ep - i0;
+            int idx0 = (i0 - 1) * 2;
+            int idx1 = i0 * 2;
+            int idx2 = (i0 + 1) * 2;
+            int idx3 = (i0 + 2) * 2;
+
+            // Left channel 4-point Hermite / Catmull-Rom cubic interpolation
+            double y0L = extScratch[idx0];
+            double y1L = extScratch[idx1];
+            double y2L = extScratch[idx2];
+            double y3L = extScratch[idx3];
+            double c1L = 0.5 * (y2L - y0L);
+            double c2L = y0L - 2.5 * y1L + 2.0 * y2L - 0.5 * y3L;
+            double c3L = 0.5 * (y3L - y0L) + 1.5 * (y1L - y2L);
+            outStereo[outIdx * 2] = ((c3L * mu + c2L) * mu + c1L) * mu + y1L;
+
+            // Right channel 4-point Hermite / Catmull-Rom cubic interpolation
+            double y0R = extScratch[idx0 + 1];
+            double y1R = extScratch[idx1 + 1];
+            double y2R = extScratch[idx2 + 1];
+            double y3R = extScratch[idx3 + 1];
+            double c1R = 0.5 * (y2R - y0R);
+            double c2R = y0R - 2.5 * y1R + 2.0 * y2R - 0.5 * y3R;
+            double c3R = 0.5 * (y3R - y0R) + 1.5 * (y1R - y2R);
+            outStereo[outIdx * 2 + 1] = ((c3R * mu + c2R) * mu + c1R) * mu + y1R;
+
+            outIdx++;
+            p += step;
+        }
+
+        resampPhase = Math.max(-2.0, p - inFrames);
+        int histStart = (inFrames * 2); // end of extScratch is 8 + inFrames*2, so last 4 frames start at (8 + inFrames*2) - 8 = inFrames*2
+        System.arraycopy(extScratch, histStart, resampPrev, 0, 8);
+        return outIdx;
+    }
+
+    private void processStereoDoubleDsp(double[] stereo, int frameCount, int channels, int sampleRate) {
+        if (stereo == null || frameCount <= 0) return;
         refreshDspCoefficientsIfNeeded(sampleRate);
+
+        final boolean use64 = !"disabled".equals(dspPipeline64Mode);
+        nativePipeline64Active = use64;
 
         final boolean subOn = dspSubEnabled;
         final double preAmpLin = Math.pow(10.0, dspPreAmpDb / 20.0);
@@ -390,27 +1127,21 @@ public class MainActivity extends BridgeActivity {
         final double attCoeff = 1.0 - Math.exp(-1.0 / (0.004 * sr));
         final double relCoeff = 1.0 - Math.exp(-1.0 / (0.090 * sr));
 
-        final boolean isFloat = (encoding == AudioFormat.ENCODING_PCM_FLOAT);
-        final int bytesPerSample = isFloat ? 4 : 2;
-        final int bytesPerFrame = channels * bytesPerSample;
-        if (bytesPerFrame <= 0) return;
-        final int frameCount = sizeBytes / bytesPerFrame;
-        if (frameCount <= 0) return;
-
-        ByteBuffer bb = ByteBuffer.wrap(pcm, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
         double subSqSum = 0.0;
+        double leftSq = 0.0;
+        double rightSq = 0.0;
+        float lPeak = 0f;
+        float rPeak = 0f;
+        int meterStep = Math.max(1, frameCount / 96);
+        int meterSamples = 0;
 
         for (int f = 0; f < frameCount; f++) {
-            int base = f * bytesPerFrame;
-            double inL;
-            double inR;
+            double inL = stereo[f * 2];
+            double inR = stereo[f * 2 + 1];
 
-            if (isFloat) {
-                inL = bb.getFloat(base);
-                inR = channels > 1 ? bb.getFloat(base + 4) : inL;
-            } else {
-                inL = bb.getShort(base) / 32768.0;
-                inR = channels > 1 ? (bb.getShort(base + 2) / 32768.0) : inL;
+            if (!use64) {
+                inL = (float) inL;
+                inR = (float) inR;
             }
 
             double eqL = inL * preAmpLin;
@@ -418,11 +1149,11 @@ public class MainActivity extends BridgeActivity {
             for (int b = 0; b < 10; b++) {
                 Biquad bq = dspEqBiquads[b];
                 eqL = bq.processL(eqL);
-                if (channels > 1) {
-                    eqR = bq.processR(eqR);
-                } else {
-                    eqR = eqL;
-                }
+                eqR = channels > 1 ? bq.processR(eqR) : eqL;
+            }
+            if (!use64) {
+                eqL = (float) eqL;
+                eqR = (float) eqR;
             }
 
             double outL = eqL * mainHeadroom;
@@ -474,22 +1205,113 @@ public class MainActivity extends BridgeActivity {
             outL = Math.max(-0.999, Math.min(0.999, outL));
             outR = Math.max(-0.999, Math.min(0.999, outR));
 
-            if (isFloat) {
-                bb.putFloat(base, (float) outL);
-                if (channels > 1) {
-                    bb.putFloat(base + 4, (float) outR);
-                }
-            } else {
-                short sL = (short) Math.max(-32768, Math.min(32767, Math.round(outL * 32767.0)));
-                bb.putShort(base, sL);
-                if (channels > 1) {
-                    short sR = (short) Math.max(-32768, Math.min(32767, Math.round(outR * 32767.0)));
-                    bb.putShort(base + 2, sR);
-                }
+            if (!use64) {
+                outL = (float) outL;
+                outR = (float) outR;
+            }
+
+            stereo[f * 2] = outL;
+            stereo[f * 2 + 1] = outR;
+
+            if (f % meterStep == 0) {
+                float al = (float) Math.abs(outL);
+                float ar = (float) Math.abs(outR);
+                leftSq += al * al;
+                rightSq += ar * ar;
+                if (al > lPeak) lPeak = al;
+                if (ar > rPeak) rPeak = ar;
+                meterSamples++;
             }
         }
 
         lastSubBranchRms = subOn ? (float) Math.min(1.2, Math.sqrt(subSqSum / frameCount)) : 0f;
+        if (meterSamples > 0) {
+            float lRms = (float) Math.sqrt(leftSq / meterSamples);
+            float rRms = (float) Math.sqrt(rightSq / meterSamples);
+            meterLeftRms = Math.min(1.0f, lRms * 1.45f);
+            meterRightRms = Math.min(1.0f, rRms * 1.45f);
+            meterLeftPeak = Math.min(1.2f, lPeak);
+            meterRightPeak = Math.min(1.2f, rPeak);
+            float rawSub = dspSubEnabled ? Math.min(1.0f, lastSubBranchRms * 1.25f) : Math.min(1.0f, (lRms + rRms) * 0.65f);
+            meterSubEnergy = meterSubEnergy * 0.45f + rawSub * 0.55f;
+
+            float energy = Math.min(1.0f, (lRms + rRms) * 0.85f);
+            for (int i = 0; i < meterSpectrum.length; i++) {
+                float lowBoost = i < 5 && dspSubEnabled ? Math.min(1.6f, 1.0f + lastSubBranchRms * 1.4f) : 1.0f;
+                float rolloff = 1.0f - (i / (float) meterSpectrum.length) * 0.62f;
+                float mod = (float) (0.78 + 0.22 * Math.sin(i * 0.85 + nativeCurrentTimeSec * 9.0));
+                float target = Math.min(255f, energy * 245f * rolloff * mod * lowBoost);
+                meterSpectrum[i] = meterSpectrum[i] * 0.45f + target * 0.55f;
+            }
+        }
+    }
+
+    private int encodeStereoDoubleToTarget(
+            double[] stereo,
+            int frameCount,
+            int channels,
+            int encoding,
+            boolean isQ8_24,
+            double softwareVol,
+            byte[] dstBytes,
+            float[] dstFloat
+    ) {
+        int outCh = Math.max(1, Math.min(2, channels));
+        ByteBuffer bb = ByteBuffer.wrap(dstBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int byteOff = 0;
+
+        if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
+            for (int f = 0; f < frameCount; f++) {
+                float l = (float) Math.max(-0.999, Math.min(0.999, stereo[f * 2] * softwareVol));
+                bb.putFloat(byteOff, l);
+                if (dstFloat != null) dstFloat[f * outCh] = l;
+                byteOff += 4;
+                if (outCh > 1) {
+                    float r = (float) Math.max(-0.999, Math.min(0.999, stereo[f * 2 + 1] * softwareVol));
+                    bb.putFloat(byteOff, r);
+                    if (dstFloat != null) dstFloat[f * outCh + 1] = r;
+                    byteOff += 4;
+                }
+            }
+            return frameCount * outCh * 4;
+        } else if (encoding == 22) { // PCM_32BIT (supports 32-bit full & 32-bit 8.24 MSB quantized)
+            for (int f = 0; f < frameCount; f++) {
+                for (int c = 0; c < outCh; c++) {
+                    double v = Math.max(-0.9999, Math.min(0.9999, stereo[f * 2 + c] * softwareVol));
+                    int q;
+                    if (isQ8_24) {
+                        int q24 = (int) Math.max(-8388608L, Math.min(8388607L, Math.round(v * 8388607.0)));
+                        q = q24 << 8;
+                    } else {
+                        q = (int) Math.max(-2147483648L, Math.min(2147483647L, Math.round(v * 2147483647.0)));
+                    }
+                    bb.putInt(byteOff, q);
+                    byteOff += 4;
+                }
+            }
+            return frameCount * outCh * 4;
+        } else if (encoding == 21) { // PCM_24BIT_PACKED
+            for (int f = 0; f < frameCount; f++) {
+                for (int c = 0; c < outCh; c++) {
+                    double v = Math.max(-0.9999, Math.min(0.9999, stereo[f * 2 + c] * softwareVol));
+                    int q24 = (int) Math.max(-8388608L, Math.min(8388607L, Math.round(v * 8388607.0)));
+                    dstBytes[byteOff++] = (byte) (q24 & 0xFF);
+                    dstBytes[byteOff++] = (byte) ((q24 >> 8) & 0xFF);
+                    dstBytes[byteOff++] = (byte) ((q24 >> 16) & 0xFF);
+                }
+            }
+            return frameCount * outCh * 3;
+        } else { // PCM_16BIT
+            for (int f = 0; f < frameCount; f++) {
+                for (int c = 0; c < outCh; c++) {
+                    double v = Math.max(-0.9999, Math.min(0.9999, stereo[f * 2 + c] * softwareVol));
+                    short s = (short) Math.max(-32768, Math.min(32767, Math.round(v * 32767.0)));
+                    bb.putShort(byteOff, s);
+                    byteOff += 2;
+                }
+            }
+            return frameCount * outCh * 2;
+        }
     }
 
     private void setupSystemBarInsets() {
@@ -1280,6 +2102,10 @@ public class MainActivity extends BridgeActivity {
     private void stopNativePlayback() {
         playbackSessionSeq++;
         stopRequested = true;
+        if (NATIVE_CPP_LOADED) {
+            try { nativeNdkCloseAAudio(); } catch (Throwable ignored) {}
+            try { nativeNdkCloseOpenSl(); } catch (Throwable ignored) {}
+        }
         AudioTrack activeTr = currentAudioTrack;
         if (activeTr != null) {
             try { activeTr.pause(); } catch (Exception ignored) {}
@@ -1313,73 +2139,6 @@ public class MainActivity extends BridgeActivity {
         meterSubEnergy = 0f;
         for (int i = 0; i < meterSpectrum.length; i++) {
             meterSpectrum[i] = 0f;
-        }
-    }
-
-    private void updatePcmTelemetry(byte[] pcm, int sizeBytes, int channels, int encoding) {
-        if (pcm == null || sizeBytes <= 0) return;
-        double leftSq = 0;
-        double rightSq = 0;
-        float lPeak = 0;
-        float rPeak = 0;
-        int samplesCount = 0;
-
-        if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
-            int bytesPerFrame = Math.max(4, channels * 4);
-            ByteBuffer bb = ByteBuffer.wrap(pcm, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-            int step = Math.max(1, (sizeBytes / bytesPerFrame) / 128);
-            int frameIdx = 0;
-            while (bb.remaining() >= bytesPerFrame) {
-                float l = bb.getFloat();
-                float r = channels > 1 ? bb.getFloat() : l;
-                for (int c = 2; c < channels && bb.remaining() >= 4; c++) bb.getFloat();
-                if (frameIdx % step == 0) {
-                    float al = Math.abs(l);
-                    float ar = Math.abs(r);
-                    leftSq += al * al;
-                    rightSq += ar * ar;
-                    if (al > lPeak) lPeak = al;
-                    if (ar > rPeak) rPeak = ar;
-                    samplesCount++;
-                }
-                frameIdx++;
-            }
-        } else {
-            // Standard 16-bit PCM
-            int bytesPerFrame = Math.max(2, channels * 2);
-            ByteBuffer bb = ByteBuffer.wrap(pcm, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-            while (bb.remaining() >= bytesPerFrame) {
-                float l = bb.getShort() / 32768.0f;
-                float r = channels > 1 ? (bb.getShort() / 32768.0f) : l;
-                for (int c = 2; c < channels && bb.remaining() >= 2; c++) bb.getShort();
-                float al = Math.abs(l);
-                float ar = Math.abs(r);
-                leftSq += al * al;
-                rightSq += ar * ar;
-                if (al > lPeak) lPeak = al;
-                if (ar > rPeak) rPeak = ar;
-                samplesCount++;
-            }
-        }
-
-        if (samplesCount > 0) {
-            float lRms = (float) Math.sqrt(leftSq / samplesCount);
-            float rRms = (float) Math.sqrt(rightSq / samplesCount);
-            meterLeftRms = Math.min(1.0f, lRms * 1.45f);
-            meterRightRms = Math.min(1.0f, rRms * 1.45f);
-            meterLeftPeak = Math.min(1.2f, lPeak);
-            meterRightPeak = Math.min(1.2f, rPeak);
-            float rawSub = dspSubEnabled ? Math.min(1.0f, lastSubBranchRms * 1.25f) : Math.min(1.0f, (lRms + rRms) * 0.65f);
-            meterSubEnergy = meterSubEnergy * 0.45f + rawSub * 0.55f;
-
-            float energy = Math.min(1.0f, (lRms + rRms) * 0.85f);
-            for (int i = 0; i < meterSpectrum.length; i++) {
-                float lowBoost = i < 5 && dspSubEnabled ? Math.min(1.6f, 1.0f + lastSubBranchRms * 1.4f) : 1.0f;
-                float rolloff = 1.0f - (i / (float) meterSpectrum.length) * 0.62f;
-                float mod = (float) (0.78 + 0.22 * Math.sin(i * 0.85 + nativeCurrentTimeSec * 9.0));
-                float target = Math.min(255f, energy * 245f * rolloff * mod * lowBoost);
-                meterSpectrum[i] = meterSpectrum[i] * 0.45f + target * 0.55f;
-            }
         }
     }
 
@@ -1932,106 +2691,107 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
-        private int convertPcmToFloat(byte[] src, int sizeBytes, int srcEncoding, int srcChannels, byte[] dstFloat) {
-            int outChannels = Math.min(2, Math.max(1, srcChannels));
-            if (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT && srcChannels <= 2) {
-                System.arraycopy(src, 0, dstFloat, 0, sizeBytes);
-                return sizeBytes;
-            }
-            ByteBuffer dst = ByteBuffer.wrap(dstFloat).order(ByteOrder.LITTLE_ENDIAN);
-            int bps = srcEncoding == AudioFormat.ENCODING_PCM_FLOAT || srcEncoding == 22 ? 4 : (srcEncoding == 21 ? 3 : 2);
-            int srcFrameBytes = Math.max(bps, srcChannels * bps);
-            int frames = sizeBytes / srcFrameBytes;
-
-            if (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-                for (int f = 0; f < frames; f++) {
-                    int base = f * srcFrameBytes;
-                    dst.putFloat(sbb.getFloat(base));
-                    if (outChannels > 1) dst.putFloat(sbb.getFloat(base + 4));
-                }
-                return frames * outChannels * 4;
-            }
-            if (srcEncoding == 21) { // AudioFormat.ENCODING_PCM_24BIT_PACKED
-                for (int f = 0; f < frames; f++) {
-                    int base = f * srcFrameBytes;
-                    for (int c = 0; c < outChannels; c++) {
-                        int off = base + c * 3;
-                        int val = (src[off] & 0xFF) | ((src[off + 1] & 0xFF) << 8) | (src[off + 2] << 16);
-                        dst.putFloat(val / 8388608.0f);
+        private int[] getBtNegotiatedCodecParams() {
+            // returns { sampleRateHz, bitsPerSample } or { 0, 0 }
+            int[] res = new int[]{0, 0};
+            if (mBluetoothA2dp == null || !isBluetoothConnectGranted()) return res;
+            try {
+                List<BluetoothDevice> btDevices = mBluetoothA2dp.getConnectedDevices();
+                if (btDevices != null && !btDevices.isEmpty()) {
+                    BluetoothDevice btDev = btDevices.get(0);
+                    Method getCodecStatusMethod = BluetoothA2dp.class.getMethod("getCodecStatus", BluetoothDevice.class);
+                    Object codecStatus = getCodecStatusMethod.invoke(mBluetoothA2dp, btDev);
+                    if (codecStatus != null) {
+                        Object cfg = codecStatus.getClass().getMethod("getCodecConfig").invoke(codecStatus);
+                        if (cfg != null) {
+                            int srMask = (int) cfg.getClass().getMethod("getSampleRate").invoke(cfg);
+                            int bitsMask = (int) cfg.getClass().getMethod("getBitsPerSample").invoke(cfg);
+                            res[0] = mapBtSampleRate(srMask);
+                            res[1] = mapBtBits(bitsMask);
+                        }
                     }
                 }
-                return frames * outChannels * 4;
-            }
-            if (srcEncoding == 22) { // AudioFormat.ENCODING_PCM_32BIT
-                ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-                for (int f = 0; f < frames; f++) {
-                    int base = f * srcFrameBytes;
-                    dst.putFloat(sbb.getInt(base) / 2147483648.0f);
-                    if (outChannels > 1) dst.putFloat(sbb.getInt(base + 4) / 2147483648.0f);
-                }
-                return frames * outChannels * 4;
-            }
-            // Default: AudioFormat.ENCODING_PCM_16BIT
-            ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-            for (int f = 0; f < frames; f++) {
-                int base = f * srcFrameBytes;
-                dst.putFloat(sbb.getShort(base) / 32768.0f);
-                if (outChannels > 1) dst.putFloat(sbb.getShort(base + 2) / 32768.0f);
-            }
-            return frames * outChannels * 4;
+            } catch (Exception ignored) {}
+            return res;
         }
 
-        private int convertPcmTo16Bit(byte[] src, int sizeBytes, int srcEncoding, int srcChannels, byte[] dst16) {
-            int outChannels = Math.min(2, Math.max(1, srcChannels));
-            if (srcEncoding == AudioFormat.ENCODING_PCM_16BIT && srcChannels <= 2) {
-                System.arraycopy(src, 0, dst16, 0, sizeBytes);
-                return sizeBytes;
-            }
-            ByteBuffer dst = ByteBuffer.wrap(dst16).order(ByteOrder.LITTLE_ENDIAN);
-            int bps = srcEncoding == AudioFormat.ENCODING_PCM_FLOAT || srcEncoding == 22 ? 4 : (srcEncoding == 21 ? 3 : 2);
-            int srcFrameBytes = Math.max(bps, srcChannels * bps);
-            int frames = sizeBytes / srcFrameBytes;
+        private String formatRateTag(int rateHz) {
+            if (rateHz == 44100) return "44.1 kHz";
+            if (rateHz == 88200) return "88.2 kHz";
+            if (rateHz == 176400) return "176.4 kHz";
+            return String.format(Locale.US, "%.1f kHz", rateHz / 1000.0);
+        }
 
-            if (srcEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-                for (int f = 0; f < frames; f++) {
-                    int base = f * srcFrameBytes;
-                    for (int c = 0; c < outChannels; c++) {
-                        float v = Math.max(-1.0f, Math.min(1.0f, sbb.getFloat(base + c * 4)));
-                        dst.putShort((short) Math.round(v * 32767.0f));
+        private String formatBitsLabelFromAndroidEnc(int enc, boolean isQ8_24) {
+            if (enc == AudioFormat.ENCODING_PCM_FLOAT) return "Float32";
+            if (enc == 22) return isQ8_24 ? "32 (8.24) bit" : "32 bit";
+            if (enc == 21) return "24 bit";
+            return "16 bit";
+        }
+
+        private String formatSelectedModeLabel(String mode) {
+            if ("codec".equals(mode)) return "Codec";
+            if ("auto".equals(mode)) return "Otomatik";
+            if ("16".equals(mode)) return "16 bit";
+            if ("24".equals(mode)) return "24 bit";
+            if ("32".equals(mode)) return "32 bit";
+            if ("float32".equals(mode)) return "Float32";
+            if ("32_8_24".equals(mode)) return "32 (8.24) bit";
+            return dspTargetBits + " bit";
+        }
+
+        private AudioTrack createAudioTrackForEncoding(
+                AudioAttributes attrs,
+                int sampleRate,
+                int channels,
+                int channelMask,
+                int encoding,
+                boolean isHiResMode
+        ) {
+            if (encoding != AudioFormat.ENCODING_PCM_16BIT && Build.VERSION.SDK_INT < 21) return null;
+            if ((encoding == 21 || encoding == 22) && Build.VERSION.SDK_INT < 31) return null;
+            try {
+                int minBuf = AudioTrack.getMinBufferSize(sampleRate, channelMask, encoding);
+                if (minBuf <= 0) return null;
+                int bps = (encoding == AudioFormat.ENCODING_PCM_FLOAT || encoding == 22) ? 4 : (encoding == 21 ? 3 : 2);
+                int frameBytes = Math.max(2, bps * channels);
+                int baseBuf = Math.max(minBuf * 2, encoding == AudioFormat.ENCODING_PCM_16BIT ? 16384 : 32768);
+                int alignedBuf = ((baseBuf + frameBytes - 1) / frameBytes) * frameBytes;
+                AudioFormat af = new AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(channelMask)
+                        .setEncoding(encoding)
+                        .build();
+
+                AudioTrack tr = null;
+                if (Build.VERSION.SDK_INT >= 26 && isHiResMode) {
+                    try {
+                        tr = new AudioTrack.Builder()
+                                .setAudioAttributes(attrs)
+                                .setAudioFormat(af)
+                                .setBufferSizeInBytes(alignedBuf)
+                                .setTransferMode(AudioTrack.MODE_STREAM)
+                                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
+                                .build();
+                    } catch (Exception ignored) {
+                        tr = null;
                     }
                 }
-                return frames * outChannels * 2;
-            }
-            if (srcEncoding == 21) {
-                for (int f = 0; f < frames; f++) {
-                    int base = f * srcFrameBytes;
-                    for (int c = 0; c < outChannels; c++) {
-                        int off = base + c * 3;
-                        int s = (src[off + 1] & 0xFF) | (src[off + 2] << 8);
-                        dst.putShort((short) s);
-                    }
+                if (tr == null) {
+                    tr = new AudioTrack(
+                            attrs,
+                            af,
+                            alignedBuf,
+                            AudioTrack.MODE_STREAM,
+                            AudioManager.AUDIO_SESSION_ID_GENERATE
+                    );
                 }
-                return frames * outChannels * 2;
-            }
-            if (srcEncoding == 22) {
-                ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-                for (int f = 0; f < frames; f++) {
-                    int base = f * srcFrameBytes;
-                    dst.putShort((short) (sbb.getInt(base) >> 16));
-                    if (outChannels > 1) dst.putShort((short) (sbb.getInt(base + 4) >> 16));
+                if (tr.getState() == AudioTrack.STATE_INITIALIZED) {
+                    return tr;
                 }
-                return frames * outChannels * 2;
-            }
-            // 16-bit with >2 channels
-            ByteBuffer sbb = ByteBuffer.wrap(src, 0, sizeBytes).order(ByteOrder.LITTLE_ENDIAN);
-            for (int f = 0; f < frames; f++) {
-                int base = f * srcFrameBytes;
-                dst.putShort(sbb.getShort(base));
-                if (outChannels > 1) dst.putShort(sbb.getShort(base + 2));
-            }
-            return frames * outChannels * 2;
+                try { tr.release(); } catch (Exception ignored) {}
+            } catch (Exception ignored) {}
+            return null;
         }
 
         private boolean openExtractorDataSource(MediaExtractor extractor, String filePath, String contentUri) {
@@ -2112,12 +2872,14 @@ public class MainActivity extends BridgeActivity {
 
             final long mySession = ++playbackSessionSeq;
             stopRequested = false;
+            trackReconfigureRequested = false;
             nativePaused = false;
             nativeEnded = false;
             usingFallbackMediaPlayer = false;
             pendingSeekSec = -1.0;
             nativeCurrentTimeSec = 0.0;
             nativeDirectBypassActive = bypassMixer;
+            activeOutputDriverKind = dspOutputDriver != null ? dspOutputDriver : "audiotrack";
             nativeActive = true;
             nativePlaying = true;
 
@@ -2184,23 +2946,61 @@ public class MainActivity extends BridgeActivity {
                         codecPcmEncoding = stdFmt.getInteger(MediaFormat.KEY_PCM_ENCODING);
                     }
                     int trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+                    boolean trackReady = false;
+                    boolean isQ8_24Mode = false;
+                    int activeOutSampleRate = sr > 0 ? sr : 48000;
+                    AudioAttributes trackAttrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    int trackChannelMask = AudioFormat.CHANNEL_OUT_STEREO;
+                    AudioDeviceInfo trackPrefDev = null;
                     MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                     boolean inputDone = false;
                     boolean outputDone = false;
                     byte[] tempBuf = new byte[65536];
-                    byte[] dspWorkBuf = new byte[131072];
-                    float[] floatWriteBuf = new float[32768];
+                    double[] inDoubleBuf = new double[65536];
+                    double[] extDoubleScratch = new double[65544];
+                    double[] outDoubleBuf = new double[131072];
+                    byte[] dspWorkBuf = new byte[524288];
+                    float[] floatWriteBuf = new float[131072];
                     int idleOutputSpin = 0;
 
                     while (!stopRequested && mySession == playbackSessionSeq && !outputDone) {
                         if (nativePaused) {
-                            if (track != null && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                            if ("aaudio".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                                try { nativeNdkPauseAAudio(); } catch (Throwable ignored) {}
+                            } else if ("opensles".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                                try { nativeNdkPauseOpenSl(); } catch (Throwable ignored) {}
+                            } else if (track != null && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
                                 try { track.pause(); } catch (Exception ignored) {}
                             }
                             try { Thread.sleep(25); } catch (InterruptedException ignored) { break; }
                             continue;
-                        } else if (track != null && track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
-                            try { track.play(); } catch (Exception ignored) {}
+                        }
+                        if (trackReconfigureRequested && trackReady) {
+                            trackReconfigureRequested = false;
+                            if (NATIVE_CPP_LOADED) {
+                                try { nativeNdkCloseAAudio(); } catch (Throwable ignored) {}
+                                try { nativeNdkCloseOpenSl(); } catch (Throwable ignored) {}
+                            }
+                            if (track != null) {
+                                try { track.pause(); track.flush(); track.stop(); track.release(); } catch (Exception ignored) {}
+                                track = null;
+                                currentAudioTrack = null;
+                            }
+                            trackReady = false;
+                            java.util.Arrays.fill(resampPrev, 0.0);
+                            resampPhase = 0.0;
+                        }
+                        if (trackReady) {
+                            if ("aaudio".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                                try { nativeNdkResumeAAudio(); } catch (Throwable ignored) {}
+                            } else if ("opensles".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                                try { nativeNdkResumeOpenSl(); } catch (Throwable ignored) {}
+                            } else if (track != null && track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
+                                try { track.play(); } catch (Exception ignored) {}
+                            }
                         }
 
                         double seekTarget = pendingSeekSec;
@@ -2208,7 +3008,13 @@ public class MainActivity extends BridgeActivity {
                             pendingSeekSec = -1.0;
                             extractor.seekTo((long) (seekTarget * 1_000_000.0), MediaExtractor.SEEK_TO_CLOSEST_SYNC);
                             codec.flush();
-                            if (track != null) track.flush();
+                            if ("aaudio".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                                try { nativeNdkFlushAAudio(); } catch (Throwable ignored) {}
+                            } else if ("opensles".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                                try { nativeNdkFlushOpenSl(); } catch (Throwable ignored) {}
+                            } else if (track != null) {
+                                try { track.flush(); } catch (Exception ignored) {}
+                            }
                             resetAllDspFilters();
                             inputDone = false;
                             nativeCurrentTimeSec = seekTarget;
@@ -2246,14 +3052,21 @@ public class MainActivity extends BridgeActivity {
                             } else {
                                 codecPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
                             }
+                            if (NATIVE_CPP_LOADED) {
+                                try { nativeNdkCloseAAudio(); } catch (Throwable ignored) {}
+                                try { nativeNdkCloseOpenSl(); } catch (Throwable ignored) {}
+                            }
                             if (track != null) {
                                 try { track.stop(); track.release(); } catch (Exception ignored) {}
                                 track = null;
                                 currentAudioTrack = null;
                             }
+                            trackReady = false;
+                            java.util.Arrays.fill(resampPrev, 0.0);
+                            resampPhase = 0.0;
                         } else if (outIdx >= 0) {
                             idleOutputSpin = 0;
-                            if (track == null) {
+                            if (!trackReady) {
                                 try {
                                     MediaFormat curFmt = codec.getOutputFormat();
                                     if (curFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
@@ -2269,101 +3082,234 @@ public class MainActivity extends BridgeActivity {
                                     }
                                 } catch (Exception ignored) {}
 
-                                nativeSampleRate = sr > 0 ? sr : 48000;
+                                int trackInRate = sr > 0 ? sr : 48000;
                                 nativeChannels = Math.max(1, Math.min(2, ch));
-                                int channelMask = nativeChannels == 1
+                                trackChannelMask = nativeChannels == 1
                                         ? AudioFormat.CHANNEL_OUT_MONO
                                         : AudioFormat.CHANNEL_OUT_STEREO;
 
-                                AudioAttributes attrs = new AudioAttributes.Builder()
-                                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                        .build();
-
                                 AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                                AudioDeviceInfo prefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
-                                AudioDeviceInfo displayDev = prefDev != null ? prefDev : detectActiveOutputDeviceForDisplay(am);
+                                trackPrefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
+                                AudioDeviceInfo displayDev = trackPrefDev != null ? trackPrefDev : detectActiveOutputDeviceForDisplay(am);
+                                int[] btParams = getBtNegotiatedCodecParams();
 
-                                // Only use 32-bit float AudioTrack when an external USB DAC is active or decoder outputs >16-bit PCM directly
-                                boolean isUsbActive = prefDev != null && isUsbAudioType(prefDev.getType());
-                                boolean wantFloatTrack = isUsbActive
-                                        && (bypassMixer || codecPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT || codecPcmEncoding == 21 || codecPcmEncoding == 22);
+                                // 1. Resolve Requested Sample Rate (Follow Track / Codec / Auto / Fixed)
+                                String rateMode = dspSampleRateMode != null ? dspSampleRateMode : "follow";
+                                int reqRate = trackInRate;
+                                if ("codec".equals(rateMode)) {
+                                    if (btParams[0] > 0) reqRate = btParams[0];
+                                    else if (Build.VERSION.SDK_INT >= 23 && displayDev != null && displayDev.getSampleRates().length > 0) {
+                                        int bestDevRate = trackInRate;
+                                        for (int r : displayDev.getSampleRates()) {
+                                            if (r <= 192000 && r > bestDevRate) bestDevRate = r;
+                                        }
+                                        reqRate = bestDevRate;
+                                    }
+                                } else if ("auto".equals(rateMode)) {
+                                    if (btParams[0] > 0) {
+                                        reqRate = Math.min(Math.max(trackInRate, btParams[0]), btParams[0]);
+                                    } else if (Build.VERSION.SDK_INT >= 23 && displayDev != null && displayDev.getSampleRates().length > 0) {
+                                        boolean supported = false;
+                                        for (int r : displayDev.getSampleRates()) {
+                                            if (r == trackInRate) { supported = true; break; }
+                                        }
+                                        reqRate = supported ? trackInRate : 48000;
+                                    }
+                                } else if ("fixed".equals(rateMode)) {
+                                    reqRate = Math.max(44100, Math.min(384000, dspTargetSampleRate > 0 ? dspTargetSampleRate : trackInRate));
+                                }
 
-                                trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
-                                if (wantFloatTrack && Build.VERSION.SDK_INT >= 21) {
-                                    int floatMinBuf = AudioTrack.getMinBufferSize(nativeSampleRate, channelMask, AudioFormat.ENCODING_PCM_FLOAT);
-                                    if (floatMinBuf > 0) {
-                                        try {
-                                            AudioFormat floatAf = new AudioFormat.Builder()
-                                                    .setSampleRate(nativeSampleRate)
-                                                    .setChannelMask(channelMask)
-                                                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                                                    .build();
-                                            track = new AudioTrack(
-                                                    attrs,
-                                                    floatAf,
-                                                    Math.max(floatMinBuf * 2, 32768),
-                                                    AudioTrack.MODE_STREAM,
-                                                    AudioManager.AUDIO_SESSION_ID_GENERATE
-                                            );
-                                            if (track.getState() == AudioTrack.STATE_INITIALIZED) {
-                                                trackPcmEncoding = AudioFormat.ENCODING_PCM_FLOAT;
-                                            } else {
-                                                try { track.release(); } catch (Exception ignored) {}
-                                                track = null;
-                                            }
-                                        } catch (Exception ignored) {
-                                            track = null;
+                                // Build safe sample rate candidate chain so opening never crashes on device HAL limits
+                                int[] rateCandidates;
+                                if (reqRate > 192000) {
+                                    rateCandidates = new int[]{reqRate, 192000, 96000, 48000, trackInRate};
+                                } else if (reqRate != trackInRate) {
+                                    rateCandidates = new int[]{reqRate, trackInRate, 96000, 48000};
+                                } else {
+                                    rateCandidates = new int[]{trackInRate, 48000};
+                                }
+
+                                // 2. Resolve Requested Sample Format (Codec / Auto / 16 / 24 / 32 / Float32 / 32 (8.24))
+                                String fmtMode = dspSampleFormatMode != null ? dspSampleFormatMode : "auto";
+                                isQ8_24Mode = "32_8_24".equals(fmtMode);
+                                int resolvedBits = 24;
+                                if ("codec".equals(fmtMode)) {
+                                    if (btParams[1] > 0) resolvedBits = btParams[1];
+                                    else resolvedBits = 24;
+                                } else if ("16".equals(fmtMode)) {
+                                    resolvedBits = 16;
+                                } else if ("24".equals(fmtMode)) {
+                                    resolvedBits = 24;
+                                } else if ("32".equals(fmtMode)) {
+                                    resolvedBits = 32;
+                                } else if ("float32".equals(fmtMode)) {
+                                    resolvedBits = 32;
+                                } else if ("32_8_24".equals(fmtMode)) {
+                                    resolvedBits = 32;
+                                } else {
+                                    resolvedBits = dspTargetBits == 16 ? 16 : (dspTargetBits == 32 ? 32 : 24);
+                                }
+
+                                int[] candidateEncodings;
+                                if ("float32".equals(fmtMode)) {
+                                    candidateEncodings = Build.VERSION.SDK_INT >= 31
+                                            ? new int[]{AudioFormat.ENCODING_PCM_FLOAT, 22, 21, AudioFormat.ENCODING_PCM_16BIT}
+                                            : (Build.VERSION.SDK_INT >= 21
+                                                ? new int[]{AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT}
+                                                : new int[]{AudioFormat.ENCODING_PCM_16BIT});
+                                } else if ("32_8_24".equals(fmtMode) || resolvedBits == 32) {
+                                    if (Build.VERSION.SDK_INT >= 31) {
+                                        candidateEncodings = "32_8_24".equals(fmtMode)
+                                                ? new int[]{22, 21, AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT}
+                                                : new int[]{22, AudioFormat.ENCODING_PCM_FLOAT, 21, AudioFormat.ENCODING_PCM_16BIT};
+                                    } else if (Build.VERSION.SDK_INT >= 21) {
+                                        candidateEncodings = new int[]{AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT};
+                                    } else {
+                                        candidateEncodings = new int[]{AudioFormat.ENCODING_PCM_16BIT};
+                                    }
+                                } else if (resolvedBits == 24) {
+                                    if (Build.VERSION.SDK_INT >= 31) {
+                                        candidateEncodings = new int[]{21, AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT};
+                                    } else if (Build.VERSION.SDK_INT >= 21) {
+                                        candidateEncodings = new int[]{AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT};
+                                    } else {
+                                        candidateEncodings = new int[]{AudioFormat.ENCODING_PCM_16BIT};
+                                    }
+                                } else {
+                                    candidateEncodings = new int[]{AudioFormat.ENCODING_PCM_16BIT};
+                                }
+
+                                // 3. Dispatch Selected Output Driver (AAudio / OpenSL ES / Hi-Res / AudioTrack)
+                                String reqDriver = dspOutputDriver != null ? dspOutputDriver : "audiotrack";
+                                boolean driverOpened = false;
+                                int openedRate = trackInRate;
+
+                                // 3A. Try AAudio C++ NDK Driver
+                                if ("aaudio".equals(reqDriver) && NATIVE_CPP_LOADED && nativeNdkHasAAudio()) {
+                                    int prefDevId = (trackPrefDev != null && Build.VERSION.SDK_INT >= 23) ? trackPrefDev.getId() : 0;
+                                    int aaFmt = 1; // 1=I16, 2=FLOAT, 3=I24_PACKED, 4=I32
+                                    if ("float32".equals(fmtMode)) aaFmt = 2;
+                                    else if ("32_8_24".equals(fmtMode) || resolvedBits == 32) aaFmt = Build.VERSION.SDK_INT >= 31 ? 4 : 2;
+                                    else if (resolvedBits == 24) aaFmt = Build.VERSION.SDK_INT >= 31 ? 3 : 2;
+                                    int aaPerf = 10; // 10=AAUDIO_PERFORMANCE_MODE_NONE (Hi-Res Direct)
+
+                                    for (int candSr : rateCandidates) {
+                                        if (candSr <= 0) continue;
+                                        if (nativeNdkOpenAAudio(candSr, nativeChannels, aaFmt, prefDevId, aaPerf)) {
+                                            int realSr = nativeNdkGetAAudioSampleRate();
+                                            int realFmt = nativeNdkGetAAudioFormat();
+                                            openedRate = realSr > 0 ? realSr : candSr;
+                                            if (realFmt == 2) trackPcmEncoding = AudioFormat.ENCODING_PCM_FLOAT;
+                                            else if (realFmt == 3) trackPcmEncoding = 21;
+                                            else if (realFmt == 4) trackPcmEncoding = 22;
+                                            else trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+
+                                            activeOutputDriverKind = "aaudio";
+                                            nativeActiveDriver = "AAudio";
+                                            driverOpened = true;
+                                            break;
                                         }
                                     }
                                 }
 
-                                if (track == null) {
-                                    trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
-                                    int minBuf = AudioTrack.getMinBufferSize(nativeSampleRate, channelMask, trackPcmEncoding);
-                                    if (minBuf <= 0) {
-                                        minBuf = nativeSampleRate * nativeChannels * 2 / 10;
-                                    }
-                                    int bufSize = Math.max(minBuf * 2, 16384);
-                                    AudioFormat af = new AudioFormat.Builder()
-                                            .setSampleRate(nativeSampleRate)
-                                            .setChannelMask(channelMask)
-                                            .setEncoding(trackPcmEncoding)
-                                            .build();
-                                    track = new AudioTrack(
-                                            attrs,
-                                            af,
-                                            bufSize,
-                                            AudioTrack.MODE_STREAM,
-                                            AudioManager.AUDIO_SESSION_ID_GENERATE
-                                    );
-                                    if (track.getState() != AudioTrack.STATE_INITIALIZED) {
-                                        try { track.release(); } catch (Exception ignored) {}
-                                        throw new Exception("AudioTrack failed to initialize");
+                                // 3B. Try OpenSL ES C++ NDK Driver
+                                if (!driverOpened && "opensles".equals(reqDriver) && NATIVE_CPP_LOADED) {
+                                    int slFmt = 1;
+                                    if ("float32".equals(fmtMode)) slFmt = 2;
+                                    else if ("32_8_24".equals(fmtMode) || resolvedBits == 32) slFmt = 4;
+                                    else if (resolvedBits == 24) slFmt = 3;
+
+                                    for (int candSr : rateCandidates) {
+                                        if (candSr <= 0) continue;
+                                        if (nativeNdkOpenOpenSl(candSr, nativeChannels, slFmt)) {
+                                            int realSr = nativeNdkGetOpenSlSampleRate();
+                                            int realFmt = nativeNdkGetOpenSlFormat();
+                                            openedRate = realSr > 0 ? realSr : candSr;
+                                            if (realFmt == 2) trackPcmEncoding = AudioFormat.ENCODING_PCM_FLOAT;
+                                            else if (realFmt == 3) trackPcmEncoding = 21;
+                                            else if (realFmt == 4) trackPcmEncoding = 22;
+                                            else trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+
+                                            try { nativeNdkSetOpenSlVolume(nativeVolume); } catch (Throwable ignored) {}
+                                            activeOutputDriverKind = "opensles";
+                                            nativeActiveDriver = "OpenSL ES";
+                                            driverOpened = true;
+                                            break;
+                                        }
                                     }
                                 }
 
-                                nativePcmBits = (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT || codecPcmEncoding == 22)
-                                        ? 32 : (codecPcmEncoding == 21 ? 24 : 16);
-                                currentAudioTrack = track;
+                                // 3C. AudioTrack / Hi-Res Direct Driver (also serves as automatic safe fallback)
+                                if (!driverOpened) {
+                                    boolean wantHiRes = "hires".equals(reqDriver);
+                                    track = null;
+                                    trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+                                    outerLoop:
+                                    for (int candSr : rateCandidates) {
+                                        if (candSr <= 0) continue;
+                                        for (int candEnc : candidateEncodings) {
+                                            AudioTrack candTrack = createAudioTrackForEncoding(
+                                                    trackAttrs, candSr, nativeChannels, trackChannelMask, candEnc, wantHiRes
+                                            );
+                                            if (candTrack != null) {
+                                                track = candTrack;
+                                                trackPcmEncoding = candEnc;
+                                                openedRate = candSr;
+                                                break outerLoop;
+                                            }
+                                        }
+                                    }
+                                    if (track == null) {
+                                        throw new Exception("AudioTrack failed to initialize");
+                                    }
+                                    currentAudioTrack = track;
+                                    activeOutputDriverKind = wantHiRes ? "hires" : "audiotrack";
+                                    nativeActiveDriver = wantHiRes ? "Hi-Res Direct" : "AudioTrack";
+                                    try {
+                                        if (trackPrefDev != null && Build.VERSION.SDK_INT >= 23) {
+                                            track.setPreferredDevice(trackPrefDev);
+                                        }
+                                    } catch (Exception ignored) {}
+                                    track.setVolume(nativeVolume);
+                                    track.play();
+                                    driverOpened = true;
+                                }
+
+                                activeOutSampleRate = openedRate;
+                                nativeSampleRate = openedRate;
+                                if (trackPcmEncoding == 21) {
+                                    nativePcmBits = 24;
+                                    nativePcmEncodingLabel = "PCM 24-Bit";
+                                } else if (trackPcmEncoding == 22) {
+                                    nativePcmBits = 32;
+                                    nativePcmEncodingLabel = isQ8_24Mode ? "PCM 32 (8.24) Bit" : "PCM 32-Bit";
+                                } else if (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                                    nativePcmBits = 32;
+                                    nativePcmEncodingLabel = "PCM 32-Bit Float";
+                                } else {
+                                    nativePcmBits = 16;
+                                    nativePcmEncodingLabel = "PCM 16-Bit";
+                                }
+
+                                nativeSelectedFormatLabel = formatSelectedModeLabel(fmtMode);
+                                int usedBitsDisplay = resolvedBits;
+                                nativeUsedFormatLabel = usedBitsDisplay + " bit · " + formatRateTag(reqRate);
+                                nativeOutputFormatLabel = formatBitsLabelFromAndroidEnc(trackPcmEncoding, isQ8_24Mode)
+                                        + " · " + formatRateTag(openedRate);
 
                                 try {
-                                    if (prefDev != null && Build.VERSION.SDK_INT >= 23) {
-                                        track.setPreferredDevice(prefDev);
-                                    }
                                     if (displayDev != null && Build.VERSION.SDK_INT >= 23) {
                                         CharSequence pname = displayDev.getProductName();
                                         nativeActiveDeviceName = pname != null && pname.length() > 0
                                                 ? pname.toString() : mapDeviceType(displayDev.getType());
                                         nativeActiveDeviceType = mapDeviceType(displayDev.getType());
                                     } else {
-                                        nativeActiveDeviceName = "Android Direct PCM (" + (nativeSampleRate / 1000.0) + "kHz)";
-                                        nativeActiveDeviceType = "AudioTrack Direct";
+                                        nativeActiveDeviceName = nativeActiveDriver + " " + nativeOutputFormatLabel;
+                                        nativeActiveDeviceType = nativeActiveDriver;
                                     }
                                 } catch (Exception ignored) {}
 
-                                track.setVolume(nativeVolume);
-                                track.play();
+                                trackReady = true;
                                 playbackStarted = true;
                             }
 
@@ -2376,38 +3322,140 @@ public class MainActivity extends BridgeActivity {
                                 }
                                 outBuf.get(tempBuf, 0, info.size);
 
-                                int neededWorkBytes = trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
-                                        ? (info.size * 2 + 16)
-                                        : (info.size + 16);
-                                if (dspWorkBuf.length < neededWorkBytes) {
-                                    dspWorkBuf = new byte[neededWorkBytes];
+                                int codecBps = (codecPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT || codecPcmEncoding == 22) ? 4 : (codecPcmEncoding == 21 ? 3 : 2);
+                                int approxInFrames = (info.size / Math.max(1, ch * codecBps)) + 16;
+                                if (inDoubleBuf.length < approxInFrames * 2) {
+                                    inDoubleBuf = new double[approxInFrames * 2];
+                                }
+                                if (extDoubleScratch.length < (approxInFrames + 8) * 2) {
+                                    extDoubleScratch = new double[(approxInFrames + 8) * 2];
                                 }
 
-                                int workSize = trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
-                                        ? convertPcmToFloat(tempBuf, info.size, codecPcmEncoding, ch, dspWorkBuf)
-                                        : convertPcmTo16Bit(tempBuf, info.size, codecPcmEncoding, ch, dspWorkBuf);
+                                int inFrames = decodeBytesToStereoDouble(tempBuf, info.size, codecPcmEncoding, ch, inDoubleBuf);
+                                int trackInRate = sr > 0 ? sr : 48000;
+                                double rateScale = (activeOutSampleRate > 0 && trackInRate > 0)
+                                        ? ((double) activeOutSampleRate / (double) trackInRate)
+                                        : 1.0;
+                                int maxOutFrames = (int) Math.ceil(inFrames * Math.max(1.0, rateScale)) + 64;
+                                if (outDoubleBuf.length < maxOutFrames * 2) {
+                                    outDoubleBuf = new double[maxOutFrames * 2];
+                                }
 
-                                if (workSize > 0) {
-                                    processPcmWithDsp(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding, nativeSampleRate);
-                                    updatePcmTelemetry(dspWorkBuf, workSize, nativeChannels, trackPcmEncoding);
-                                    int written;
-                                    if (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT && Build.VERSION.SDK_INT >= 21) {
-                                        int floatCount = workSize / 4;
-                                        if (floatWriteBuf.length < floatCount) {
-                                            floatWriteBuf = new float[floatCount];
-                                        }
-                                        ByteBuffer.wrap(dspWorkBuf, 0, workSize)
-                                                .order(ByteOrder.LITTLE_ENDIAN)
-                                                .asFloatBuffer()
-                                                .get(floatWriteBuf, 0, floatCount);
-                                        written = track.write(floatWriteBuf, 0, floatCount, AudioTrack.WRITE_BLOCKING);
-                                    } else {
-                                        written = track.write(dspWorkBuf, 0, workSize);
+                                int outFrames = resampleStereoDouble(
+                                        inDoubleBuf, inFrames, trackInRate, activeOutSampleRate, extDoubleScratch, outDoubleBuf
+                                );
+
+                                if (outFrames > 0) {
+                                    processStereoDoubleDsp(outDoubleBuf, outFrames, nativeChannels, activeOutSampleRate);
+
+                                    int neededWorkBytes = outFrames * nativeChannels * 4 + 64;
+                                    if (dspWorkBuf.length < neededWorkBytes) {
+                                        dspWorkBuf = new byte[neededWorkBytes];
                                     }
+                                    int floatNeeded = outFrames * nativeChannels;
+                                    if (floatWriteBuf.length < floatNeeded) {
+                                        floatWriteBuf = new float[floatNeeded];
+                                    }
+
+                                    double softVol = "aaudio".equals(activeOutputDriverKind) ? nativeVolume : 1.0;
+                                    int workSize = encodeStereoDoubleToTarget(
+                                            outDoubleBuf,
+                                            outFrames,
+                                            nativeChannels,
+                                            trackPcmEncoding,
+                                            isQ8_24Mode,
+                                            softVol,
+                                            dspWorkBuf,
+                                            trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT ? floatWriteBuf : null
+                                    );
+
+                                    int written = -1;
+                                    if ("aaudio".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                                        written = nativeNdkWriteAAudio(dspWorkBuf, 0, outFrames);
+                                        if (written < 0 && !audioFramesOutput) {
+                                            // Automatic safe fallback to AudioTrack if AAudio write fails
+                                            try { nativeNdkCloseAAudio(); } catch (Throwable ignored) {}
+                                            AudioTrack fbTrack = createAudioTrackForEncoding(
+                                                    trackAttrs, activeOutSampleRate, nativeChannels, trackChannelMask, AudioFormat.ENCODING_PCM_16BIT, false
+                                            );
+                                            if (fbTrack != null) {
+                                                track = fbTrack;
+                                                currentAudioTrack = track;
+                                                activeOutputDriverKind = "audiotrack";
+                                                nativeActiveDriver = "AudioTrack (Fallback)";
+                                                trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+                                                nativePcmBits = 16;
+                                                nativePcmEncodingLabel = "PCM 16-Bit";
+                                                nativeOutputFormatLabel = "16 bit · " + formatRateTag(activeOutSampleRate);
+                                                try {
+                                                    if (trackPrefDev != null && Build.VERSION.SDK_INT >= 23) track.setPreferredDevice(trackPrefDev);
+                                                } catch (Exception ignored) {}
+                                                track.setVolume(nativeVolume);
+                                                track.play();
+                                                workSize = encodeStereoDoubleToTarget(outDoubleBuf, outFrames, nativeChannels, trackPcmEncoding, false, 1.0, dspWorkBuf, null);
+                                                written = track.write(dspWorkBuf, 0, workSize);
+                                            }
+                                        }
+                                    } else if ("opensles".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                                        written = nativeNdkWriteOpenSl(dspWorkBuf, workSize);
+                                        if (written < 0 && !audioFramesOutput) {
+                                            try { nativeNdkCloseOpenSl(); } catch (Throwable ignored) {}
+                                            AudioTrack fbTrack = createAudioTrackForEncoding(
+                                                    trackAttrs, activeOutSampleRate, nativeChannels, trackChannelMask, AudioFormat.ENCODING_PCM_16BIT, false
+                                            );
+                                            if (fbTrack != null) {
+                                                track = fbTrack;
+                                                currentAudioTrack = track;
+                                                activeOutputDriverKind = "audiotrack";
+                                                nativeActiveDriver = "AudioTrack (Fallback)";
+                                                trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+                                                nativePcmBits = 16;
+                                                nativePcmEncodingLabel = "PCM 16-Bit";
+                                                nativeOutputFormatLabel = "16 bit · " + formatRateTag(activeOutSampleRate);
+                                                try {
+                                                    if (trackPrefDev != null && Build.VERSION.SDK_INT >= 23) track.setPreferredDevice(trackPrefDev);
+                                                } catch (Exception ignored) {}
+                                                track.setVolume(nativeVolume);
+                                                track.play();
+                                                workSize = encodeStereoDoubleToTarget(outDoubleBuf, outFrames, nativeChannels, trackPcmEncoding, false, 1.0, dspWorkBuf, null);
+                                                written = track.write(dspWorkBuf, 0, workSize);
+                                            }
+                                        }
+                                    } else if (track != null) {
+                                        if (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT && Build.VERSION.SDK_INT >= 21) {
+                                            written = track.write(floatWriteBuf, 0, floatNeeded, AudioTrack.WRITE_BLOCKING);
+                                        } else {
+                                            written = track.write(dspWorkBuf, 0, workSize);
+                                        }
+                                        if (written < 0 && !audioFramesOutput && trackPcmEncoding != AudioFormat.ENCODING_PCM_16BIT) {
+                                            try { track.stop(); track.release(); } catch (Exception ignored) {}
+                                            AudioTrack retryTrack = createAudioTrackForEncoding(
+                                                    trackAttrs, activeOutSampleRate, nativeChannels, trackChannelMask, AudioFormat.ENCODING_PCM_16BIT, false
+                                            );
+                                            if (retryTrack != null) {
+                                                track = retryTrack;
+                                                trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+                                                nativePcmBits = 16;
+                                                nativePcmEncodingLabel = "PCM 16-Bit";
+                                                nativeOutputFormatLabel = "16 bit · " + formatRateTag(activeOutSampleRate);
+                                                currentAudioTrack = track;
+                                                try {
+                                                    if (trackPrefDev != null && Build.VERSION.SDK_INT >= 23) {
+                                                        track.setPreferredDevice(trackPrefDev);
+                                                    }
+                                                } catch (Exception ignored) {}
+                                                track.setVolume(nativeVolume);
+                                                track.play();
+                                                workSize = encodeStereoDoubleToTarget(outDoubleBuf, outFrames, nativeChannels, trackPcmEncoding, false, 1.0, dspWorkBuf, null);
+                                                written = track.write(dspWorkBuf, 0, workSize);
+                                            }
+                                        }
+                                    }
+
                                     if (written < 0) {
                                         codec.releaseOutputBuffer(outIdx, false);
                                         if (!audioFramesOutput) {
-                                            throw new Exception("AudioTrack initial write failed: " + written);
+                                            throw new Exception("Output sink initial write failed: " + written);
                                         }
                                         break;
                                     }
@@ -2434,6 +3482,10 @@ public class MainActivity extends BridgeActivity {
                     }
                 } catch (Throwable primaryEx) {
                     // Clean up primary decoder before trying Android MediaPlayer fallback
+                    if (NATIVE_CPP_LOADED) {
+                        try { nativeNdkCloseAAudio(); } catch (Throwable ignored) {}
+                        try { nativeNdkCloseOpenSl(); } catch (Throwable ignored) {}
+                    }
                     if (track != null) {
                         try { track.stop(); track.release(); } catch (Exception ignored) {}
                         track = null;
@@ -2467,7 +3519,8 @@ public class MainActivity extends BridgeActivity {
                             nativeDurationSec = Math.max(0.0, mp.getDuration() / 1000.0);
                             nativeSampleRate = 48000;
                             nativeChannels = 2;
-                            nativePcmBits = 24;
+                            nativePcmBits = dspTargetBits;
+                            nativePcmEncodingLabel = dspTargetBits == 32 ? "PCM 32-Bit" : (dspTargetBits == 24 ? "PCM 24-Bit" : "PCM 16-Bit");
                             nativeActiveDeviceName = "Android MediaPlayer (Otomatik)";
                             nativeActiveDeviceType = "Donanım Çözücü";
 
@@ -2562,10 +3615,19 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
 
+        private boolean dspDirectBypassActiveOrNot(boolean preferUsb) {
+            return nativeDirectBypassActive || preferUsb;
+        }
+
         @JavascriptInterface
         public void nativePause() {
             nativePaused = true;
             nativePlaying = false;
+            if ("aaudio".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                try { nativeNdkPauseAAudio(); } catch (Throwable ignored) {}
+            } else if ("opensles".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                try { nativeNdkPauseOpenSl(); } catch (Throwable ignored) {}
+            }
             MediaPlayer mp = fallbackMediaPlayer;
             if (usingFallbackMediaPlayer && mp != null) {
                 try {
@@ -2578,6 +3640,11 @@ public class MainActivity extends BridgeActivity {
         public void nativeResume() {
             nativePaused = false;
             nativePlaying = true;
+            if ("aaudio".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                try { nativeNdkResumeAAudio(); } catch (Throwable ignored) {}
+            } else if ("opensles".equals(activeOutputDriverKind) && NATIVE_CPP_LOADED) {
+                try { nativeNdkResumeOpenSl(); } catch (Throwable ignored) {}
+            }
             MediaPlayer mp = fallbackMediaPlayer;
             if (usingFallbackMediaPlayer && mp != null) {
                 try {
@@ -2607,6 +3674,9 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void nativeSetVolume(float vol) {
             nativeVolume = Math.max(0f, Math.min(1f, vol));
+            if (NATIVE_CPP_LOADED && "opensles".equals(activeOutputDriverKind)) {
+                try { nativeNdkSetOpenSlVolume(nativeVolume); } catch (Throwable ignored) {}
+            }
             AudioTrack tr = currentAudioTrack;
             if (tr != null) {
                 try { tr.setVolume(nativeVolume); } catch (Exception ignored) {}
@@ -2633,6 +3703,43 @@ public class MainActivity extends BridgeActivity {
                 dspDynamicThresholdDb = cfg.optDouble("dynamicThresholdDb", -18.0);
                 dspPreAmpDb = cfg.optDouble("preAmpDb", 0.0);
                 dspLimiterEnabled = cfg.optBoolean("limiterEnabled", true);
+
+                int reqBits = cfg.optInt("targetBitDepth", dspTargetBits);
+                if ((reqBits == 16 || reqBits == 24 || reqBits == 32) && reqBits != dspTargetBits) {
+                    dspTargetBits = reqBits;
+                    trackReconfigureRequested = true;
+                }
+
+                String reqDriver = cfg.optString("outputDriver", dspOutputDriver);
+                if (reqDriver != null && !reqDriver.isEmpty() && !reqDriver.equals(dspOutputDriver)) {
+                    dspOutputDriver = reqDriver;
+                    trackReconfigureRequested = true;
+                }
+
+                String reqFmtMode = cfg.optString("sampleFormatMode", dspSampleFormatMode);
+                if (reqFmtMode != null && !reqFmtMode.isEmpty() && !reqFmtMode.equals(dspSampleFormatMode)) {
+                    dspSampleFormatMode = reqFmtMode;
+                    trackReconfigureRequested = true;
+                }
+
+                String reqRateMode = cfg.optString("sampleRateMode", dspSampleRateMode);
+                if (reqRateMode != null && !reqRateMode.isEmpty() && !reqRateMode.equals(dspSampleRateMode)) {
+                    dspSampleRateMode = reqRateMode;
+                    trackReconfigureRequested = true;
+                }
+
+                int reqSr = cfg.optInt("targetSampleRate", dspTargetSampleRate);
+                if (reqSr > 0 && reqSr != dspTargetSampleRate) {
+                    dspTargetSampleRate = reqSr;
+                    if ("fixed".equals(dspSampleRateMode)) {
+                        trackReconfigureRequested = true;
+                    }
+                }
+
+                String reqP64 = cfg.optString("pipeline64Bit", dspPipeline64Mode);
+                if (reqP64 != null && !reqP64.isEmpty()) {
+                    dspPipeline64Mode = reqP64;
+                }
 
                 JSONArray eqArr = cfg.optJSONArray("eqGains");
                 if (eqArr != null) {
@@ -2680,6 +3787,12 @@ public class MainActivity extends BridgeActivity {
                 obj.put("sampleRate", nativeSampleRate);
                 obj.put("channelCount", nativeChannels);
                 obj.put("pcmBits", nativePcmBits);
+                obj.put("pcmEncodingLabel", nativePcmEncodingLabel);
+                obj.put("activeDriver", usingFallbackMediaPlayer ? "MediaPlayer" : nativeActiveDriver);
+                obj.put("selectedFormatLabel", nativeSelectedFormatLabel);
+                obj.put("usedFormatLabel", nativeUsedFormatLabel);
+                obj.put("outputFormatLabel", nativeOutputFormatLabel);
+                obj.put("pipeline64Active", nativePipeline64Active);
                 obj.put("activeDeviceName", nativeActiveDeviceName);
                 obj.put("activeDeviceType", nativeActiveDeviceType);
                 obj.put("isDirectBypassActive", nativeDirectBypassActive);
