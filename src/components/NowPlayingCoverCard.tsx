@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Bluetooth,
   Clock,
   Disc3,
   FileText,
+  Headphones,
   ListMusic,
   Mic2,
   Pause,
@@ -16,11 +18,14 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Speaker,
   ThumbsDown,
   ThumbsUp,
+  Usb,
 } from 'lucide-react';
 import { AudioTrack, LyricLine } from '../types/audio';
 import { extract24BitRgbFromImage, RgbColorInfo } from '../utils/rgbExtractor';
+import { RealAudioQualitySnapshot } from '../utils/audioQuality';
 import { AnalogVuMeters } from './AnalogVuMeters';
 import { SpectrumVisualizer } from './SpectrumVisualizer';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -50,6 +55,7 @@ export interface NowPlayingCoverCardProps {
   isPowerSaving?: boolean;
   dacBitDepth?: string;
   nativePcmBits?: number;
+  realQuality?: RealAudioQualitySnapshot;
 }
 
 export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
@@ -76,6 +82,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   isPowerSaving = false,
   dacBitDepth = '24',
   nativePcmBits,
+  realQuality,
 }) => {
   const { t } = useLanguage();
   const [viewMode, setViewMode] = useState<'cover' | 'lyrics' | 'analyzer'>('cover');
@@ -643,22 +650,93 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
       </div>
 
       {/* ================================================================= */}
-      {/* 6. QUIET UNBOXED AUDIO QUALITY TELEMETRY LINE                     */}
+      {/* 6. REAL AUDIO QUALITY & ACTIVE CODEC / ROUTE TELEMETRY            */}
       {/* ================================================================= */}
-      <button
-        type="button"
-        onClick={() => onOpenSettings && onOpenSettings('output')}
-        className="mt-1 px-3 py-1 text-[11px] font-mono-numbers tracking-wide text-white/65 hover:text-amber-400 flex items-center gap-1.5 transition-colors cursor-pointer"
-        title="DAC ve Ses Çıkışı Ayarları"
-      >
-        <span>{formatRateText}</span>
-        <span aria-hidden="true">·</span>
-        <span className="text-cyan-300 font-semibold">{effectivePcmBits}-Bit PCM</span>
-        <span aria-hidden="true">·</span>
-        <span>{formatBitrateText}</span>
-        <span aria-hidden="true">·</span>
-        <span className="font-bold text-amber-400">{formatCodecText}</span>
-      </button>
+      {(() => {
+        const displayRate = realQuality?.actualSampleRateLabel || formatRateText;
+        const rateConverted =
+          realQuality &&
+          realQuality.sourceSampleRateHz > 0 &&
+          realQuality.actualSampleRateHz > 0 &&
+          realQuality.sourceSampleRateHz !== realQuality.actualSampleRateHz;
+        const displayBits = realQuality?.actualBitDepthShort || `${effectivePcmBits}-Bit`;
+        const displayDriver = realQuality?.driverLabel || 'AudioTrack';
+        const routeKind = realQuality?.routeKind || 'speaker';
+
+        const RouteIcon =
+          routeKind === 'usbdac'
+            ? Usb
+            : routeKind === 'bluetooth'
+              ? Bluetooth
+              : routeKind === 'headphones'
+                ? Headphones
+                : Speaker;
+
+        const routeAccentClass =
+          routeKind === 'usbdac'
+            ? 'text-emerald-400'
+            : routeKind === 'bluetooth'
+              ? 'text-blue-400'
+              : routeKind === 'headphones'
+                ? 'text-cyan-300'
+                : 'text-white/70';
+
+        return (
+          <button
+            type="button"
+            onClick={() => onOpenSettings && onOpenSettings('output')}
+            className="mt-1 w-full max-w-[390px] px-2.5 py-1 rounded-xl border border-white/10 bg-black/40 hover:border-amber-400/40 text-[10.5px] font-mono-numbers tabular-nums text-white/75 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
+            title="Gerçek Çıkış Kalitesi & DAC / Bluetooth Codec Ayarları"
+          >
+            {/* Row 1: Real Sample Rate · Real Bit Depth · Driver · Track Codec */}
+            <div className="w-full flex items-center justify-center gap-1.5 truncate">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  realQuality?.isLiveNativePlayback
+                    ? 'bg-emerald-400'
+                    : isPlaying
+                      ? 'bg-amber-400'
+                      : 'bg-white/35'
+                }`}
+              />
+              <span className="font-bold text-white">
+                {rateConverted
+                  ? `${realQuality.sourceSampleRateLabel.replace(' kHz', '')}→${displayRate}`
+                  : displayRate}
+              </span>
+              <span className="text-white/30" aria-hidden="true">·</span>
+              <span className="text-cyan-300 font-bold">{displayBits}</span>
+              <span className="text-white/30" aria-hidden="true">·</span>
+              <span className="text-white/80">{displayDriver}</span>
+              <span className="text-white/30" aria-hidden="true">·</span>
+              <span className="font-bold text-amber-400">{formatCodecText}</span>
+              <span className="hidden sm:inline text-white/50">({formatBitrateText})</span>
+            </div>
+
+            {/* Row 2: Active Bluetooth Codec or USB DAC or Analog Route */}
+            <div className="w-full flex items-center justify-center gap-1.5 text-[10px] truncate">
+              <RouteIcon className={`w-3 h-3 shrink-0 ${routeAccentClass}`} />
+              <span className={`font-bold ${routeAccentClass}`}>
+                {routeKind === 'bluetooth'
+                  ? `BT ${realQuality?.codecBadge || 'Codec'}`
+                  : routeKind === 'usbdac'
+                    ? 'USB DAC'
+                    : realQuality?.codecBadge || 'Sistem Çıkışı'}
+              </span>
+              <span className="text-white/30" aria-hidden="true">·</span>
+              <span className="text-white/75 truncate max-w-[130px] sm:max-w-[165px]">
+                {realQuality?.deviceName || 'Dahili Çıkış'}
+              </span>
+              {realQuality?.codecSpecLine && (
+                <>
+                  <span className="text-white/30" aria-hidden="true">·</span>
+                  <span className="text-white/60 truncate">{realQuality.codecSpecLine}</span>
+                </>
+              )}
+            </div>
+          </button>
+        );
+      })()}
     </div>
   );
 };

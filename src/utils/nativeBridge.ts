@@ -61,6 +61,7 @@ export interface NativePlaybackState {
   currentTime: number;
   duration: number;
   sampleRate: number;
+  sourceSampleRate?: number;
   channelCount: number;
   pcmBits: number;
   pcmEncodingLabel?: string;
@@ -71,6 +72,15 @@ export interface NativePlaybackState {
   pipeline64Active?: boolean;
   activeDeviceName: string;
   activeDeviceType: string;
+  activeRouteKind?: 'usbdac' | 'bluetooth' | 'headphones' | 'speaker';
+  usbConnected?: boolean;
+  usbDeviceName?: string;
+  btConnected?: boolean;
+  btDeviceName?: string;
+  btCodecName?: string;
+  btSampleRateHz?: number;
+  btBitsPerSample?: number;
+  btBitrateLabel?: string;
   isDirectBypassActive: boolean;
 }
 

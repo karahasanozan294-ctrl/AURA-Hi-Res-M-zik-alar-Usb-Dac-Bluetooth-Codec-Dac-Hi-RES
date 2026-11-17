@@ -828,6 +828,7 @@ public class MainActivity extends BridgeActivity {
     private volatile double pendingSeekSec = -1.0;
     private volatile float nativeVolume = 0.85f;
     private volatile int nativeSampleRate = 48000;
+    private volatile int nativeSourceSampleRate = 48000;
     private volatile int nativeChannels = 2;
     private volatile int nativePcmBits = 24;
     private volatile String nativePcmEncodingLabel = "PCM 24-Bit";
@@ -2744,6 +2745,15 @@ public class MainActivity extends BridgeActivity {
             return res;
         }
 
+        private String resolveRouteKindFromDevice(AudioDeviceInfo dev) {
+            if (dev == null || Build.VERSION.SDK_INT < 23) return "speaker";
+            int dtype = dev.getType();
+            if (isUsbAudioType(dtype)) return "usbdac";
+            if (isBluetoothAudioType(dtype)) return "bluetooth";
+            if (dtype == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || dtype == AudioDeviceInfo.TYPE_WIRED_HEADSET) return "headphones";
+            return "speaker";
+        }
+
         private String formatRateTag(int rateHz) {
             if (rateHz == 44100) return "44.1 kHz";
             if (rateHz == 88200) return "88.2 kHz";
@@ -3145,12 +3155,15 @@ public class MainActivity extends BridgeActivity {
                                         reqRate = supported ? trackInRate : 48000;
                                     }
                                 } else if ("fixed".equals(rateMode)) {
-                                    reqRate = Math.max(44100, Math.min(384000, dspTargetSampleRate > 0 ? dspTargetSampleRate : trackInRate));
+                                    reqRate = Math.max(44100, Math.min(768000, dspTargetSampleRate > 0 ? dspTargetSampleRate : trackInRate));
                                 }
+                                nativeSourceSampleRate = trackInRate;
 
                                 // Build safe sample rate candidate chain so opening never crashes on device HAL limits
                                 int[] rateCandidates;
-                                if (reqRate > 192000) {
+                                if (reqRate > 384000) {
+                                    rateCandidates = new int[]{reqRate, 384000, 192000, 96000, 48000, trackInRate};
+                                } else if (reqRate > 192000) {
                                     rateCandidates = new int[]{reqRate, 192000, 96000, 48000, trackInRate};
                                 } else if (reqRate != trackInRate) {
                                     rateCandidates = new int[]{reqRate, trackInRate, 96000, 48000};
@@ -3808,12 +3821,100 @@ public class MainActivity extends BridgeActivity {
             }
             JSONObject obj = new JSONObject();
             try {
+                String liveDeviceName = nativeActiveDeviceName;
+                String liveDeviceType = nativeActiveDeviceType;
+                String liveRouteKind = "speaker";
+                boolean liveUsbConnected = false;
+                String liveUsbName = "";
+                boolean liveBtConnected = false;
+                String liveBtDeviceName = "";
+                String liveBtCodecName = "";
+                int liveBtSampleRateHz = 0;
+                int liveBtBits = 0;
+                String liveBtBitrateLabel = "";
+
+                try {
+                    AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                    AudioDeviceInfo routedDev = null;
+                    AudioTrack tr = currentAudioTrack;
+                    if (tr != null && Build.VERSION.SDK_INT >= 24) {
+                        routedDev = tr.getRoutedDevice();
+                    }
+                    if (routedDev == null && am != null) {
+                        routedDev = detectActiveOutputDeviceForDisplay(am);
+                    }
+                    if (routedDev != null && Build.VERSION.SDK_INT >= 23) {
+                        CharSequence pname = routedDev.getProductName();
+                        String rName = (pname != null && pname.length() > 0) ? pname.toString() : mapDeviceType(routedDev.getType());
+                        liveDeviceName = rName;
+                        liveDeviceType = mapDeviceType(routedDev.getType());
+                        liveRouteKind = resolveRouteKindFromDevice(routedDev);
+                        if ("usbdac".equals(liveRouteKind)) {
+                            liveUsbConnected = true;
+                            liveUsbName = rName;
+                        } else if ("bluetooth".equals(liveRouteKind)) {
+                            liveBtConnected = true;
+                            liveBtDeviceName = rName;
+                        }
+                    } else if ("usbdac".equals(preferredRoute)) {
+                        liveRouteKind = "usbdac";
+                    } else if ("bluetooth".equals(preferredRoute)) {
+                        liveRouteKind = "bluetooth";
+                    } else if ("headphones".equals(preferredRoute)) {
+                        liveRouteKind = "headphones";
+                    }
+
+                    if (am != null && Build.VERSION.SDK_INT >= 23) {
+                        for (AudioDeviceInfo dev : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                            int dt = dev.getType();
+                            if (isUsbAudioType(dt) && !liveUsbConnected) {
+                                liveUsbConnected = true;
+                                CharSequence un = dev.getProductName();
+                                liveUsbName = (un != null && un.length() > 0) ? un.toString() : mapDeviceType(dt);
+                            } else if (isBluetoothAudioType(dt) && !liveBtConnected) {
+                                liveBtConnected = true;
+                                CharSequence bn = dev.getProductName();
+                                liveBtDeviceName = (bn != null && bn.length() > 0) ? bn.toString() : mapDeviceType(dt);
+                            }
+                        }
+                    }
+
+                    if (liveBtConnected) {
+                        liveBtCodecName = "Bluetooth A2DP";
+                        if (mBluetoothA2dp != null && isBluetoothConnectGranted()) {
+                            List<BluetoothDevice> btDevices = mBluetoothA2dp.getConnectedDevices();
+                            if (btDevices != null && !btDevices.isEmpty()) {
+                                BluetoothDevice btDev = btDevices.get(0);
+                                if (btDev.getName() != null && !btDev.getName().isEmpty()) {
+                                    liveBtDeviceName = btDev.getName();
+                                }
+                                Method getCodecStatusMethod = BluetoothA2dp.class.getMethod("getCodecStatus", BluetoothDevice.class);
+                                Object codecStatus = getCodecStatusMethod.invoke(mBluetoothA2dp, btDev);
+                                if (codecStatus != null) {
+                                    Object cfg = codecStatus.getClass().getMethod("getCodecConfig").invoke(codecStatus);
+                                    if (cfg != null) {
+                                        int cType = (int) cfg.getClass().getMethod("getCodecType").invoke(cfg);
+                                        int srMask = (int) cfg.getClass().getMethod("getSampleRate").invoke(cfg);
+                                        int bitsMask = (int) cfg.getClass().getMethod("getBitsPerSample").invoke(cfg);
+                                        long spec1 = (long) cfg.getClass().getMethod("getCodecSpecific1").invoke(cfg);
+                                        liveBtCodecName = mapBtCodecName(cType);
+                                        liveBtSampleRateHz = mapBtSampleRate(srMask);
+                                        liveBtBits = mapBtBits(bitsMask);
+                                        liveBtBitrateLabel = mapBtBitrateLabel(cType, spec1);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+
                 obj.put("active", nativeActive);
                 obj.put("isPlaying", nativePlaying);
                 obj.put("ended", nativeEnded);
                 obj.put("currentTime", nativeCurrentTimeSec);
                 obj.put("duration", nativeDurationSec);
                 obj.put("sampleRate", nativeSampleRate);
+                obj.put("sourceSampleRate", nativeSourceSampleRate);
                 obj.put("channelCount", nativeChannels);
                 obj.put("pcmBits", nativePcmBits);
                 obj.put("pcmEncodingLabel", nativePcmEncodingLabel);
@@ -3822,8 +3923,17 @@ public class MainActivity extends BridgeActivity {
                 obj.put("usedFormatLabel", nativeUsedFormatLabel);
                 obj.put("outputFormatLabel", nativeOutputFormatLabel);
                 obj.put("pipeline64Active", nativePipeline64Active);
-                obj.put("activeDeviceName", nativeActiveDeviceName);
-                obj.put("activeDeviceType", nativeActiveDeviceType);
+                obj.put("activeDeviceName", liveDeviceName);
+                obj.put("activeDeviceType", liveDeviceType);
+                obj.put("activeRouteKind", liveRouteKind);
+                obj.put("usbConnected", liveUsbConnected);
+                obj.put("usbDeviceName", liveUsbName);
+                obj.put("btConnected", liveBtConnected);
+                obj.put("btDeviceName", liveBtDeviceName);
+                obj.put("btCodecName", liveBtCodecName);
+                obj.put("btSampleRateHz", liveBtSampleRateHz);
+                obj.put("btBitsPerSample", liveBtBits);
+                obj.put("btBitrateLabel", liveBtBitrateLabel);
                 obj.put("isDirectBypassActive", nativeDirectBypassActive);
             } catch (Exception ignored) {}
             return obj.toString();
@@ -3930,13 +4040,13 @@ public class MainActivity extends BridgeActivity {
                                 usbInfo.put("isDirectRoutingActive", nativeDirectBypassActive);
                             }
 
-                            if (dtype == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && !btInfo.optBoolean("connected")) {
+                            if (isBluetoothAudioType(dtype) && !btInfo.optBoolean("connected")) {
                                 btInfo.put("connected", true);
                                 btInfo.put("deviceName", devName);
-                                btInfo.put("codecName", "Bluetooth A2DP");
+                                btInfo.put("codecName", dtype == 26 || dtype == 27 || dtype == 30 ? "LC3 (LE Audio)" : "Bluetooth A2DP");
                                 btInfo.put("sampleRateHz", devMaxSr);
                                 btInfo.put("bitsPerSample", devMaxBits);
-                                btInfo.put("bitrateLabel", "Sistem A2DP Akışı");
+                                btInfo.put("bitrateLabel", dtype == 26 || dtype == 27 || dtype == 30 ? "LE Audio Akışı" : "Sistem A2DP Akışı");
                             }
                         }
                     }

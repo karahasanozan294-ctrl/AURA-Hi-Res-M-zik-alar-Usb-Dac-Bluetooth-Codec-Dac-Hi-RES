@@ -32,7 +32,8 @@ import {
 } from './types/audio';
 import { MusicDatabase } from './utils/musicDatabase';
 import { parseLrcLyrics } from './utils/lyricsParser';
-import { NativeBridge } from './utils/nativeBridge';
+import { AudioHardwareInfo, NativeBridge, NativePlaybackState } from './utils/nativeBridge';
+import { resolveRealAudioQuality } from './utils/audioQuality';
 import { isUsableCoverUrl, searchOnlineMetadata } from './utils/metadataFetcher';
 import { useLanguage } from './i18n/LanguageContext';
 
@@ -86,6 +87,13 @@ export default function App() {
   const [bluetoothConfig, setBluetoothConfig] = useState<BluetoothCodecConfig>(audioEngine.bluetoothConfig);
   const [transitionConfig, setTransitionConfig] = useState<PlaybackTransitionConfig>(audioEngine.transitionConfig);
   const [eqBands, setEqBands] = useState(audioEngine.eqBands);
+  const [hardwareInfo, setHardwareInfo] = useState<AudioHardwareInfo | null>(null);
+  const [nativeDirectState, setNativeDirectState] = useState<NativePlaybackState | null>(() =>
+    audioEngine.getNativeDirectStatus()
+  );
+  const [hardwareSampleRate, setHardwareSampleRate] = useState<number>(() =>
+    audioEngine.getHardwareSampleRate()
+  );
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('aurasub_repeat_mode');
@@ -257,6 +265,8 @@ export default function App() {
     let lastIsPlaying = audioEngine.isPlaying;
     let lastTime = -1;
     let lastDur = -1;
+    let lastHwSr = audioEngine.getHardwareSampleRate();
+    let lastNativeSig = '';
 
     const unsubscribe = audioEngine.subscribe(() => {
       if (audioEngine.isPlaying !== lastIsPlaying) {
@@ -271,6 +281,21 @@ export default function App() {
       if (Math.abs(nextDur - lastDur) >= 0.1) {
         lastDur = nextDur;
         setDuration(nextDur);
+      }
+
+      const nextHwSr = audioEngine.getHardwareSampleRate();
+      if (nextHwSr !== lastHwSr) {
+        lastHwSr = nextHwSr;
+        setHardwareSampleRate(nextHwSr);
+      }
+
+      const st = audioEngine.getNativeDirectStatus();
+      const nativeSig = st
+        ? `${st.active}|${st.sampleRate}|${st.pcmBits}|${st.pcmEncodingLabel}|${st.activeDriver}|${st.activeRouteKind}|${st.btCodecName}|${st.btSampleRateHz}|${st.btBitsPerSample}|${st.usbConnected}|${st.activeDeviceName}`
+        : 'none';
+      if (nativeSig !== lastNativeSig) {
+        lastNativeSig = nativeSig;
+        setNativeDirectState(st ? { ...st } : null);
       }
 
       if (audioEngine.configVersion !== lastConfigVer) {
@@ -303,6 +328,75 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleBackgroundFlush);
     };
   }, []);
+
+  // Poll & listen for real-time audio hardware changes (Bluetooth codec / USB DAC / Wired / Sample rate)
+  useEffect(() => {
+    let cancelled = false;
+
+    const refreshLiveHardware = async () => {
+      try {
+        const diag = audioEngine.getContextDiagnostics();
+        const info = await NativeBridge.getAudioHardwareInfo(
+          diag.sampleRate || audioEngine.getHardwareSampleRate(),
+          diag.baseLatency
+        );
+        if (!cancelled) {
+          setHardwareInfo(info);
+          setHardwareSampleRate(audioEngine.getHardwareSampleRate());
+          if (NativeBridge.isNativeApk()) {
+            const st = NativeBridge.nativeGetPlaybackState();
+            if (st) {
+              setNativeDirectState(st);
+            }
+          }
+        }
+      } catch {}
+    };
+
+    refreshLiveHardware();
+    const intervalMs = NativeBridge.isNativeApk() ? 2500 : 8000;
+    const pollTimer = window.setInterval(() => {
+      if (!document.hidden) {
+        refreshLiveHardware();
+      }
+    }, intervalMs);
+
+    const handleDeviceChange = () => {
+      refreshLiveHardware();
+    };
+    const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollTimer);
+      mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
+    };
+  }, [
+    isPlaying,
+    currentTrack?.id,
+    dacConfig.outputDriver,
+    dacConfig.sampleRateMode,
+    dacConfig.sampleFormatMode,
+    dacConfig.targetSampleRate,
+    dacConfig.usbDacMode,
+    bluetoothConfig.codec,
+    isSettingsOpen,
+  ]);
+
+  const realAudioQuality = React.useMemo(
+    () =>
+      resolveRealAudioQuality({
+        currentTrack,
+        dacConfig,
+        bluetoothConfig,
+        nativeDirect: nativeDirectState,
+        hardwareInfo,
+        hardwareSampleRate,
+        isPlaying,
+      }),
+    [currentTrack, dacConfig, bluetoothConfig, nativeDirectState, hardwareInfo, hardwareSampleRate, isPlaying]
+  );
 
   // Keyboard controls
   useEffect(() => {
@@ -920,8 +1014,9 @@ export default function App() {
                 subConfig={subConfig}
                 bluetoothConfig={bluetoothConfig}
                 transitionConfig={transitionConfig}
-                hardwareSampleRate={audioEngine.getHardwareSampleRate()}
+                hardwareSampleRate={hardwareSampleRate}
                 limiterEnabled={limiterEnabled}
+                realQuality={realAudioQuality}
                 onOpenSettings={() => handleOpenSettingsWithTab('output')}
               />
             </div>
@@ -976,10 +1071,9 @@ export default function App() {
                   isPowerSaving={isPowerSavingMode}
                   dacBitDepth={dacConfig.bitDepth}
                   nativePcmBits={
-                    audioEngine.getNativeDirectStatus()?.active
-                      ? audioEngine.getNativeDirectStatus()?.pcmBits
-                      : undefined
+                    nativeDirectState?.active ? nativeDirectState.pcmBits : undefined
                   }
+                  realQuality={realAudioQuality}
                 />
               </section>
 
