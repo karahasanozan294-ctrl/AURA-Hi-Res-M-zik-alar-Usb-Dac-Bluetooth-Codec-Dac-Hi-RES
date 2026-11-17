@@ -49,8 +49,11 @@ if (fs.existsSync(stringsXmlPath)) {
 const cppDir = path.join('android', 'app', 'src', 'main', 'cpp');
 fs.mkdirSync(cppDir, { recursive: true });
 
-const cmakeListsTxt = `cmake_minimum_required(VERSION 3.18.1)
+const cmakeListsTxt = `cmake_minimum_required(VERSION 3.10.2)
 project(auranativeaudio LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_library(auranativeaudio SHARED
     auranativeaudio.cpp
@@ -59,14 +62,10 @@ add_library(auranativeaudio SHARED
 target_compile_features(auranativeaudio PRIVATE cxx_std_17)
 target_compile_options(auranativeaudio PRIVATE -O3 -Wall)
 
-find_library(log-lib log)
-find_library(dl-lib dl)
-find_library(opensles-lib OpenSLES)
-
 target_link_libraries(auranativeaudio
-    \${log-lib}
-    \${dl-lib}
-    \${opensles-lib}
+    log
+    dl
+    OpenSLES
 )
 `;
 
@@ -203,7 +202,7 @@ struct AuraSLDataFormatPcmEx {
 };
 
 static constexpr int NUM_SL_BUFS = 4;
-static constexpr int SL_BUF_MAX_BYTES = 131072;
+static constexpr int32_t SL_BUF_MAX_BYTES = 131072;
 
 static std::mutex gSlLifecycleMutex;
 static std::mutex gSlQueueMutex;
@@ -314,7 +313,7 @@ Java_app_aurasub_hiresplayer_MainActivity_nativeNdkOpenAAudio(
             if (pAaGetBufCap && pAaSetBufSize) {
                 int32_t cap = pAaGetBufCap(stream);
                 if (cap > 0) {
-                    int32_t desired = std::min(cap, std::max(2048, cap / 2));
+                    int32_t desired = std::min<int32_t>(cap, std::max<int32_t>(2048, cap / 2));
                     pAaSetBufSize(stream, desired);
                 }
             }
@@ -519,7 +518,7 @@ Java_app_aurasub_hiresplayer_MainActivity_nativeNdkWriteOpenSl(
             slot = gSlFreeSlots.front();
             gSlFreeSlots.pop_front();
         }
-        int chunk = std::min(sizeBytes - totalWritten, SL_BUF_MAX_BYTES);
+        int32_t chunk = std::min<int32_t>((int32_t)(sizeBytes - totalWritten), SL_BUF_MAX_BYTES);
         memcpy(gSlBufs[slot].data(), src + totalWritten, (size_t) chunk);
         {
             std::lock_guard<std::mutex> qlock(gSlQueueMutex);
@@ -599,30 +598,60 @@ const appGradlePath = path.join('android', 'app', 'build.gradle');
 if (fs.existsSync(appGradlePath)) {
   let gradle = fs.readFileSync(appGradlePath, 'utf8');
   if (!gradle.includes('CMakeLists.txt')) {
+    const compareSemverDesc = (a, b) => {
+      const pa = a.split('.').map((x) => parseInt(x, 10) || 0);
+      const pb = b.split('.').map((x) => parseInt(x, 10) || 0);
+      const len = Math.max(pa.length, pb.length);
+      for (let i = 0; i < len; i++) {
+        const diff = (pb[i] || 0) - (pa[i] || 0);
+        if (diff !== 0) return diff;
+      }
+      return b.localeCompare(a);
+    };
+
     const sdkDir = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || '/usr/local/lib/android/sdk';
     let detectedNdk = '';
     let detectedCmake = '';
+    let hasValidCmake = false;
+
     try {
       const ndkDir = path.join(sdkDir, 'ndk');
       if (fs.existsSync(ndkDir)) {
-        const list = fs.readdirSync(ndkDir).filter((d) => !d.startsWith('.')).sort();
-        if (list.length > 0) detectedNdk = list[list.length - 1];
+        const validNdks = fs.readdirSync(ndkDir)
+          .filter((d) => /^\d/.test(d) && fs.existsSync(path.join(ndkDir, d, 'source.properties')))
+          .sort(compareSemverDesc);
+        if (validNdks.length > 0) detectedNdk = validNdks[0];
       }
       const cmakeDir = path.join(sdkDir, 'cmake');
       if (fs.existsSync(cmakeDir)) {
-        const list = fs.readdirSync(cmakeDir).filter((d) => !d.startsWith('.')).sort();
-        if (list.length > 0) detectedCmake = list[list.length - 1];
+        const validCmakeDirs = fs.readdirSync(cmakeDir)
+          .filter((d) => /^\d/.test(d) && (
+            fs.existsSync(path.join(cmakeDir, d, 'bin', 'cmake')) ||
+            fs.existsSync(path.join(cmakeDir, d, 'bin', 'cmake.exe'))
+          ))
+          .sort(compareSemverDesc);
+        if (validCmakeDirs.length > 0) {
+          detectedCmake = validCmakeDirs[0];
+          hasValidCmake = true;
+        }
+      }
+      if (!hasValidCmake && fs.existsSync('/usr/bin/cmake')) {
+        hasValidCmake = true;
       }
     } catch {}
 
-    const ndkLine = detectedNdk ? `    ndkVersion "${detectedNdk}"\n` : '';
-    const cmakeVerLine = detectedCmake ? `            version "${detectedCmake}"\n` : '';
-    const androidExtBlock = `${ndkLine}    externalNativeBuild {\n        cmake {\n            path "src/main/cpp/CMakeLists.txt"\n${cmakeVerLine}        }\n    }`;
+    if (detectedNdk && hasValidCmake) {
+      const ndkLine = `    ndkVersion "${detectedNdk}"\n`;
+      const cmakeVerLine = detectedCmake ? `            version "${detectedCmake}"\n` : '';
+      const androidExtBlock = `${ndkLine}    externalNativeBuild {\n        cmake {\n            path "src/main/cpp/CMakeLists.txt"\n${cmakeVerLine}        }\n    }`;
 
-    gradle = gradle.replace(/\bandroid\s*\{/, (m) => `${m}\n${androidExtBlock}`);
-    gradle = gradle.replace(/\bdefaultConfig\s*\{/, (m) => `${m}\n        externalNativeBuild {\n            cmake {\n                cppFlags "-O3 -std=c++17"\n            }\n        }`);
-    fs.writeFileSync(appGradlePath, gradle, 'utf8');
-    console.log('Patched android/app/build.gradle with CMake & NDK configuration.');
+      gradle = gradle.replace(/\bandroid\s*\{/, (m) => `${m}\n${androidExtBlock}`);
+      gradle = gradle.replace(/\bdefaultConfig\s*\{/, (m) => `${m}\n        ndk {\n            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'\n        }\n        externalNativeBuild {\n            cmake {\n                cppFlags "-O3 -std=c++17"\n                arguments "-DANDROID_STL=c++_static"\n            }\n        }`);
+      fs.writeFileSync(appGradlePath, gradle, 'utf8');
+      console.log(`Patched android/app/build.gradle with NDK (${detectedNdk}) & CMake (${detectedCmake || 'system'}).`);
+    } else {
+      console.warn(`Skipping externalNativeBuild in android/app/build.gradle (NDK=${detectedNdk || 'missing'}, CMake=${hasValidCmake ? (detectedCmake || 'system') : 'missing'}); Java AudioTrack/Hi-Res Direct driver remains active.`);
+    }
   }
 }
 

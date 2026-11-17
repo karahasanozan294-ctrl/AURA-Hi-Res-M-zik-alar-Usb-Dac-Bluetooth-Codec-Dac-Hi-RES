@@ -47,15 +47,32 @@ jobs:
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
-          NDK_COUNT=$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | wc -l || echo 0)
-          CMAKE_COUNT=$(ls -d "$SDK_DIR"/cmake/* 2>/dev/null | wc -l || echo 0)
-          if [ "$NDK_COUNT" = "0" ] || [ "$CMAKE_COUNT" = "0" ]; then
-            SDKMGR=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || true)
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
+
+          HAS_NDK=0
+          if ls "$SDK_DIR"/ndk/*/source.properties >/dev/null 2>&1; then
+            HAS_NDK=1
+          fi
+          HAS_CMAKE=0
+          if ls "$SDK_DIR"/cmake/*/bin/cmake >/dev/null 2>&1; then
+            HAS_CMAKE=1
+          fi
+
+          if [ "$HAS_NDK" = "0" ] || [ "$HAS_CMAKE" = "0" ]; then
+            SDKMGR=$(find "$SDK_DIR/cmdline-tools" "$SDK_DIR/tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
             if [ -n "$SDKMGR" ]; then
-              yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
-              "$SDKMGR" --install "ndk;26.3.11579264" "cmake;3.22.1" || true
+              yes | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+              if [ "$HAS_NDK" = "0" ]; then
+                yes | "$SDKMGR" --sdk_root="$SDK_DIR" --install "ndk;26.3.11579264" || true
+              fi
+              if [ "$HAS_CMAKE" = "0" ]; then
+                yes | "$SDKMGR" --sdk_root="$SDK_DIR" --install "cmake;3.22.1" || true
+              fi
             fi
           fi
+
+          echo "Detected NDK dirs:" && (ls -d "$SDK_DIR"/ndk/* 2>/dev/null || echo "none")
+          echo "Detected CMake dirs:" && (ls -d "$SDK_DIR"/cmake/* 2>/dev/null || echo "none")
 
       - name: Apply AURA Hi RES Icons, Permissions & Native Android Bridge
         run: |
@@ -73,9 +90,9 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk ../AURA-Hi-RES-Muzik-Calar.apk
-          ./gradlew bundleRelease || true
+          ./gradlew bundleRelease --no-daemon || true
           AAB_FILE=$(find app/build/outputs/bundle -name "*.aab" | head -n 1 || true)
           if [ -n "$AAB_FILE" ]; then
             cp "$AAB_FILE" ../AURA-Hi-RES-PlayStore.aab
