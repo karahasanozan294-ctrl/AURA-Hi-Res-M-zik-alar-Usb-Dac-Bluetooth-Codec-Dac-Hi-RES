@@ -20,6 +20,7 @@ export interface ActiveBluetoothInfo {
   bitsPerSample: number;
   bitrateLabel: string;
   codecVerified?: boolean;
+  privilegedBlocked?: boolean;
   diagnosticNote?: string;
 }
 
@@ -85,6 +86,7 @@ export interface NativePlaybackState {
   btBitsPerSample?: number;
   btBitrateLabel?: string;
   btCodecVerified?: boolean;
+  btPrivilegedBlocked?: boolean;
   isDirectBypassActive: boolean;
 }
 

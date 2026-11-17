@@ -2932,7 +2932,12 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
                 } catch (Exception e) {
-                    lastBtStatusReason = e.getCause() != null ? e.getCause().getClass().getSimpleName() : e.getClass().getSimpleName();
+                    Throwable cause = e.getCause() != null ? e.getCause() : e;
+                    if (cause instanceof SecurityException || e instanceof SecurityException) {
+                        lastBtStatusReason = "ANDROID_PRIVILEGED";
+                    } else {
+                        lastBtStatusReason = cause.getClass().getSimpleName();
+                    }
                 }
             }
             if (cachedBtSampleRateHz > 0) res[0] = cachedBtSampleRateHz;
@@ -2949,9 +2954,11 @@ public class MainActivity extends BridgeActivity {
             getBtNegotiatedCodecParams();
             boolean verified = !cachedBtCodecName.isEmpty() && cachedBtBitsPerSample > 0;
             String devName = !cachedBtDeviceName.isEmpty() ? cachedBtDeviceName : defaultName;
+            boolean privilegedRestricted = "ANDROID_PRIVILEGED".equals(lastBtStatusReason);
             target.put("connected", true);
             target.put("deviceName", devName);
             target.put("codecVerified", verified);
+            target.put("privilegedBlocked", !verified && privilegedRestricted);
             if (verified) {
                 target.put("codecName", cachedBtCodecName);
                 target.put("sampleRateHz", cachedBtSampleRateHz > 0 ? cachedBtSampleRateHz : halSampleRate);
@@ -2964,12 +2971,16 @@ public class MainActivity extends BridgeActivity {
                 target.put("codecName", "Bluetooth A2DP");
                 target.put("sampleRateHz", halSampleRate > 0 ? halSampleRate : 48000);
                 target.put("bitsPerSample", halBits >= 24 ? halBits : 0);
-                target.put("bitrateLabel", isBluetoothConnectGranted()
-                        ? "Sistem A2DP (" + (lastBtStatusReason.isEmpty() ? "Codec Kısıtlı" : lastBtStatusReason) + ")"
-                        : "Yakındaki Cihazlar (Bluetooth) İzni Gerekli");
-                target.put("diagnosticNote", isBluetoothConnectGranted()
-                        ? (lastBtStatusReason.isEmpty() ? "Sistem A2DP codec bilgisini gizliyor" : lastBtStatusReason)
-                        : "BLUETOOTH_CONNECT izni gerekli");
+                if (!isBluetoothConnectGranted()) {
+                    target.put("bitrateLabel", "Yakındaki Cihazlar (Bluetooth) İzni Gerekli");
+                    target.put("diagnosticNote", "BLUETOOTH_CONNECT izni gerekli");
+                } else if (privilegedRestricted) {
+                    target.put("bitrateLabel", "Android 13+ BT Gizlilik Kısıtı (Geliştirici Ayarı Aktif)");
+                    target.put("diagnosticNote", "Sistem Korumalı (A2DP)");
+                } else {
+                    target.put("bitrateLabel", "Sistem A2DP Modu");
+                    target.put("diagnosticNote", "Sistem A2DP (Codec Gizli)");
+                }
             }
         }
 
@@ -4059,8 +4070,10 @@ public class MainActivity extends BridgeActivity {
                 String liveBtCodecName = "";
                 int liveBtSampleRateHz = 0;
                 int liveBtBits = 0;
+                int liveBtHalMaxSr = 0;
                 String liveBtBitrateLabel = "";
                 boolean liveBtCodecVerified = false;
+                boolean liveBtPrivilegedBlocked = false;
 
                 try {
                     AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -4084,6 +4097,9 @@ public class MainActivity extends BridgeActivity {
                         } else if ("bluetooth".equals(liveRouteKind)) {
                             liveBtConnected = true;
                             liveBtDeviceName = rName;
+                            for (int srOpt : routedDev.getSampleRates()) {
+                                if (srOpt > liveBtHalMaxSr) liveBtHalMaxSr = srOpt;
+                            }
                         }
                     } else if ("usbdac".equals(preferredRoute)) {
                         liveRouteKind = "usbdac";
@@ -4100,23 +4116,29 @@ public class MainActivity extends BridgeActivity {
                                 liveUsbConnected = true;
                                 CharSequence un = dev.getProductName();
                                 liveUsbName = (un != null && un.length() > 0) ? un.toString() : mapDeviceType(dt);
-                            } else if (isBluetoothAudioType(dt) && !liveBtConnected) {
-                                liveBtConnected = true;
-                                CharSequence bn = dev.getProductName();
-                                liveBtDeviceName = (bn != null && bn.length() > 0) ? bn.toString() : mapDeviceType(dt);
+                            } else if (isBluetoothAudioType(dt)) {
+                                if (!liveBtConnected) {
+                                    liveBtConnected = true;
+                                    CharSequence bn = dev.getProductName();
+                                    liveBtDeviceName = (bn != null && bn.length() > 0) ? bn.toString() : mapDeviceType(dt);
+                                }
+                                for (int srOpt : dev.getSampleRates()) {
+                                    if (srOpt > liveBtHalMaxSr) liveBtHalMaxSr = srOpt;
+                                }
                             }
                         }
                     }
 
                     if (liveBtConnected) {
                         JSONObject liveBtObj = new JSONObject();
-                        populateLiveBtJsonFields(liveBtObj, liveBtDeviceName, 0, 0);
+                        populateLiveBtJsonFields(liveBtObj, liveBtDeviceName, liveBtHalMaxSr, 0);
                         liveBtDeviceName = liveBtObj.optString("deviceName", liveBtDeviceName);
                         liveBtCodecName = liveBtObj.optString("codecName", "Bluetooth A2DP");
                         liveBtSampleRateHz = liveBtObj.optInt("sampleRateHz", 0);
                         liveBtBits = liveBtObj.optInt("bitsPerSample", 0);
                         liveBtBitrateLabel = liveBtObj.optString("bitrateLabel", "");
                         liveBtCodecVerified = liveBtObj.optBoolean("codecVerified", false);
+                        liveBtPrivilegedBlocked = liveBtObj.optBoolean("privilegedBlocked", false);
                     }
                 } catch (Exception ignored) {}
 
@@ -4147,6 +4169,7 @@ public class MainActivity extends BridgeActivity {
                 obj.put("btBitsPerSample", liveBtBits);
                 obj.put("btBitrateLabel", liveBtBitrateLabel);
                 obj.put("btCodecVerified", liveBtCodecVerified);
+                obj.put("btPrivilegedBlocked", liveBtPrivilegedBlocked);
                 obj.put("isDirectBypassActive", nativeDirectBypassActive);
             } catch (Exception ignored) {}
             return obj.toString();

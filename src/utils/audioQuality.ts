@@ -267,12 +267,32 @@ export function resolveRealAudioQuality(params: {
       } else {
         const permMissing = NativeBridge.getPermissionStatus().bluetoothGranted === false;
         const rateLabel = btSr > 0 ? formatSampleRateKhz(btSr) : formatSampleRateKhz(actualSampleRateHz);
+        const rawDiag = hardwareInfo?.activeBluetooth?.diagnosticNote || btBitrate || '';
+        const privBlocked =
+          !!(nativeDirect?.btPrivilegedBlocked || hardwareInfo?.activeBluetooth?.privilegedBlocked) ||
+          /securityexception|privileged/i.test(rawDiag);
+
+        if (!permMissing && privBlocked) {
+          const upperDev = deviceName.toUpperCase();
+          if (upperDev.includes('LDAC')) codecBadge = 'LDAC (A2DP)';
+          else if (upperDev.includes('LHDC')) codecBadge = 'LHDC (A2DP)';
+          else if (upperDev.includes('APTX')) codecBadge = 'aptX (A2DP)';
+          else if ((btSr || actualSampleRateHz) >= 88200) codecBadge = 'BT Hi-Res';
+          else codecBadge = 'BT A2DP';
+        }
+
+        const cleanDiag = /securityexception|privileged/i.test(rawDiag)
+          ? 'Sistem Korumalı (A2DP)'
+          : rawDiag || 'Sistem Korumalı (A2DP)';
+
         const bitOrReason =
           btBits >= 24
             ? `${btBits} Bit`
             : permMissing
-              ? 'Codec Okuma İzni Gerekli'
-              : hardwareInfo?.activeBluetooth?.diagnosticNote || 'Codec Sistem Kısıtlı';
+              ? 'BT İzni Gerekli'
+              : privBlocked
+                ? 'Sistem Korumalı (24/32b Ayar)'
+                : cleanDiag;
         codecSpecLine = `${rateLabel} · ${bitOrReason}`;
         isCodecVerifiedLive = false;
       }

@@ -975,6 +975,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ? `${(bt.sampleRateHz / 1000).toFixed(bt.sampleRateHz % 1000 === 0 ? 0 : 1)} kHz`
               : 'A2DP';
             const btVerifiedNow = !!bt?.codecVerified && (bt?.bitsPerSample || 0) > 0;
+            const btPrivBlocked =
+              !btVerifiedNow &&
+              permissionStatus.bluetoothGranted !== false &&
+              (!!bt?.privilegedBlocked || /securityexception|privileged/i.test(`${bt?.diagnosticNote || ''} ${bt?.bitrateLabel || ''}`));
+            const btCleanDiagNote = bt?.diagnosticNote && !/securityexception|privileged/i.test(bt.diagnosticNote)
+              ? bt.diagnosticNote
+              : 'Sistem Korumalı (A2DP)';
             const deviceDisplayLine = bt?.connected
               ? btVerifiedNow
                 ? `Bluetooth · ${bt.deviceName} · ${bt.codecName} · ${bt.bitsPerSample} Bit · ${btRateKhzLabel}`
@@ -983,7 +990,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ? `${bt.bitsPerSample} Bit`
                       : permissionStatus.bluetoothGranted === false
                         ? 'Bit/Codec için Bluetooth İzni Gerekli'
-                        : bt.diagnosticNote || 'Sistem A2DP (Codec Gizli)'
+                        : btPrivBlocked
+                          ? 'A2DP Bit Sistem Korumalı'
+                          : btCleanDiagNote
                   }`
               : usb?.connected
                 ? `USB DAC · ${usb.deviceName}`
@@ -1134,6 +1143,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <Bluetooth className="w-3.5 h-3.5" />
                           <span>Bluetooth Codec Okuma İzni Ver</span>
                         </button>
+                      </div>
+                    )}
+                    {bt?.connected && btPrivBlocked && (
+                      <div className="pt-2 border-t border-neutral-800/70 text-[10px] text-amber-300/90 leading-relaxed">
+                        <strong className="font-semibold">Android Gizlilik Kısıtı:</strong> Android 13 ve üzeri sürümlerde sistem, 3. parti uygulamaların Bluetooth hava yolu bit derinliğini (24/32-Bit) doğrudan okumasını engeller. Kulaklığınız <strong className="text-amber-200">{btRateKhzLabel}</strong> yüksek çözünürlüklü hatta çalışıyor ve Geliştirici Seçenekleri'ndeki 32 Bit / 96 kHz LDAC ayarınız sistem tarafından uygulanır.
                       </div>
                     )}
                     {bt?.connected && (
@@ -1535,12 +1549,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 ? `${bt.bitsPerSample}-Bit`
                                 : permissionStatus.bluetoothGranted === false
                                   ? 'BT İzni Gerekli'
-                                  : bt.diagnosticNote || 'Sistem Kısıtlı'}
+                                  : bt.privilegedBlocked || /securityexception|privileged/i.test(`${bt.diagnosticNote || ''} ${bt.bitrateLabel || ''}`)
+                                    ? 'Sistem Korumalı (A2DP)'
+                                    : bt.diagnosticNote || 'Sistem Korumalı'}
                             </span>
                           </div>
                           <div className="flex justify-between">
                             <span className="text-neutral-500">Bit Hızı / Durum:</span>
-                            <span className="text-amber-400 text-right">{bt.bitrateLabel || bt.diagnosticNote || 'Aktif'}</span>
+                            <span className="text-amber-400 text-right">
+                              {bt.bitrateLabel && !/securityexception/i.test(bt.bitrateLabel)
+                                ? bt.bitrateLabel
+                                : 'Android BT Gizlilik Kısıtı (Geliştirici Ayarı Aktif)'}
+                            </span>
                           </div>
                           {permissionStatus.bluetoothGranted === false && NativeBridge.isNativeApk() && (
                             <button
@@ -1553,7 +1573,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </button>
                           )}
                           <p className="text-[10px] font-sans text-neutral-400 mt-1.5 pt-1.5 border-t border-neutral-800/80 leading-relaxed">
-                            Bluetooth kodeği Android sistem ayarlarından (LDAC / 96 kHz / 24-32 Bit) seçilir; AURA Hi RES Müzik Çalar dahili sesi 16 / 24 / 32-Bit PCM AudioTrack hattıyla aktarır.
+                            Android 13+ güvenlik kuralları gereği Bluetooth A2DP bit derinliği sistem içinde korunur; Geliştirici Seçenekleri'ndeki 24/32-Bit LDAC ayarı geçerlidir ve AURA Hi RES Müzik Çalar PCM ses hattını doğrudan aktarır.
                           </p>
                         </div>
                       ) : (
