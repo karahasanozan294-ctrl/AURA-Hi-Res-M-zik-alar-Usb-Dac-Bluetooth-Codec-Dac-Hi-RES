@@ -774,6 +774,13 @@ public class MainActivity extends BridgeActivity {
     private BluetoothAdapter mBluetoothAdapter = null;
     private MediaSession mediaSession = null;
     private BroadcastReceiver mediaActionReceiver = null;
+    private BroadcastReceiver btCodecReceiver = null;
+    private volatile String cachedBtCodecName = "";
+    private volatile int cachedBtSampleRateHz = 0;
+    private volatile int cachedBtBitsPerSample = 0;
+    private volatile String cachedBtBitrateLabel = "";
+    private volatile String cachedBtDeviceName = "";
+    private volatile String lastBtStatusReason = "";
     private volatile String cachedCoverUrl = "";
     private volatile Bitmap cachedCoverBitmap = null;
     private final Object libraryFileLock = new Object();
@@ -1466,6 +1473,12 @@ public class MainActivity extends BridgeActivity {
             }
         } catch (Exception ignored) {}
         try {
+            if (btCodecReceiver != null) {
+                unregisterReceiver(btCodecReceiver);
+                btCodecReceiver = null;
+            }
+        } catch (Exception ignored) {}
+        try {
             if (mediaSession != null) {
                 mediaSession.setActive(false);
                 mediaSession.release();
@@ -1560,6 +1573,73 @@ public class MainActivity extends BridgeActivity {
                 registerReceiver(mediaActionReceiver, filter);
             }
         } catch (Exception ignored) {}
+
+        try {
+            btCodecReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null || intent.getAction() == null) return;
+                    String action = intent.getAction();
+                    if ("android.bluetooth.a2dp.profile.action.CODEC_CONFIG_CHANGED".equals(action)) {
+                        try {
+                            Object codecStatus = intent.getParcelableExtra("android.bluetooth.extra.CODEC_STATUS");
+                            if (codecStatus != null) {
+                                parseAndCacheCodecStatus(codecStatus);
+                            }
+                        } catch (Exception ignored) {}
+                        dispatchHardwareChangedToJs();
+                    } else if ("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED".equals(action)) {
+                        int st = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1);
+                        if (st == BluetoothProfile.STATE_DISCONNECTED) {
+                            cachedBtCodecName = "";
+                            cachedBtSampleRateHz = 0;
+                            cachedBtBitsPerSample = 0;
+                            cachedBtBitrateLabel = "";
+                            cachedBtDeviceName = "";
+                        } else if (st == BluetoothProfile.STATE_CONNECTED) {
+                            initBluetoothProfileProxy();
+                        }
+                        dispatchHardwareChangedToJs();
+                    }
+                }
+            };
+            IntentFilter btFilter = new IntentFilter();
+            btFilter.addAction("android.bluetooth.a2dp.profile.action.CODEC_CONFIG_CHANGED");
+            btFilter.addAction("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED");
+            Intent sticky = null;
+            if (Build.VERSION.SDK_INT >= 33) {
+                sticky = registerReceiver(btCodecReceiver, btFilter, Context.RECEIVER_EXPORTED);
+            } else {
+                sticky = registerReceiver(btCodecReceiver, btFilter);
+            }
+            if (sticky != null && "android.bluetooth.a2dp.profile.action.CODEC_CONFIG_CHANGED".equals(sticky.getAction())) {
+                Object codecStatus = sticky.getParcelableExtra("android.bluetooth.extra.CODEC_STATUS");
+                if (codecStatus != null) {
+                    parseAndCacheCodecStatus(codecStatus);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void dispatchHardwareChangedToJs() {
+        runOnUiThread(() -> {
+            try {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('aurasub-hw-changed'));", null
+                    );
+                }
+            } catch (Exception ignored) {}
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (isBluetoothConnectGranted()) {
+            initBluetoothProfileProxy();
+        }
+        dispatchHardwareChangedToJs();
     }
 
     private int computeBitmapSampleSize(int rawWidth, int rawHeight, int reqMaxDim) {
@@ -1890,6 +1970,10 @@ public class MainActivity extends BridgeActivity {
 
     private void initBluetoothProfileProxy() {
         try {
+            if (!isBluetoothConnectGranted()) {
+                lastBtStatusReason = "BLUETOOTH_CONNECT izni verilmedi";
+                return;
+            }
             BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
             mBluetoothAdapter = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
             if (mBluetoothAdapter != null && mBluetoothAdapter.isEnabled()) {
@@ -1898,6 +1982,8 @@ public class MainActivity extends BridgeActivity {
                     public void onServiceConnected(int profile, BluetoothProfile proxy) {
                         if (profile == BluetoothProfile.A2DP && proxy instanceof BluetoothA2dp) {
                             mBluetoothA2dp = (BluetoothA2dp) proxy;
+                            lastBtStatusReason = "";
+                            dispatchHardwareChangedToJs();
                         }
                     }
 
@@ -1909,7 +1995,9 @@ public class MainActivity extends BridgeActivity {
                     }
                 }, BluetoothProfile.A2DP);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            lastBtStatusReason = e.getClass().getSimpleName();
+        }
     }
 
     private boolean isBluetoothConnectGranted() {
@@ -1918,6 +2006,55 @@ public class MainActivity extends BridgeActivity {
                     == PackageManager.PERMISSION_GRANTED;
         }
         return true;
+    }
+
+    private String resolveBtCodecNameFromConfig(Object cfg, int cType) {
+        try {
+            Method getNameM = cfg.getClass().getMethod("getCodecName");
+            getNameM.setAccessible(true);
+            Object n = getNameM.invoke(cfg);
+            if (n instanceof String && !((String) n).trim().isEmpty()) {
+                String raw = ((String) n).trim();
+                if ("LDAC".equalsIgnoreCase(raw)) return "Sony LDAC";
+                if ("APTX".equalsIgnoreCase(raw) || "aptX".equalsIgnoreCase(raw)) return "Qualcomm aptX";
+                if ("APTX_HD".equalsIgnoreCase(raw) || "aptX HD".equalsIgnoreCase(raw)) return "Qualcomm aptX HD";
+                if ("SSC".equalsIgnoreCase(raw)) return "Samsung Seamless (SSC)";
+                if (!raw.startsWith("INVALID") && !raw.startsWith("UNKNOWN")) return raw;
+            }
+        } catch (Exception ignored) {}
+        return mapBtCodecName(cType);
+    }
+
+    private void parseAndCacheCodecStatus(Object codecStatus) {
+        if (codecStatus == null) return;
+        try {
+            Method getCodecConfigMethod = codecStatus.getClass().getMethod("getCodecConfig");
+            getCodecConfigMethod.setAccessible(true);
+            Object cfg = getCodecConfigMethod.invoke(codecStatus);
+            if (cfg == null) return;
+
+            Method getTypeM = cfg.getClass().getMethod("getCodecType");
+            Method getSrM = cfg.getClass().getMethod("getSampleRate");
+            Method getBitsM = cfg.getClass().getMethod("getBitsPerSample");
+            Method getSpec1M = cfg.getClass().getMethod("getCodecSpecific1");
+            getTypeM.setAccessible(true);
+            getSrM.setAccessible(true);
+            getBitsM.setAccessible(true);
+            getSpec1M.setAccessible(true);
+
+            int cType = (int) getTypeM.invoke(cfg);
+            int srMask = (int) getSrM.invoke(cfg);
+            int bitsMask = (int) getBitsM.invoke(cfg);
+            long spec1 = (long) getSpec1M.invoke(cfg);
+
+            cachedBtCodecName = resolveBtCodecNameFromConfig(cfg, cType);
+            cachedBtSampleRateHz = mapBtSampleRate(srMask);
+            cachedBtBitsPerSample = mapBtBits(bitsMask);
+            cachedBtBitrateLabel = mapBtBitrateLabel(cType, spec1);
+            lastBtStatusReason = "";
+        } catch (Exception e) {
+            lastBtStatusReason = e.getClass().getSimpleName();
+        }
     }
 
     private void createNotificationChannel() {
@@ -2590,6 +2727,7 @@ public class MainActivity extends BridgeActivity {
             try {
                 obj.put("notificationsGranted", isNotificationGranted());
                 obj.put("storageGranted", isStorageGranted());
+                obj.put("bluetoothGranted", isBluetoothConnectGranted());
             } catch (Exception ignored) {}
             return obj.toString();
         }
@@ -2724,25 +2862,68 @@ public class MainActivity extends BridgeActivity {
         private int[] getBtNegotiatedCodecParams() {
             // returns { sampleRateHz, bitsPerSample } or { 0, 0 }
             int[] res = new int[]{0, 0};
-            if (mBluetoothA2dp == null || !isBluetoothConnectGranted()) return res;
-            try {
-                List<BluetoothDevice> btDevices = mBluetoothA2dp.getConnectedDevices();
-                if (btDevices != null && !btDevices.isEmpty()) {
-                    BluetoothDevice btDev = btDevices.get(0);
-                    Method getCodecStatusMethod = BluetoothA2dp.class.getMethod("getCodecStatus", BluetoothDevice.class);
-                    Object codecStatus = getCodecStatusMethod.invoke(mBluetoothA2dp, btDev);
-                    if (codecStatus != null) {
-                        Object cfg = codecStatus.getClass().getMethod("getCodecConfig").invoke(codecStatus);
-                        if (cfg != null) {
-                            int srMask = (int) cfg.getClass().getMethod("getSampleRate").invoke(cfg);
-                            int bitsMask = (int) cfg.getClass().getMethod("getBitsPerSample").invoke(cfg);
-                            res[0] = mapBtSampleRate(srMask);
-                            res[1] = mapBtBits(bitsMask);
+            if (!isBluetoothConnectGranted()) {
+                lastBtStatusReason = "BLUETOOTH_CONNECT izni eksik";
+                return res;
+            }
+            if (mBluetoothA2dp == null) {
+                initBluetoothProfileProxy();
+            }
+            if (mBluetoothA2dp != null) {
+                try {
+                    List<BluetoothDevice> btDevices = mBluetoothA2dp.getConnectedDevices();
+                    if (btDevices != null && !btDevices.isEmpty()) {
+                        BluetoothDevice btDev = btDevices.get(0);
+                        if (btDev.getName() != null && !btDev.getName().isEmpty()) {
+                            cachedBtDeviceName = btDev.getName();
+                        }
+                        Method getCodecStatusMethod = BluetoothA2dp.class.getMethod("getCodecStatus", BluetoothDevice.class);
+                        getCodecStatusMethod.setAccessible(true);
+                        Object codecStatus = getCodecStatusMethod.invoke(mBluetoothA2dp, btDev);
+                        if (codecStatus != null) {
+                            parseAndCacheCodecStatus(codecStatus);
                         }
                     }
+                } catch (Exception e) {
+                    lastBtStatusReason = e.getCause() != null ? e.getCause().getClass().getSimpleName() : e.getClass().getSimpleName();
                 }
-            } catch (Exception ignored) {}
+            }
+            if (cachedBtSampleRateHz > 0) res[0] = cachedBtSampleRateHz;
+            if (cachedBtBitsPerSample > 0) res[1] = cachedBtBitsPerSample;
             return res;
+        }
+
+        private void populateLiveBtJsonFields(
+                JSONObject target,
+                String defaultName,
+                int halSampleRate,
+                int halBits
+        ) throws Exception {
+            getBtNegotiatedCodecParams();
+            boolean verified = !cachedBtCodecName.isEmpty() && cachedBtBitsPerSample > 0;
+            String devName = !cachedBtDeviceName.isEmpty() ? cachedBtDeviceName : defaultName;
+            target.put("connected", true);
+            target.put("deviceName", devName);
+            target.put("codecVerified", verified);
+            if (verified) {
+                target.put("codecName", cachedBtCodecName);
+                target.put("sampleRateHz", cachedBtSampleRateHz > 0 ? cachedBtSampleRateHz : halSampleRate);
+                target.put("bitsPerSample", cachedBtBitsPerSample);
+                target.put("bitrateLabel", cachedBtBitrateLabel);
+                target.put("diagnosticNote", "Canlı A2DP Codec Doğrulandı");
+            } else {
+                // AudioDeviceInfo for Bluetooth A2DP typically reports HAL 16-bit even when LDAC runs 24/32-bit;
+                // never fake 16 Bit when real A2DP codec status wasn't accessible.
+                target.put("codecName", "Bluetooth A2DP");
+                target.put("sampleRateHz", halSampleRate > 0 ? halSampleRate : 48000);
+                target.put("bitsPerSample", halBits >= 24 ? halBits : 0);
+                target.put("bitrateLabel", isBluetoothConnectGranted()
+                        ? "Sistem A2DP (" + (lastBtStatusReason.isEmpty() ? "Codec Kısıtlı" : lastBtStatusReason) + ")"
+                        : "Yakındaki Cihazlar (Bluetooth) İzni Gerekli");
+                target.put("diagnosticNote", isBluetoothConnectGranted()
+                        ? (lastBtStatusReason.isEmpty() ? "Sistem A2DP codec bilgisini gizliyor" : lastBtStatusReason)
+                        : "BLUETOOTH_CONNECT izni gerekli");
+            }
         }
 
         private String resolveRouteKindFromDevice(AudioDeviceInfo dev) {
@@ -3832,6 +4013,7 @@ public class MainActivity extends BridgeActivity {
                 int liveBtSampleRateHz = 0;
                 int liveBtBits = 0;
                 String liveBtBitrateLabel = "";
+                boolean liveBtCodecVerified = false;
 
                 try {
                     AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -3880,31 +4062,14 @@ public class MainActivity extends BridgeActivity {
                     }
 
                     if (liveBtConnected) {
-                        liveBtCodecName = "Bluetooth A2DP";
-                        if (mBluetoothA2dp != null && isBluetoothConnectGranted()) {
-                            List<BluetoothDevice> btDevices = mBluetoothA2dp.getConnectedDevices();
-                            if (btDevices != null && !btDevices.isEmpty()) {
-                                BluetoothDevice btDev = btDevices.get(0);
-                                if (btDev.getName() != null && !btDev.getName().isEmpty()) {
-                                    liveBtDeviceName = btDev.getName();
-                                }
-                                Method getCodecStatusMethod = BluetoothA2dp.class.getMethod("getCodecStatus", BluetoothDevice.class);
-                                Object codecStatus = getCodecStatusMethod.invoke(mBluetoothA2dp, btDev);
-                                if (codecStatus != null) {
-                                    Object cfg = codecStatus.getClass().getMethod("getCodecConfig").invoke(codecStatus);
-                                    if (cfg != null) {
-                                        int cType = (int) cfg.getClass().getMethod("getCodecType").invoke(cfg);
-                                        int srMask = (int) cfg.getClass().getMethod("getSampleRate").invoke(cfg);
-                                        int bitsMask = (int) cfg.getClass().getMethod("getBitsPerSample").invoke(cfg);
-                                        long spec1 = (long) cfg.getClass().getMethod("getCodecSpecific1").invoke(cfg);
-                                        liveBtCodecName = mapBtCodecName(cType);
-                                        liveBtSampleRateHz = mapBtSampleRate(srMask);
-                                        liveBtBits = mapBtBits(bitsMask);
-                                        liveBtBitrateLabel = mapBtBitrateLabel(cType, spec1);
-                                    }
-                                }
-                            }
-                        }
+                        JSONObject liveBtObj = new JSONObject();
+                        populateLiveBtJsonFields(liveBtObj, liveBtDeviceName, 0, 0);
+                        liveBtDeviceName = liveBtObj.optString("deviceName", liveBtDeviceName);
+                        liveBtCodecName = liveBtObj.optString("codecName", "Bluetooth A2DP");
+                        liveBtSampleRateHz = liveBtObj.optInt("sampleRateHz", 0);
+                        liveBtBits = liveBtObj.optInt("bitsPerSample", 0);
+                        liveBtBitrateLabel = liveBtObj.optString("bitrateLabel", "");
+                        liveBtCodecVerified = liveBtObj.optBoolean("codecVerified", false);
                     }
                 } catch (Exception ignored) {}
 
@@ -3934,6 +4099,7 @@ public class MainActivity extends BridgeActivity {
                 obj.put("btSampleRateHz", liveBtSampleRateHz);
                 obj.put("btBitsPerSample", liveBtBits);
                 obj.put("btBitrateLabel", liveBtBitrateLabel);
+                obj.put("btCodecVerified", liveBtCodecVerified);
                 obj.put("isDirectBypassActive", nativeDirectBypassActive);
             } catch (Exception ignored) {}
             return obj.toString();
@@ -3977,6 +4143,8 @@ public class MainActivity extends BridgeActivity {
                 btInfo.put("sampleRateHz", 0);
                 btInfo.put("bitsPerSample", 0);
                 btInfo.put("bitrateLabel", "");
+                btInfo.put("codecVerified", false);
+                btInfo.put("diagnosticNote", "");
 
                 JSONObject usbInfo = new JSONObject();
                 usbInfo.put("connected", false);
@@ -3994,6 +4162,10 @@ public class MainActivity extends BridgeActivity {
                     if (bufStr != null) {
                         try { framesPerBuffer = Integer.parseInt(bufStr); } catch (Exception ignored) {}
                     }
+
+                    int btHalSampleRate = 0;
+                    int btHalBits = 0;
+                    String btHalName = "";
 
                     JSONArray devicesArr = new JSONArray();
                     if (Build.VERSION.SDK_INT >= 23) {
@@ -4032,7 +4204,7 @@ public class MainActivity extends BridgeActivity {
                             dObj.put("channels", chArr);
                             devicesArr.put(dObj);
 
-                            if (dtype == AudioDeviceInfo.TYPE_USB_DEVICE || dtype == AudioDeviceInfo.TYPE_USB_HEADSET || dtype == AudioDeviceInfo.TYPE_USB_ACCESSORY) {
+                            if (isUsbAudioType(dtype)) {
                                 usbInfo.put("connected", true);
                                 usbInfo.put("deviceName", devName);
                                 usbInfo.put("maxSampleRateHz", devMaxSr);
@@ -4042,54 +4214,31 @@ public class MainActivity extends BridgeActivity {
 
                             if (isBluetoothAudioType(dtype) && !btInfo.optBoolean("connected")) {
                                 btInfo.put("connected", true);
-                                btInfo.put("deviceName", devName);
-                                btInfo.put("codecName", dtype == 26 || dtype == 27 || dtype == 30 ? "LC3 (LE Audio)" : "Bluetooth A2DP");
-                                btInfo.put("sampleRateHz", devMaxSr);
-                                btInfo.put("bitsPerSample", devMaxBits);
-                                btInfo.put("bitrateLabel", dtype == 26 || dtype == 27 || dtype == 30 ? "LE Audio Akışı" : "Sistem A2DP Akışı");
+                                btHalName = devName;
+                                btHalSampleRate = devMaxSr;
+                                btHalBits = devMaxBits;
                             }
                         }
                     }
                     result.put("outputDevices", devicesArr);
+
+                    if (btInfo.optBoolean("connected")) {
+                        populateLiveBtJsonFields(btInfo, btHalName, btHalSampleRate, btHalBits);
+                    }
                 } else {
                     result.put("outputDevices", new JSONArray());
                 }
 
-                if (mBluetoothA2dp == null) {
-                    initBluetoothProfileProxy();
-                }
-
-                // Enrich Bluetooth Info with live negotiated A2DP codec via reflection if available
-                if (mBluetoothA2dp != null && isBluetoothConnectGranted()) {
-                    try {
+                // Also populate live BT info if A2DP profile reports connected device even when AudioManager lagged
+                if (!btInfo.optBoolean("connected") && isBluetoothConnectGranted()) {
+                    if (mBluetoothA2dp == null) initBluetoothProfileProxy();
+                    if (mBluetoothA2dp != null) {
                         List<BluetoothDevice> btDevices = mBluetoothA2dp.getConnectedDevices();
                         if (btDevices != null && !btDevices.isEmpty()) {
-                            BluetoothDevice btDev = btDevices.get(0);
-                            btInfo.put("connected", true);
-                            if (btDev.getName() != null) {
-                                btInfo.put("deviceName", btDev.getName());
-                            }
-                            Method getCodecStatusMethod = BluetoothA2dp.class.getMethod("getCodecStatus", BluetoothDevice.class);
-                            Object codecStatus = getCodecStatusMethod.invoke(mBluetoothA2dp, btDev);
-                            if (codecStatus != null) {
-                                Method getCodecConfigMethod = codecStatus.getClass().getMethod("getCodecConfig");
-                                Object cfg = getCodecConfigMethod.invoke(codecStatus);
-                                if (cfg != null) {
-                                    int cType = (int) cfg.getClass().getMethod("getCodecType").invoke(cfg);
-                                    int srMask = (int) cfg.getClass().getMethod("getSampleRate").invoke(cfg);
-                                    int bitsMask = (int) cfg.getClass().getMethod("getBitsPerSample").invoke(cfg);
-                                    long spec1 = (long) cfg.getClass().getMethod("getCodecSpecific1").invoke(cfg);
-
-                                    btInfo.put("codecName", mapBtCodecName(cType));
-                                    int decodedSr = mapBtSampleRate(srMask);
-                                    if (decodedSr > 0) btInfo.put("sampleRateHz", decodedSr);
-                                    int decodedBits = mapBtBits(bitsMask);
-                                    if (decodedBits > 0) btInfo.put("bitsPerSample", decodedBits);
-                                    btInfo.put("bitrateLabel", mapBtBitrateLabel(cType, spec1));
-                                }
-                            }
+                            String btName = btDevices.get(0).getName() != null ? btDevices.get(0).getName() : "Bluetooth";
+                            populateLiveBtJsonFields(btInfo, btName, 48000, 0);
                         }
-                    } catch (Exception ignored) {}
+                    }
                 }
 
                 result.put("activeBluetooth", btInfo);
@@ -4110,6 +4259,9 @@ public class MainActivity extends BridgeActivity {
                 case 4: return "Sony LDAC";
                 case 5: return "LC3 (LE Audio)";
                 case 6: return "Opus";
+                case 7: return "LHDC v3/v5";
+                case 8: return "Samsung Seamless (SSC)";
+                case 9: return "Samsung Seamless Hi-Res (SSC UHQ)";
                 default: return "Hi-Res BT Codec (#" + type + ")";
             }
         }
@@ -4121,14 +4273,14 @@ public class MainActivity extends BridgeActivity {
             if ((mask & 0x04) != 0) return 88200;
             if ((mask & 0x02) != 0) return 48000;
             if ((mask & 0x01) != 0) return 44100;
-            return 48000;
+            return 0;
         }
 
         private int mapBtBits(int mask) {
             if ((mask & 0x04) != 0) return 32;
             if ((mask & 0x02) != 0) return 24;
             if ((mask & 0x01) != 0) return 16;
-            return 16;
+            return 0;
         }
 
         private String mapBtBitrateLabel(int type, long spec1) {

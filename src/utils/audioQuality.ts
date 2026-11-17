@@ -128,6 +128,18 @@ export function resolveRealAudioQuality(params: {
       actualBitsNumeric = 32;
       actualBitDepthLabel = '32 (8.24) Bit';
       actualBitDepthShort = '32(8.24)';
+    } else if (fmtMode === '32') {
+      actualBitsNumeric = 32;
+      actualBitDepthLabel = '32-Bit PCM';
+      actualBitDepthShort = '32-Bit';
+    } else if (fmtMode === '24') {
+      actualBitsNumeric = 24;
+      actualBitDepthLabel = '24-Bit PCM';
+      actualBitDepthShort = '24-Bit';
+    } else if (fmtMode === '16') {
+      actualBitsNumeric = 16;
+      actualBitDepthLabel = '16-Bit PCM';
+      actualBitDepthShort = '16-Bit';
     } else {
       const target = Number(dacConfig.bitDepth) || 24;
       actualBitsNumeric = target;
@@ -231,17 +243,39 @@ export function resolveRealAudioQuality(params: {
       webBtDevice?.name ||
       'Bluetooth Ses Cihazı';
 
+    const btVerifiedExplicit =
+      typeof nativeDirect?.btCodecVerified === 'boolean'
+        ? nativeDirect.btCodecVerified
+        : hardwareInfo?.activeBluetooth?.codecVerified;
+    const btCodecVerified =
+      btVerifiedExplicit !== undefined
+        ? btVerifiedExplicit
+        : !!rawBtCodec && rawBtCodec !== 'Bluetooth A2DP';
+
     if (isNativeEnv && rawBtCodec) {
       codecBadge = shortenBtCodecBadge(rawBtCodec);
-      const specParts: string[] = [];
-      if (btBits > 0) specParts.push(`${btBits} Bit`);
-      if (btSr > 0) specParts.push(formatSampleRateKhz(btSr));
-      if (btBitrate) specParts.push(btBitrate.replace(/\s*\([^)]*\)/g, '').trim());
-      codecSpecLine =
-        specParts.length > 0
-          ? specParts.join(' · ')
-          : `${formatSampleRateKhz(actualSampleRateHz)} · ${actualBitDepthShort}`;
-      isCodecVerifiedLive = rawBtCodec !== 'Bluetooth A2DP' || !!hardwareInfo?.activeBluetooth?.connected;
+      if (btCodecVerified) {
+        const specParts: string[] = [];
+        if (btBits > 0) specParts.push(`${btBits} Bit`);
+        if (btSr > 0) specParts.push(formatSampleRateKhz(btSr));
+        if (btBitrate) specParts.push(btBitrate.replace(/\s*\([^)]*\)/g, '').trim());
+        codecSpecLine =
+          specParts.length > 0
+            ? specParts.join(' · ')
+            : `${formatSampleRateKhz(actualSampleRateHz)} · ${actualBitDepthShort}`;
+        isCodecVerifiedLive = true;
+      } else {
+        const permMissing = NativeBridge.getPermissionStatus().bluetoothGranted === false;
+        const rateLabel = btSr > 0 ? formatSampleRateKhz(btSr) : formatSampleRateKhz(actualSampleRateHz);
+        const bitOrReason =
+          btBits >= 24
+            ? `${btBits} Bit`
+            : permMissing
+              ? 'Codec Okuma İzni Gerekli'
+              : hardwareInfo?.activeBluetooth?.diagnosticNote || 'Codec Sistem Kısıtlı';
+        codecSpecLine = `${rateLabel} · ${bitOrReason}`;
+        isCodecVerifiedLive = false;
+      }
     } else {
       // Browser cannot expose negotiated A2DP codec via Web APIs
       codecBadge = 'BT (Web)';

@@ -19,6 +19,8 @@ export interface ActiveBluetoothInfo {
   sampleRateHz: number;
   bitsPerSample: number;
   bitrateLabel: string;
+  codecVerified?: boolean;
+  diagnosticNote?: string;
 }
 
 export interface ActiveUsbDacInfo {
@@ -51,6 +53,7 @@ export interface NativePermissionStatus {
   isNativeApk: boolean;
   notificationsGranted: boolean;
   storageGranted: boolean;
+  bluetoothGranted?: boolean;
   notificationApiSupported: boolean;
 }
 
@@ -81,6 +84,7 @@ export interface NativePlaybackState {
   btSampleRateHz?: number;
   btBitsPerSample?: number;
   btBitrateLabel?: string;
+  btCodecVerified?: boolean;
   isDirectBypassActive: boolean;
 }
 
@@ -244,6 +248,8 @@ export const NativeBridge = {
           isNativeApk: true,
           notificationsGranted: !!parsed.notificationsGranted,
           storageGranted: !!parsed.storageGranted,
+          bluetoothGranted:
+            typeof parsed.bluetoothGranted === 'boolean' ? parsed.bluetoothGranted : undefined,
           notificationApiSupported: true,
         };
       } catch {}
@@ -255,6 +261,7 @@ export const NativeBridge = {
       isNativeApk: false,
       notificationsGranted: notifGranted,
       storageGranted: true, // Browser uses explicit File/Folder picker
+      bluetoothGranted: true,
       notificationApiSupported: notifSupported,
     };
   },
@@ -284,6 +291,17 @@ export const NativeBridge = {
         window.AuraSubNative.requestStoragePermission();
         await new Promise((r) => setTimeout(r, 800));
         return this.getPermissionStatus().storageGranted;
+      } catch {}
+    }
+    return true;
+  },
+
+  async requestBluetoothPermission(): Promise<boolean> {
+    if (typeof window !== 'undefined' && window.AuraSubNative) {
+      try {
+        window.AuraSubNative.requestAllPermissions();
+        await new Promise((r) => setTimeout(r, 900));
+        return this.getPermissionStatus().bluetoothGranted !== false;
       } catch {}
     }
     return true;

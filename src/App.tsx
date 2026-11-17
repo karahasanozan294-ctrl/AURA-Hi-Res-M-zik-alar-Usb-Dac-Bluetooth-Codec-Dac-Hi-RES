@@ -252,10 +252,10 @@ export default function App() {
       }
     });
 
-    // 2b. If running inside Capacitor Android APK, request runtime Notification & Storage permissions cleanly
+    // 2b. If running inside Capacitor Android APK, request runtime Notification, Storage & Nearby Devices (BT) permissions
     if (NativeBridge.isNativeApk()) {
       const perms = NativeBridge.getPermissionStatus();
-      if (!perms.notificationsGranted || !perms.storageGranted) {
+      if (!perms.notificationsGranted || !perms.storageGranted || perms.bluetoothGranted === false) {
         NativeBridge.requestAllPermissions();
       }
     }
@@ -291,7 +291,7 @@ export default function App() {
 
       const st = audioEngine.getNativeDirectStatus();
       const nativeSig = st
-        ? `${st.active}|${st.sampleRate}|${st.pcmBits}|${st.pcmEncodingLabel}|${st.activeDriver}|${st.activeRouteKind}|${st.btCodecName}|${st.btSampleRateHz}|${st.btBitsPerSample}|${st.usbConnected}|${st.activeDeviceName}`
+        ? `${st.active}|${st.sampleRate}|${st.pcmBits}|${st.pcmEncodingLabel}|${st.activeDriver}|${st.activeRouteKind}|${st.btCodecName}|${st.btSampleRateHz}|${st.btBitsPerSample}|${st.btCodecVerified}|${st.usbConnected}|${st.activeDeviceName}`
         : 'none';
       if (nativeSig !== lastNativeSig) {
         lastNativeSig = nativeSig;
@@ -366,11 +366,13 @@ export default function App() {
     };
     const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
+    window.addEventListener('aurasub-hw-changed', handleDeviceChange);
 
     return () => {
       cancelled = true;
       window.clearInterval(pollTimer);
       mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
+      window.removeEventListener('aurasub-hw-changed', handleDeviceChange);
     };
   }, [
     isPlaying,

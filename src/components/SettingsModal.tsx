@@ -266,6 +266,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (isOpen && (activeTab === 'hardware' || activeTab === 'output')) {
       refreshHardwareAndPermissions();
+      const onHwChanged = () => {
+        refreshHardwareAndPermissions();
+      };
+      window.addEventListener('aurasub-hw-changed', onHwChanged);
+      return () => {
+        window.removeEventListener('aurasub-hw-changed', onHwChanged);
+      };
     }
   }, [isOpen, activeTab, hardwareSampleRate]);
 
@@ -336,6 +343,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setHwStatusMessage(
         'Bildirim izni henüz onaylanmadı. Telefon Ayarları > Uygulamalar > AURA Hi RES Müzik Çalar bölümünden de kontrol edebilirsiniz.'
       );
+    }
+  };
+
+  const handleRequestBluetoothPermission = async () => {
+    const granted = await NativeBridge.requestBluetoothPermission();
+    await refreshHardwareAndPermissions();
+    if (granted) {
+      setHwStatusMessage('Yakındaki Cihazlar (Bluetooth) izni verildi. Canlı LDAC / LHDC / aptX bit derinliği ve örnekleme hızı okunuyor.');
+    } else {
+      setHwStatusMessage('Bluetooth codec okumak için Telefon Ayarları > Uygulamalar > AURA Hi RES > İzinler > Yakındaki cihazlar iznini etkinleştirin.');
     }
   };
 
@@ -954,8 +971,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ? 'Hi-Res Direct'
                     : 'AudioTrack');
 
+            const btRateKhzLabel = bt?.sampleRateHz
+              ? `${(bt.sampleRateHz / 1000).toFixed(bt.sampleRateHz % 1000 === 0 ? 0 : 1)} kHz`
+              : 'A2DP';
+            const btVerifiedNow = !!bt?.codecVerified && (bt?.bitsPerSample || 0) > 0;
             const deviceDisplayLine = bt?.connected
-              ? `Bluetooth · ${bt.deviceName} ${bt.codecName} ${bt.bitsPerSample || 24} Bit ${Math.round((bt.sampleRateHz || 48000) / 1000)} kHz`
+              ? btVerifiedNow
+                ? `Bluetooth · ${bt.deviceName} · ${bt.codecName} · ${bt.bitsPerSample} Bit · ${btRateKhzLabel}`
+                : `Bluetooth · ${bt.deviceName} · ${btRateKhzLabel} · ${
+                    (bt.bitsPerSample || 0) > 0
+                      ? `${bt.bitsPerSample} Bit`
+                      : permissionStatus.bluetoothGranted === false
+                        ? 'Bit/Codec için Bluetooth İzni Gerekli'
+                        : bt.diagnosticNote || 'Sistem A2DP (Codec Gizli)'
+                  }`
               : usb?.connected
                 ? `USB DAC · ${usb.deviceName}`
                 : nativeDirect?.activeDeviceName ||
@@ -973,17 +1002,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               formatModeOptions.find((f) => f.id === currentFormatMode)?.label ||
               'Otomatik';
 
+            const idleBitsTag =
+              currentFormatMode === 'float32'
+                ? 'Float32'
+                : currentFormatMode === '32_8_24'
+                  ? '32 (8.24) bit'
+                  : currentFormatMode === '32'
+                    ? '32 bit'
+                    : currentFormatMode === '24'
+                      ? '24 bit'
+                      : currentFormatMode === '16'
+                        ? '16 bit'
+                        : currentFormatMode === 'codec' && bt?.bitsPerSample && bt.bitsPerSample > 0
+                          ? `${bt.bitsPerSample} bit`
+                          : `${dacConfig.bitDepth} bit`;
+
+            const idleRateHz =
+              currentRateMode === 'codec' && bt?.sampleRateHz && bt.sampleRateHz > 0
+                ? bt.sampleRateHz
+                : dacConfig.targetSampleRate;
+
+            const idleRateTag =
+              idleRateHz === 44100
+                ? '44.1 kHz'
+                : idleRateHz === 88200
+                  ? '88.2 kHz'
+                  : idleRateHz === 176400
+                    ? '176.4 kHz'
+                    : `${(idleRateHz / 1000).toFixed(1)} kHz`;
+
             const usedFmtLabel =
-              nativeDirect?.usedFormatLabel ||
-              `${dacConfig.bitDepth} bit · ${
-                dacConfig.targetSampleRate === 44100
-                  ? '44.1 kHz'
-                  : dacConfig.targetSampleRate === 88200
-                    ? '88.2 kHz'
-                    : dacConfig.targetSampleRate === 176400
-                      ? '176.4 kHz'
-                      : `${(dacConfig.targetSampleRate / 1000).toFixed(1)} kHz`
-              }`;
+              nativeDirect?.usedFormatLabel || `${idleBitsTag} · ${idleRateTag}`;
 
             const outputFmtLabel =
               nativeDirect?.outputFormatLabel ||
@@ -1066,12 +1115,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex items-start gap-2.5 pt-2 border-t border-neutral-800/70">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                       <div className="flex flex-col">
-                        <span className="text-[11px] text-neutral-400">Kullanılan</span>
+                        <span className="text-[11px] text-neutral-400">Kullanılan PCM Akışı</span>
                         <span className="text-xs font-mono font-semibold text-emerald-400">
                           {nativeDirect?.active ? `Etkin (${outputFmtLabel})` : `Hazır (${outputFmtLabel})`}
                         </span>
                       </div>
                     </div>
+                    {bt?.connected && permissionStatus.bluetoothGranted === false && NativeBridge.isNativeApk() && (
+                      <div className="pt-2 border-t border-neutral-800/70 flex flex-col gap-2">
+                        <span className="text-[11px] text-amber-300 leading-relaxed">
+                          Android, <strong className="font-semibold">Yakındaki Cihazlar (BLUETOOTH_CONNECT)</strong> izni olmadan Geliştirici Seçenekleri'ndeki gerçek LDAC bit derinliğini (24/32-Bit) gizler ve ses HAL köprüsünü 16-Bit gösterir.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRequestBluetoothPermission}
+                          className="w-full py-2 px-3 rounded-lg bg-blue-500 hover:bg-blue-400 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                        >
+                          <Bluetooth className="w-3.5 h-3.5" />
+                          <span>Bluetooth Codec Okuma İzni Ver</span>
+                        </button>
+                      </div>
+                    )}
+                    {bt?.connected && (
+                      <div className="pt-1.5 text-[10px] text-neutral-400 leading-relaxed">
+                        İpucu: Aşağıdaki <strong className="text-neutral-200">Örnekleme Biçimi</strong> bölümünden <strong className="text-neutral-200">Codec</strong> veya <strong className="text-neutral-200">32 bit</strong> seçerseniz uygulama PCM çıkışı da doğrudan 32-Bit gönderilir.
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1454,20 +1523,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </div>
                           <div className="flex justify-between">
                             <span className="text-neutral-500">Aktif Kodek:</span>
-                            <span className="text-blue-400 font-bold">{bt.codecName}</span>
+                            <span className="text-blue-400 font-bold">
+                              {bt.codecVerified ? bt.codecName : `${bt.codecName} (Doğrulanmadı)`}
+                            </span>
                           </div>
                           <div className="flex justify-between">
                             <span className="text-neutral-500">Çözünürlük:</span>
                             <span className="text-cyan-400 font-bold">
-                              {(bt.sampleRateHz / 1000).toFixed(1)} kHz / {bt.bitsPerSample}-Bit
+                              {bt.sampleRateHz > 0 ? `${(bt.sampleRateHz / 1000).toFixed(1)} kHz` : '—'} /{' '}
+                              {bt.bitsPerSample > 0
+                                ? `${bt.bitsPerSample}-Bit`
+                                : permissionStatus.bluetoothGranted === false
+                                  ? 'BT İzni Gerekli'
+                                  : bt.diagnosticNote || 'Sistem Kısıtlı'}
                             </span>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-neutral-500">Bit Hızı:</span>
-                            <span className="text-amber-400">{bt.bitrateLabel}</span>
+                            <span className="text-neutral-500">Bit Hızı / Durum:</span>
+                            <span className="text-amber-400 text-right">{bt.bitrateLabel || bt.diagnosticNote || 'Aktif'}</span>
                           </div>
+                          {permissionStatus.bluetoothGranted === false && NativeBridge.isNativeApk() && (
+                            <button
+                              type="button"
+                              onClick={handleRequestBluetoothPermission}
+                              className="mt-2 w-full py-2 px-3 rounded-lg bg-blue-500 hover:bg-blue-400 text-white font-sans font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                            >
+                              <Bluetooth className="w-3.5 h-3.5" />
+                              <span>Yakındaki Cihazlar (BT Codec) İzni Ver</span>
+                            </button>
+                          )}
                           <p className="text-[10px] font-sans text-neutral-400 mt-1.5 pt-1.5 border-t border-neutral-800/80 leading-relaxed">
-                            Bluetooth kodeği Android sistem ayarlarından (LDAC / 96 kHz / 24-32 Bit) seçilir; AURA Hi RES Müzik Çalar dahili sesi 16 / 24 / 32-Bit PCM AudioTrack hattıyla kayıpsız aktarır.
+                            Bluetooth kodeği Android sistem ayarlarından (LDAC / 96 kHz / 24-32 Bit) seçilir; AURA Hi RES Müzik Çalar dahili sesi 16 / 24 / 32-Bit PCM AudioTrack hattıyla aktarır.
                           </p>
                         </div>
                       ) : (
