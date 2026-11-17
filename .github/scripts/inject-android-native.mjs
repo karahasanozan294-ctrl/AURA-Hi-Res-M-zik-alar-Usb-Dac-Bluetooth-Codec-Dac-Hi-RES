@@ -2057,6 +2057,53 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private String mapBtCodecName(int type) {
+        switch (type) {
+            case 0: return "SBC";
+            case 1: return "AAC";
+            case 2: return "Qualcomm aptX";
+            case 3: return "Qualcomm aptX HD";
+            case 4: return "Sony LDAC";
+            case 5: return "LC3 (LE Audio)";
+            case 6: return "Opus";
+            case 7: return "LHDC v3/v5";
+            case 8: return "Samsung Seamless (SSC)";
+            case 9: return "Samsung Seamless Hi-Res (SSC UHQ)";
+            default: return "Hi-Res BT Codec (#" + type + ")";
+        }
+    }
+
+    private int mapBtSampleRate(int mask) {
+        if ((mask & 0x20) != 0) return 192000;
+        if ((mask & 0x10) != 0) return 176400;
+        if ((mask & 0x08) != 0) return 96000;
+        if ((mask & 0x04) != 0) return 88200;
+        if ((mask & 0x02) != 0) return 48000;
+        if ((mask & 0x01) != 0) return 44100;
+        return 0;
+    }
+
+    private int mapBtBits(int mask) {
+        if ((mask & 0x04) != 0) return 32;
+        if ((mask & 0x02) != 0) return 24;
+        if ((mask & 0x01) != 0) return 16;
+        return 0;
+    }
+
+    private String mapBtBitrateLabel(int type, long spec1) {
+        if (type == 4) {
+            if (spec1 == 1000) return "990 kbps (En Yüksek Kalite)";
+            if (spec1 == 1001) return "660 kbps (Standart LDAC)";
+            if (spec1 == 1002) return "330 kbps (Bağlantı Öncelikli)";
+            return "330-990 kbps (Adaptif LDAC)";
+        }
+        if (type == 3) return "576 kbps (24-Bit Hi-Res)";
+        if (type == 2) return "384 kbps (aptX)";
+        if (type == 1) return "256-320 kbps (AAC)";
+        if (type == 0) return "328 kbps (SBC)";
+        return "Dinamik Bit Hızı";
+    }
+
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel channel = new NotificationChannel(
@@ -4248,53 +4295,6 @@ public class MainActivity extends BridgeActivity {
                 result.put("maxChannels", maxChannels);
             } catch (Exception ignored) {}
             return result.toString();
-        }
-
-        private String mapBtCodecName(int type) {
-            switch (type) {
-                case 0: return "SBC";
-                case 1: return "AAC";
-                case 2: return "Qualcomm aptX";
-                case 3: return "Qualcomm aptX HD";
-                case 4: return "Sony LDAC";
-                case 5: return "LC3 (LE Audio)";
-                case 6: return "Opus";
-                case 7: return "LHDC v3/v5";
-                case 8: return "Samsung Seamless (SSC)";
-                case 9: return "Samsung Seamless Hi-Res (SSC UHQ)";
-                default: return "Hi-Res BT Codec (#" + type + ")";
-            }
-        }
-
-        private int mapBtSampleRate(int mask) {
-            if ((mask & 0x20) != 0) return 192000;
-            if ((mask & 0x10) != 0) return 176400;
-            if ((mask & 0x08) != 0) return 96000;
-            if ((mask & 0x04) != 0) return 88200;
-            if ((mask & 0x02) != 0) return 48000;
-            if ((mask & 0x01) != 0) return 44100;
-            return 0;
-        }
-
-        private int mapBtBits(int mask) {
-            if ((mask & 0x04) != 0) return 32;
-            if ((mask & 0x02) != 0) return 24;
-            if ((mask & 0x01) != 0) return 16;
-            return 0;
-        }
-
-        private String mapBtBitrateLabel(int type, long spec1) {
-            if (type == 4) {
-                if (spec1 == 1000) return "990 kbps (En Yüksek Kalite)";
-                if (spec1 == 1001) return "660 kbps (Standart LDAC)";
-                if (spec1 == 1002) return "330 kbps (Bağlantı Öncelikli)";
-                return "330-990 kbps (Adaptif LDAC)";
-            }
-            if (type == 3) return "576 kbps (24-Bit Hi-Res)";
-            if (type == 2) return "384 kbps (aptX)";
-            if (type == 1) return "256-320 kbps (AAC)";
-            if (type == 0) return "328 kbps (SBC)";
-            return "Dinamik Bit Hızı";
         }
 
         private String mapDeviceType(int type) {
