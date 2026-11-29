@@ -12,9 +12,12 @@ const {
   shell,
 } = require('electron');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const crypto = require('crypto');
+const { execFile, spawn } = require('child_process');
 
 // Register permanent privileged schemes before app.whenReady()
 protocol.registerSchemesAsPrivileged([
@@ -1319,6 +1322,725 @@ function registerIpcHandlers() {
     if (!filePath || typeof filePath !== 'string') return {};
     return inspectVideoAudioHeader(path.resolve(filePath));
   });
+
+  ipcMain.on('aura:get-media-base-url', (event) => {
+    event.returnValue = localMediaServerOrigin
+      ? `${localMediaServerOrigin}/media?t=${LOCAL_MEDIA_TOKEN}`
+      : '';
+  });
+
+  ipcMain.handle('aura:win-audio-hardware', async (_event, forceRefresh = false) => {
+    return await queryWindowsAudioHardware(!!forceRefresh);
+  });
+
+  ipcMain.handle('aura:win-audio-play', async (_event, payload = {}) => {
+    if (process.platform !== 'win32' || !payload?.filePath) {
+      return { ok: false, error: 'Unsupported platform or file path' };
+    }
+    const resolved = path.resolve(String(payload.filePath));
+    if (!fs.existsSync(resolved)) {
+      return { ok: false, error: 'File not found' };
+    }
+    const vol = typeof payload.volume === 'number' ? Math.max(0, Math.min(1, payload.volume)) : 0.85;
+    sendWinAudioDaemonCommand(`LOAD|${vol.toFixed(3)}|${resolved}`);
+    return { ok: true };
+  });
+
+  ipcMain.handle('aura:win-audio-pause', async () => {
+    sendWinAudioDaemonCommand('PAUSE');
+    return true;
+  });
+
+  ipcMain.handle('aura:win-audio-resume', async () => {
+    sendWinAudioDaemonCommand('PLAY');
+    return true;
+  });
+
+  ipcMain.handle('aura:win-audio-seek', async (_event, sec) => {
+    const val = Number(sec);
+    if (Number.isFinite(val) && val >= 0) {
+      sendWinAudioDaemonCommand(`SEEK|${val.toFixed(3)}`);
+    }
+    return true;
+  });
+
+  ipcMain.handle('aura:win-audio-volume', async (_event, vol) => {
+    const val = Number(vol);
+    if (Number.isFinite(val)) {
+      sendWinAudioDaemonCommand(`VOL|${Math.max(0, Math.min(1, val)).toFixed(3)}`);
+    }
+    return true;
+  });
+
+  ipcMain.handle('aura:win-audio-stop', async () => {
+    sendWinAudioDaemonCommand('STOP');
+    winAudioState.active = false;
+    winAudioState.playing = false;
+    winAudioState.paused = false;
+    winAudioState.ended = false;
+    winAudioState.pos = 0;
+    return true;
+  });
+
+  ipcMain.handle('aura:win-audio-state', async () => {
+    if (winAudioDaemon && winAudioState.active) {
+      sendWinAudioDaemonCommand('STATUS');
+    }
+    return { ...winAudioState };
+  });
+}
+
+// ============================================================================
+// Windows WASAPI / MMDevice / Bluetooth Codec Auto-Detector (Zero Native Addons)
+// ============================================================================
+let winAudioHwCache = null;
+let winAudioHwCacheTime = 0;
+let winAudioHwInflight = null;
+
+const WIN_AUDIO_HW_PS_SCRIPT = `
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+$code = @"
+using System;
+using System.Runtime.InteropServices;
+
+public class AuraCoreAudio {
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+  public class MMDeviceEnumerator {}
+
+  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IMMDeviceEnumerator {
+    int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IMMDeviceCollection ppDevices);
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
+  }
+
+  [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IMMDeviceCollection {
+    int GetCount(out int pcDevices);
+    int Item(int nDevice, out IMMDevice ppDevice);
+  }
+
+  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IMMDevice {
+    int Activate([MarshalAs(UnmanagedType.LPStruct)] Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    int OpenPropertyStore(int stgmAccess, out IntPtr ppProperties);
+    int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+    int GetState(out int pdwState);
+  }
+
+  [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IAudioClient {
+    int Initialize(int ShareMode, int StreamFlags, long hnsBufferDuration, long hnsPeriodicity, IntPtr pFormat, IntPtr AudioSessionGuid);
+    int GetBufferSize(out uint pNumBufferFrames);
+    int GetStreamLatency(out long phnsLatency);
+    int GetCurrentPadding(out uint pNumPaddingFrames);
+    int IsFormatSupported(int ShareMode, IntPtr pFormat, out IntPtr ppClosestMatch);
+    int GetMixFormat(out IntPtr ppDeviceFormat);
+  }
+
+  public static void GetMixFormatInfo(IMMDevice dev, out int sampleRate, out int bits, out int channels, out bool isFloat) {
+    sampleRate = 48000;
+    bits = 32;
+    channels = 2;
+    isFloat = true;
+    object obj = null;
+    try {
+      Guid iid = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
+      int hr = dev.Activate(iid, 23, IntPtr.Zero, out obj);
+      if (hr != 0 || obj == null) return;
+      IAudioClient client = (IAudioClient)obj;
+      IntPtr ptr = IntPtr.Zero;
+      hr = client.GetMixFormat(out ptr);
+      if (hr == 0 && ptr != IntPtr.Zero) {
+        try {
+          ushort tag = (ushort)Marshal.ReadInt16(ptr, 0);
+          ushort ch = (ushort)Marshal.ReadInt16(ptr, 2);
+          uint sr = (uint)Marshal.ReadInt32(ptr, 4);
+          ushort wBits = (ushort)Marshal.ReadInt16(ptr, 14);
+          if (ch > 0) channels = ch;
+          if (sr >= 8000 && sr <= 768000) sampleRate = (int)sr;
+          if (tag == 3) {
+            isFloat = true;
+            bits = wBits > 0 ? wBits : 32;
+          } else if (tag == 1) {
+            isFloat = false;
+            bits = wBits > 0 ? wBits : 16;
+          } else if (tag == 0xFFFE) {
+            ushort validBits = (ushort)Marshal.ReadInt16(ptr, 18);
+            bits = validBits > 0 ? validBits : (wBits > 0 ? wBits : 24);
+            byte[] gBytes = new byte[16];
+            Marshal.Copy(IntPtr.Add(ptr, 24), gBytes, 0, 16);
+            Guid sub = new Guid(gBytes);
+            Guid ieee = new Guid("00000003-0000-0010-8000-00AA00389B71");
+            isFloat = (sub == ieee);
+          }
+        } finally {
+          Marshal.FreeCoTaskMem(ptr);
+        }
+      }
+    } catch {} finally {
+      if (obj != null) try { Marshal.ReleaseComObject(obj); } catch {}
+    }
+  }
+}
+"@
+
+Add-Type -TypeDefinition $code -Language CSharp
+
+function Get-EndpointProps([string]$devId) {
+  $guidMatch = [regex]::Match($devId, '\\.([^\\.]+)$')
+  $leaf = if ($guidMatch.Success) { $guidMatch.Groups[1].Value } else { '' }
+  $friendly = ''
+  $adapter = ''
+  $enumerator = ''
+  if ($leaf) {
+    $regPath = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\$leaf\\Properties"
+    if (Test-Path $regPath) {
+      $p = Get-ItemProperty $regPath
+      $desc = $p.'{a45c254e-df1c-4efd-8020-67d146a850e0},2'
+      $iface = $p.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6'
+      $full = $p.'{a45c254e-df1c-4efd-8020-67d146a850e0},14'
+      $enumProp = $p.'{b3f8fa53-0004-438e-9003-51a46e139bfc},2'
+      if ($full) { $friendly = [string]$full }
+      elseif ($desc -and $iface) { $friendly = "$desc ($iface)" }
+      elseif ($desc) { $friendly = [string]$desc }
+      if ($iface) { $adapter = [string]$iface }
+      if ($enumProp) { $enumerator = [string]$enumProp }
+    }
+  }
+  return @{ friendly = $friendly; adapter = $adapter; enumerator = $enumerator }
+}
+
+$enumerator = (New-Object AuraCoreAudio+MMDeviceEnumerator) -as [AuraCoreAudio+IMMDeviceEnumerator]
+$defDev = $null
+$defId = ''
+if ($enumerator.GetDefaultAudioEndpoint(0, 0, [ref]$defDev) -eq 0 -and $defDev -ne $null) {
+  $tmpId = ''
+  [void]$defDev.GetId([ref]$tmpId)
+  $defId = $tmpId
+  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($defDev) | Out-Null
+}
+
+$col = $null
+[void]$enumerator.EnumAudioEndpoints(0, 1, [ref]$col)
+$count = 0
+if ($col -ne $null) { [void]$col.GetCount([ref]$count) }
+
+$endpoints = @()
+for ($i = 0; $i -lt $count; $i++) {
+  $dev = $null
+  [void]$col.Item($i, [ref]$dev)
+  if ($dev -eq $null) { continue }
+  $id = ''
+  [void]$dev.GetId([ref]$id)
+  $sr = 48000; $bits = 32; $ch = 2; $flt = $true
+  [AuraCoreAudio]::GetMixFormatInfo($dev, [ref]$sr, [ref]$bits, [ref]$ch, [ref]$flt)
+  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($dev) | Out-Null
+
+  $meta = Get-EndpointProps $id
+  $name = $meta.friendly
+  if (-not $name) { $name = "Windows Ses Çıkışı #$($i + 1)" }
+  $combined = ("$name $($meta.adapter) $($meta.enumerator)").ToLowerInvariant()
+
+  $isHandsFree = $combined.Contains('bthhfenum') -or $combined.Contains('hands-free') -or $combined.Contains('ag audio')
+  $isBt = $combined.Contains('bthenum') -or $combined.Contains('btha2dp') -or $combined.Contains('bluetooth') -or $combined.Contains('a2dp') -or $combined.Contains('stereo') -or $isHandsFree -or $combined.Contains('buds') -or $combined.Contains('airpods')
+  $isUsb = $combined.Contains('usbaudio') -or $combined.Contains('usb audio') -or $combined.Contains('dac') -or $combined.Contains('xmos') -or $combined.Contains('amanero') -or $combined.Contains('fiio') -or $combined.Contains('ifi')
+  $isHdmi = $combined.Contains('hdmi') -or $combined.Contains('displayport') -or $combined.Contains('nvidia') -or $combined.Contains('amd high definition')
+  $isHeadphones = (-not $isBt) -and ($combined.Contains('headphone') -or $combined.Contains('kulakl'))
+
+  $bus = 'speaker'
+  if ($isUsb) { $bus = 'usbdac' }
+  elseif ($isBt) { $bus = 'bluetooth' }
+  elseif ($isHeadphones) { $bus = 'headphones' }
+  elseif ($isHdmi) { $bus = 'hdmi' }
+
+  $endpoints += [PSCustomObject]@{
+    id = $id
+    name = $name
+    busType = $bus
+    sampleRate = $sr
+    bitsPerSample = $bits
+    isFloat = $flt
+    channels = $ch
+    isDefault = ($id -eq $defId)
+    isHandsFree = $isHandsFree
+  }
+}
+
+if ($col -ne $null) { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($col) | Out-Null }
+[System.Runtime.InteropServices.Marshal]::ReleaseComObject($enumerator) | Out-Null
+
+$defEp = $endpoints | Where-Object { $_.isDefault } | Select-Object -First 1
+if (-not $defEp) { $defEp = $endpoints | Select-Object -First 1 }
+
+$btCodec = ''
+$btVerified = $false
+$btBitrate = ''
+$btTarget = $endpoints | Where-Object { $_.busType -eq 'bluetooth' -and -not $_.isHandsFree -and $_.isDefault } | Select-Object -First 1
+if (-not $btTarget) {
+  $btTarget = $endpoints | Where-Object { $_.busType -eq 'bluetooth' -and -not $_.isHandsFree } | Select-Object -First 1
+}
+
+if ($btTarget) {
+  $altDriver = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\BthA2dpLdac\\Parameters' 2>$null
+  $bthA2dp = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\BthA2dp\\Parameters' 2>$null
+  $altApp = Get-ItemProperty 'HKCU:\\Software\\AlternativeA2DP' 2>$null
+  $aptxSvc = Get-Service -Name '*aptx*','*BthA2dpLdac*' 2>$null | Where-Object { $_.Status -eq 'Running' }
+  $devUpper = $btTarget.name.ToUpperInvariant()
+
+  if ($altDriver -or ($aptxSvc | Where-Object { $_.Name -match 'Ldac' })) {
+    $btCodec = 'LDAC'
+    $btVerified = $true
+    $btBitrate = if ($btTarget.sampleRate -ge 96000) { '990 kbps · 96 kHz' } else { '660/990 kbps' }
+  } elseif ($bthA2dp -and ($bthA2dp.AptxHdEnable -eq 1 -or $bthA2dp.AptXHDEnabled -eq 1)) {
+    $btCodec = 'aptX HD'
+    $btVerified = $true
+    $btBitrate = '576 kbps'
+  } elseif (($bthA2dp -and ($bthA2dp.AptxEnable -eq 1 -or $bthA2dp.AptXEnabled -eq 1)) -or ($aptxSvc | Where-Object { $_.Name -match 'aptx' })) {
+    $btCodec = 'aptX'
+    $btVerified = $true
+    $btBitrate = '352 kbps'
+  } else {
+    $aacPref = if ($bthA2dp -and $null -ne $bthA2dp.BluetoothAacEnable) { [int]$bthA2dp.BluetoothAacEnable } else { 1 }
+    if ($devUpper.Contains('LDAC') -and $btTarget.sampleRate -ge 88200) {
+      $btCodec = 'LDAC'
+      $btVerified = $true
+      $btBitrate = '990 kbps'
+    } elseif ($aacPref -ne 0) {
+      $btCodec = 'AAC'
+      $btVerified = $true
+      $btBitrate = '256–320 kbps · Windows BthA2dp'
+    } else {
+      $btCodec = 'SBC'
+      $btVerified = $true
+      $btBitrate = '328 kbps · Windows BthA2dp'
+    }
+  }
+} elseif ($defEp -and $defEp.isHandsFree) {
+  $btCodec = 'HFP Hands-Free (Mono)'
+  $btVerified = $true
+  $btBitrate = 'Ses kalitesi için Stereo A2DP çıkışını seçin'
+}
+
+$outObj = [PSCustomObject]@{
+  defaultDeviceId = if ($defEp) { $defEp.id } else { '' }
+  defaultDeviceName = if ($defEp) { $defEp.name } else { 'Windows WASAPI Varsayılan' }
+  defaultSampleRate = if ($defEp) { $defEp.sampleRate } else { 48000 }
+  defaultBitsPerSample = if ($defEp) { $defEp.bitsPerSample } else { 32 }
+  defaultIsFloat = if ($defEp) { $defEp.isFloat } else { $true }
+  defaultChannels = if ($defEp) { $defEp.channels } else { 2 }
+  defaultBusType = if ($defEp) { $defEp.busType } else { 'speaker' }
+  isHandsFree = if ($defEp) { $defEp.isHandsFree } else { $false }
+  btDeviceName = if ($btTarget) { $btTarget.name } else { '' }
+  btSampleRate = if ($btTarget) { $btTarget.sampleRate } else { 0 }
+  btBitsPerSample = if ($btTarget) { $btTarget.bitsPerSample } else { 0 }
+  btCodecName = $btCodec
+  btCodecVerified = $btVerified
+  btBitrateLabel = $btBitrate
+  endpoints = $endpoints
+}
+$outObj | ConvertTo-Json -Depth 4 -Compress
+`;
+
+function queryWindowsAudioHardware(forceRefresh = false) {
+  if (process.platform !== 'win32') {
+    return Promise.resolve(null);
+  }
+  const now = Date.now();
+  if (!forceRefresh && winAudioHwCache && now - winAudioHwCacheTime < 2200) {
+    return Promise.resolve(winAudioHwCache);
+  }
+  if (winAudioHwInflight) {
+    return winAudioHwInflight;
+  }
+
+  const encoded = Buffer.from(WIN_AUDIO_HW_PS_SCRIPT, 'utf16le').toString('base64');
+  winAudioHwInflight = new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      { timeout: 6500, windowsHide: true, maxBuffer: 1024 * 1024 },
+      (err, stdout) => {
+        winAudioHwInflight = null;
+        if (!err && stdout) {
+          try {
+            const trimmed = stdout.trim();
+            const jsonStart = trimmed.indexOf('{');
+            if (jsonStart >= 0) {
+              const parsed = JSON.parse(trimmed.slice(jsonStart));
+              winAudioHwCache = parsed;
+              winAudioHwCacheTime = Date.now();
+              resolve(parsed);
+              return;
+            }
+          } catch {}
+        }
+        resolve(winAudioHwCache);
+      }
+    );
+  });
+  return winAudioHwInflight;
+}
+
+// ============================================================================
+// Persistent Windows Native Media Foundation Audio Daemon (WinRT MediaPlayer Fallback)
+// ============================================================================
+let winAudioDaemon = null;
+const winAudioState = {
+  active: false,
+  playing: false,
+  paused: false,
+  pos: 0,
+  dur: 0,
+  ended: false,
+  error: '',
+};
+
+const WIN_AUDIO_DAEMON_PS_SCRIPT = `
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+$useWinRt = $false
+$player = $null
+try {
+  [Windows.Media.Playback.MediaPlayer, Windows.Media, ContentType = WindowsRuntime] | Out-Null
+  [Windows.Media.Core.MediaSource, Windows.Media, ContentType = WindowsRuntime] | Out-Null
+  $player = New-Object Windows.Media.Playback.MediaPlayer
+  $player.AutoPlay = $false
+  $useWinRt = $true
+} catch {
+  try {
+    Add-Type -AssemblyName PresentationCore
+    $player = New-Object System.Windows.Media.MediaPlayer
+    $useWinRt = $false
+  } catch {
+    $player = $null
+  }
+}
+
+$active = $false
+$endedFlag = $false
+$lastError = ''
+
+if ($useWinRt -and $player -ne $null) {
+  Register-ObjectEvent -InputObject $player -EventName MediaEnded -Action { $script:endedFlag = $true } | Out-Null
+  Register-ObjectEvent -InputObject $player -EventName MediaFailed -Action { $script:lastError = 'MediaFailed' } | Out-Null
+}
+
+function Emit-State {
+  $playing = $false
+  $paused = $false
+  $pos = 0.0
+  $dur = 0.0
+  if ($player -ne $null -and $script:active) {
+    if ($useWinRt) {
+      $sess = $player.PlaybackSession
+      if ($sess -ne $null) {
+        $st = [string]$sess.PlaybackState
+        $playing = ($st -eq 'Playing' -or $st -eq 'Buffering' -or $st -eq 'Opening')
+        $paused = ($st -eq 'Paused')
+        $pos = [Math]::Max(0, $sess.Position.TotalSeconds)
+        $dur = [Math]::Max(0, $sess.NaturalDuration.TotalSeconds)
+      }
+    } else {
+      $pos = [Math]::Max(0, $player.Position.TotalSeconds)
+      if ($player.NaturalDuration.HasTimeSpan) {
+        $dur = [Math]::Max(0, $player.NaturalDuration.TimeSpan.TotalSeconds)
+      }
+      $playing = $script:wpfPlaying -and (-not $script:endedFlag)
+      $paused = -not $playing
+      if ($dur -gt 0.5 -and $pos -ge ($dur - 0.25) -and $playing) {
+        $script:endedFlag = $true
+        $playing = $false
+      }
+    }
+  }
+  $obj = [PSCustomObject]@{
+    active = $script:active
+    playing = $playing
+    paused = $paused
+    pos = [Math]::Round($pos, 3)
+    dur = [Math]::Round($dur, 3)
+    ended = $script:endedFlag
+    error = $script:lastError
+  }
+  [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress))
+  [Console]::Out.Flush()
+}
+
+$script:wpfPlaying = $false
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $parts = $line.Split('|', 3)
+  $cmd = $parts[0]
+  if ($cmd -eq 'QUIT') {
+    if ($player -ne $null) {
+      try { if ($useWinRt) { $player.Pause(); $player.Dispose() } else { $player.Stop(); $player.Close() } } catch {}
+    }
+    break
+  } elseif ($cmd -eq 'LOAD' -and $parts.Length -ge 3) {
+    $vol = 0.85
+    [void][double]::TryParse($parts[1], [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$vol)
+    $pathStr = $parts[2]
+    $script:endedFlag = $false
+    $script:lastError = ''
+    try {
+      $uri = New-Object System.Uri($pathStr)
+      if ($useWinRt) {
+        $player.Volume = [Math]::Max(0.0, [Math]::Min(1.0, $vol))
+        $src = [Windows.Media.Core.MediaSource]::CreateFromUri($uri)
+        $player.Source = $src
+        $player.Play()
+      } else {
+        $player.Volume = [Math]::Max(0.0, [Math]::Min(1.0, $vol))
+        $player.Open($uri)
+        $player.Play()
+        $script:wpfPlaying = $true
+      }
+      $script:active = $true
+    } catch {
+      $script:lastError = $_.Exception.Message
+      $script:active = $false
+    }
+    Emit-State
+  } elseif ($cmd -eq 'PLAY') {
+    if ($player -ne $null -and $script:active) {
+      $script:endedFlag = $false
+      $player.Play()
+      $script:wpfPlaying = $true
+    }
+    Emit-State
+  } elseif ($cmd -eq 'PAUSE') {
+    if ($player -ne $null) {
+      $player.Pause()
+      $script:wpfPlaying = $false
+    }
+    Emit-State
+  } elseif ($cmd -eq 'STOP') {
+    if ($player -ne $null) {
+      try {
+        if ($useWinRt) { $player.Pause(); $player.Source = $null } else { $player.Stop() }
+      } catch {}
+    }
+    $script:wpfPlaying = $false
+    $script:active = $false
+    $script:endedFlag = $false
+    Emit-State
+  } elseif ($cmd -eq 'SEEK' -and $parts.Length -ge 2) {
+    $sec = 0.0
+    [void][double]::TryParse($parts[1], [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$sec)
+    if ($player -ne $null -and $script:active) {
+      $ts = [TimeSpan]::FromSeconds([Math]::Max(0.0, $sec))
+      if ($useWinRt) { $player.PlaybackSession.Position = $ts } else { $player.Position = $ts }
+      $script:endedFlag = $false
+    }
+    Emit-State
+  } elseif ($cmd -eq 'VOL' -and $parts.Length -ge 2) {
+    $vol = 0.85
+    [void][double]::TryParse($parts[1], [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$vol)
+    if ($player -ne $null) {
+      $player.Volume = [Math]::Max(0.0, [Math]::Min(1.0, $vol))
+    }
+  } elseif ($cmd -eq 'STATUS') {
+    Emit-State
+  }
+}
+`;
+
+function ensureWinAudioDaemon() {
+  if (process.platform !== 'win32') return null;
+  if (winAudioDaemon && !winAudioDaemon.killed) return winAudioDaemon;
+  const encoded = Buffer.from(WIN_AUDIO_DAEMON_PS_SCRIPT, 'utf16le').toString('base64');
+  const child = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-EncodedCommand', encoded],
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }
+  );
+  let buf = '';
+  child.stdout.on('data', (chunk) => {
+    buf += chunk.toString('utf8');
+    let nl = buf.indexOf('\n');
+    while (nl >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line.startsWith('{')) {
+        try {
+          const st = JSON.parse(line);
+          winAudioState.active = !!st.active;
+          winAudioState.playing = !!st.playing;
+          winAudioState.paused = !!st.paused;
+          winAudioState.pos = Number(st.pos) || 0;
+          winAudioState.dur = Number(st.dur) || 0;
+          winAudioState.ended = !!st.ended;
+          winAudioState.error = typeof st.error === 'string' ? st.error : '';
+        } catch {}
+      }
+      nl = buf.indexOf('\n');
+    }
+  });
+  child.on('exit', () => {
+    if (winAudioDaemon === child) winAudioDaemon = null;
+  });
+  winAudioDaemon = child;
+  return child;
+}
+
+function sendWinAudioDaemonCommand(cmd) {
+  const proc = ensureWinAudioDaemon();
+  if (!proc || !proc.stdin || proc.stdin.destroyed) return;
+  try {
+    proc.stdin.write(`${cmd}\n`, 'utf8');
+  } catch {}
+}
+
+function stopWinAudioDaemon() {
+  if (!winAudioDaemon) return;
+  try {
+    winAudioDaemon.stdin.write('QUIT\n', 'utf8');
+  } catch {}
+  try {
+    winAudioDaemon.kill();
+  } catch {}
+  winAudioDaemon = null;
+}
+
+// ============================================================================
+// Ephemeral Loopback HTTP Server (Rock-solid Range Streaming for Audio & Video)
+// ============================================================================
+const LOCAL_MEDIA_TOKEN = crypto.randomBytes(16).toString('hex');
+let localMediaHttpServer = null;
+let localMediaServerOrigin = '';
+
+function startLocalMediaHttpServer() {
+  if (localMediaHttpServer) return Promise.resolve(localMediaServerOrigin);
+  return new Promise((resolve) => {
+    const server = http.createServer(async (req, res) => {
+      const writeCors = () => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+        res.setHeader(
+          'Access-Control-Expose-Headers',
+          'Content-Length, Content-Range, Accept-Ranges, Content-Type'
+        );
+      };
+      writeCors();
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      try {
+        const parsed = new URL(req.url || '/', 'http://127.0.0.1');
+        if (parsed.pathname !== '/media' || parsed.searchParams.get('t') !== LOCAL_MEDIA_TOKEN) {
+          res.writeHead(403);
+          res.end('Forbidden');
+          return;
+        }
+        const rawPath = parsed.searchParams.get('p') || '';
+        const resolved = path.resolve(rawPath);
+        const ext = path.extname(resolved).toLowerCase();
+        if (!AUDIO_EXTENSIONS.has(ext) && !VIDEO_EXTENSIONS.has(ext)) {
+          res.writeHead(403);
+          res.end('Unsupported extension');
+          return;
+        }
+        const stat = await fs.promises.stat(resolved);
+        if (!stat.isFile()) {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
+        const totalSize = stat.size;
+        const mimeType = MIME_MAP[ext] || 'application/octet-stream';
+        const isHead = req.method === 'HEAD';
+        const rangeHeader = req.headers.range;
+
+        if (totalSize === 0) {
+          res.writeHead(200, {
+            'Content-Type': mimeType,
+            'Content-Length': '0',
+            'Accept-Ranges': 'bytes',
+          });
+          res.end();
+          return;
+        }
+
+        if (rangeHeader) {
+          const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
+          if (match) {
+            let start = match[1] ? parseInt(match[1], 10) : 0;
+            let end = match[2] ? parseInt(match[2], 10) : totalSize - 1;
+            if (!match[1] && match[2]) {
+              const suffixLen = parseInt(match[2], 10);
+              start = Math.max(0, totalSize - suffixLen);
+              end = totalSize - 1;
+            }
+            start = Math.max(0, Math.min(start, totalSize - 1));
+            end = Math.max(start, Math.min(end, totalSize - 1));
+            const chunkSize = end - start + 1;
+            res.writeHead(206, {
+              'Content-Type': mimeType,
+              'Content-Length': String(chunkSize),
+              'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+              'Accept-Ranges': 'bytes',
+            });
+            if (isHead) {
+              res.end();
+              return;
+            }
+            const stream = fs.createReadStream(resolved, {
+              start,
+              end,
+              highWaterMark: VIDEO_EXTENSIONS.has(ext) ? 512 * 1024 : 128 * 1024,
+            });
+            req.on('close', () => stream.destroy());
+            stream.on('error', () => {
+              if (!res.headersSent) res.writeHead(500);
+              res.end();
+            });
+            stream.pipe(res);
+            return;
+          }
+        }
+
+        res.writeHead(200, {
+          'Content-Type': mimeType,
+          'Content-Length': String(totalSize),
+          'Accept-Ranges': 'bytes',
+        });
+        if (isHead) {
+          res.end();
+          return;
+        }
+        const fullStream = fs.createReadStream(resolved, {
+          highWaterMark: VIDEO_EXTENSIONS.has(ext) ? 512 * 1024 : 128 * 1024,
+        });
+        req.on('close', () => fullStream.destroy());
+        fullStream.on('error', () => {
+          if (!res.headersSent) res.writeHead(500);
+          res.end();
+        });
+        fullStream.pipe(res);
+      } catch {
+        if (!res.headersSent) res.writeHead(404);
+        res.end();
+      }
+    });
+
+    server.on('error', () => {
+      resolve('');
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (addr && typeof addr === 'object') {
+        localMediaHttpServer = server;
+        localMediaServerOrigin = `http://127.0.0.1:${addr.port}`;
+      }
+      resolve(localMediaServerOrigin);
+    });
+  });
 }
 
 // ============================================================================
@@ -1645,7 +2367,7 @@ if (gotSingleInstanceLock) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     try {
       const ses = session.defaultSession;
       if (ses) {
@@ -1662,6 +2384,7 @@ if (gotSingleInstanceLock) {
       }
     } catch {}
 
+    await startLocalMediaHttpServer();
     registerProtocols();
     registerIpcHandlers();
     createWindow();
@@ -1677,6 +2400,13 @@ if (gotSingleInstanceLock) {
 
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
+    stopWinAudioDaemon();
+    if (localMediaHttpServer) {
+      try {
+        localMediaHttpServer.close();
+      } catch {}
+      localMediaHttpServer = null;
+    }
   });
 
   app.on('window-all-closed', () => {

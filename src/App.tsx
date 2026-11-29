@@ -333,6 +333,7 @@ export default function App() {
   // Poll & listen for real-time audio hardware changes (Bluetooth codec / USB DAC / Wired / Sample rate)
   useEffect(() => {
     let cancelled = false;
+    let lastWinDefaultId = '';
 
     const refreshLiveHardware = async () => {
       try {
@@ -342,6 +343,16 @@ export default function App() {
           diag.baseLatency
         );
         if (!cancelled) {
+          if (NativeBridge.isWindowsExe() && info.activeWinDefaultId) {
+            if (info.activeWinDefaultId !== lastWinDefaultId) {
+              lastWinDefaultId = info.activeWinDefaultId;
+              await audioEngine.syncWindowsAudioOutput(
+                info.activeWinDefaultId,
+                info.activeWinDefaultName,
+                false
+              );
+            }
+          }
           setHardwareInfo(info);
           setHardwareSampleRate(audioEngine.getHardwareSampleRate());
           if (NativeBridge.isNativeApk()) {
@@ -355,7 +366,7 @@ export default function App() {
     };
 
     refreshLiveHardware();
-    const intervalMs = NativeBridge.isNativeApk() ? 2500 : 8000;
+    const intervalMs = NativeBridge.isNativeApk() || NativeBridge.isWindowsExe() ? 2500 : 8000;
     const pollTimer = window.setInterval(() => {
       if (!document.hidden) {
         refreshLiveHardware();

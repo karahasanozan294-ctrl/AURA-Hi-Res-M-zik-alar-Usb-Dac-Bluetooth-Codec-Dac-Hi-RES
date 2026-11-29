@@ -44,4 +44,24 @@ contextBridge.exposeInMainWorld('AuraWinNative', {
     ipcRenderer.invoke('aura:open-external-media', typeof filePath === 'string' ? filePath : ''),
   inspectVideoAudio: (filePath) =>
     ipcRenderer.invoke('aura:inspect-video-audio', typeof filePath === 'string' ? filePath : ''),
+  getMediaBaseUrl: () => {
+    try {
+      return ipcRenderer.sendSync('aura:get-media-base-url') || '';
+    } catch {
+      return '';
+    }
+  },
+  getAudioHardwareInfo: (forceRefresh = false) =>
+    ipcRenderer.invoke('aura:win-audio-hardware', !!forceRefresh),
+  winAudioPlay: (filePath, volume = 0.85) =>
+    ipcRenderer.invoke('aura:win-audio-play', {
+      filePath: typeof filePath === 'string' ? filePath : '',
+      volume: typeof volume === 'number' ? volume : 0.85,
+    }),
+  winAudioPause: () => ipcRenderer.invoke('aura:win-audio-pause'),
+  winAudioResume: () => ipcRenderer.invoke('aura:win-audio-resume'),
+  winAudioSeek: (sec) => ipcRenderer.invoke('aura:win-audio-seek', Number(sec) || 0),
+  winAudioVolume: (vol) => ipcRenderer.invoke('aura:win-audio-volume', Number(vol)),
+  winAudioStop: () => ipcRenderer.invoke('aura:win-audio-stop'),
+  winAudioState: () => ipcRenderer.invoke('aura:win-audio-state'),
 });

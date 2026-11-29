@@ -42,6 +42,7 @@ const STORAGE_KEYS = {
   LIMITER: 'aurasub_limiter',
   EQ: 'aurasub_eq_bands',
   OUTPUT_SINK: 'aurasub_output_sink_id',
+  WIN_AUDIO_MODE: 'aurasub_win_audio_mode',
 };
 
 function loadStoredConfig<T>(key: string, defaultValue: T): T {
@@ -123,7 +124,16 @@ class AudioEngine {
   private currentTrack: AudioTrack | null = null;
   public isPlaying = false;
   public isNativeDirectPlaying = false;
+  public isWinNativePlaying = false;
+  public winAudioMode: 'auto' | 'webaudio' | 'winnative' = loadStoredConfig<
+    'auto' | 'webaudio' | 'winnative'
+  >(STORAGE_KEYS.WIN_AUDIO_MODE, 'auto');
   private nativeLoadedTrackId = '';
+  private winNativeLoadedTrackId = '';
+  private winStatePollInflight = false;
+  private lastWinStatePollMs = 0;
+  private lastWinDefaultDeviceId = '';
+  private lastWinDefaultDeviceName = '';
   public nativeDirectState: NativePlaybackState | null = null;
   public currentTime = 0;
   public duration = 0;
@@ -259,6 +269,11 @@ class AudioEngine {
         if (this.isRefreshingOutput) return;
         this.isRefreshingOutput = true;
         try {
+          if (!NativeBridge.isNativeApk() && NativeBridge.isWindowsExe()) {
+            await this.syncWindowsAudioOutput(undefined, undefined, true);
+            return;
+          }
+
           let sigChanged = false;
           try {
             const devices = await navigator.mediaDevices.enumerateDevices();
@@ -300,6 +315,72 @@ class AudioEngine {
         }
       }, 380);
     });
+  }
+
+  public async setWindowsAudioMode(mode: 'auto' | 'webaudio' | 'winnative') {
+    this.winAudioMode = mode;
+    saveStoredConfig(STORAGE_KEYS.WIN_AUDIO_MODE, mode);
+    this.configVersion++;
+    if (this.currentTrack) {
+      const wasPlaying = this.isPlaying;
+      const resumePos = this.currentTime;
+      await this.setTrack(this.currentTrack);
+      if (resumePos > 0.2) {
+        this.seek(resumePos);
+      }
+      if (wasPlaying) {
+        await this.play();
+      }
+    } else {
+      this.notify();
+    }
+  }
+
+  public async syncWindowsAudioOutput(
+    defaultId?: string,
+    defaultName?: string,
+    forceRefreshHw = false
+  ) {
+    if (NativeBridge.isNativeApk() || !NativeBridge.isWindowsExe()) return;
+    let nextId = defaultId || '';
+    let nextName = defaultName || '';
+    try {
+      if (!nextId && window.AuraWinNative?.getAudioHardwareInfo) {
+        const winHw = await window.AuraWinNative.getAudioHardwareInfo(forceRefreshHw);
+        nextId = winHw?.defaultDeviceId || '';
+        nextName = winHw?.defaultDeviceName || '';
+      }
+    } catch {}
+
+    const prevId = this.lastWinDefaultDeviceId;
+    if (nextId) this.lastWinDefaultDeviceId = nextId;
+    if (nextName) this.lastWinDefaultDeviceName = nextName;
+
+    // If user previously chose a specific sinkId that no longer exists, clear it
+    try {
+      if (this.selectedSinkId && navigator.mediaDevices?.enumerateDevices) {
+        const outs = (await navigator.mediaDevices.enumerateDevices()).filter(
+          (d) => d.kind === 'audiooutput'
+        );
+        if (!outs.some((d) => d.deviceId === this.selectedSinkId)) {
+          this.selectedSinkId = '';
+          saveStoredConfig(STORAGE_KEYS.OUTPUT_SINK, '');
+        }
+      }
+    } catch {}
+
+    const endpointSwitched = !!prevId && !!nextId && prevId !== nextId;
+    if (endpointSwitched && this.ctx && !this.isWinNativePlaying) {
+      await this.refreshWindowsAudioOutput();
+      return;
+    }
+
+    if (!this.selectedSinkId && nextName && this.ctx) {
+      const matchedSink = await NativeBridge.findMatchingChromiumSinkId(nextName);
+      if (matchedSink) {
+        await this.applyOutputSinkToAudio(matchedSink);
+      }
+    }
   }
 
   private async applyOutputSinkToAudio(sinkId: string) {
@@ -400,6 +481,14 @@ class AudioEngine {
 
     this.createAudioElements();
     await this.initContext();
+    if (!this.selectedSinkId && this.lastWinDefaultDeviceName) {
+      const matched = await NativeBridge.findMatchingChromiumSinkId(this.lastWinDefaultDeviceName);
+      if (matched) {
+        await this.applyOutputSinkToAudio(matched);
+      }
+    } else if (this.selectedSinkId) {
+      await this.applyOutputSinkToAudio(this.selectedSinkId);
+    }
 
     if (track) {
       await this.setTrack(track);
@@ -482,16 +571,92 @@ class AudioEngine {
     this.setupDeckListeners(this.deckB, 'B');
   }
 
+  private async tryWindowsNativePlayback(resumeSec = 0): Promise<boolean> {
+    if (!NativeBridge.isWindowsExe() || !this.currentTrack?.nativePath) return false;
+    try {
+      if (this.deckA) this.deckA.pause();
+      if (this.deckB) this.deckB.pause();
+      if (this.directFallbackAudio) this.directFallbackAudio.pause();
+    } catch {}
+    const vol = this.isMuted ? 0 : Math.pow(this.volume, 2);
+    const ok = await NativeBridge.winAudioPlay(this.currentTrack.nativePath, vol);
+    if (!ok) return false;
+    this.isWinNativePlaying = true;
+    this.winNativeLoadedTrackId = this.currentTrack.id;
+    this.isDirectHtmlFallback = false;
+    this.isBufferPlaying = false;
+    this.isPlaying = true;
+    if (resumeSec > 0.2) {
+      await NativeBridge.winAudioSeek(resumeSec);
+      this.currentTime = resumeSec;
+    }
+    this.notify(true);
+    this.startHighResTicker();
+    return true;
+  }
+
+  private async handleWindowsElementPlaybackError(sourceStage: 'deck' | 'direct') {
+    if (this.isNativeDirectPlaying || this.isBufferPlaying || this.isWinNativePlaying) return;
+    if (!NativeBridge.isWindowsExe() || !this.currentTrack) {
+      this.isPlaying = false;
+      this.notify();
+      return;
+    }
+
+    if (sourceStage === 'deck' && this.directFallbackAudio) {
+      const fbUrl =
+        convertNativeFilePathToUrl(
+          this.currentTrack.nativePath || this.currentTrack.objectUrl || ''
+        ) || '';
+      if (fbUrl) {
+        try {
+          const resumeAt = this.currentTime || 0;
+          this.isDirectHtmlFallback = true;
+          this.applyAudioSrcSafely(this.directFallbackAudio, fbUrl);
+          this.directFallbackAudio.volume = this.isMuted ? 0 : Math.pow(this.volume, 2);
+          await this.applyOutputSinkToAudio(this.selectedSinkId);
+          this.directFallbackAudio.load();
+          if (resumeAt > 0.1) {
+            try {
+              this.directFallbackAudio.currentTime = resumeAt;
+            } catch {}
+          }
+          await this.directFallbackAudio.play();
+          this.isPlaying = true;
+          this.startHighResTicker();
+          this.notify();
+          return;
+        } catch {}
+      }
+    }
+
+    const winOk = await this.tryWindowsNativePlayback(this.currentTime || 0);
+    if (!winOk) {
+      this.isPlaying = false;
+      this.notify();
+    }
+  }
+
   private setupDirectFallbackListeners(el: HTMLAudioElement) {
     el.addEventListener('timeupdate', () => {
-      if (this.isDirectHtmlFallback && !this.isNativeDirectPlaying && !this.isBufferPlaying) {
+      if (
+        this.isDirectHtmlFallback &&
+        !this.isNativeDirectPlaying &&
+        !this.isWinNativePlaying &&
+        !this.isBufferPlaying
+      ) {
         this.currentTime = el.currentTime;
         this.duration = el.duration || this.duration || 0;
         this.notify();
       }
     });
     el.addEventListener('ended', () => {
-      if (this.isDirectHtmlFallback && !this.isNativeDirectPlaying && !this.isBufferPlaying) {
+      if (
+        this.isDirectHtmlFallback &&
+        !this.isNativeDirectPlaying &&
+        !this.isWinNativePlaying &&
+        !this.isBufferPlaying
+      ) {
         if (this.repeatMode === 'one' && this.currentTrack) {
           el.currentTime = 0;
           el.play().catch(() => {});
@@ -513,15 +678,24 @@ class AudioEngine {
       }
     });
     el.addEventListener('pause', () => {
-      if (this.isDirectHtmlFallback && !this.isNativeDirectPlaying && !this.isBufferPlaying) {
+      if (
+        this.isDirectHtmlFallback &&
+        !this.isNativeDirectPlaying &&
+        !this.isWinNativePlaying &&
+        !this.isBufferPlaying
+      ) {
         this.isPlaying = false;
         this.notify();
       }
     });
     el.addEventListener('error', () => {
-      if (this.isDirectHtmlFallback && !this.isNativeDirectPlaying && !this.isBufferPlaying) {
-        this.isPlaying = false;
-        this.notify();
+      if (
+        this.isDirectHtmlFallback &&
+        !this.isNativeDirectPlaying &&
+        !this.isWinNativePlaying &&
+        !this.isBufferPlaying
+      ) {
+        void this.handleWindowsElementPlaybackError('direct');
       }
     });
   }
@@ -556,7 +730,12 @@ class AudioEngine {
 
   private setupDeckListeners(deck: HTMLAudioElement, deckId: 'A' | 'B') {
     deck.addEventListener('timeupdate', () => {
-      if (this.activeDeck === deckId && !this.isBufferPlaying) {
+      if (
+        this.activeDeck === deckId &&
+        !this.isBufferPlaying &&
+        !this.isWinNativePlaying &&
+        !this.isDirectHtmlFallback
+      ) {
         this.currentTime = deck.currentTime;
         this.duration = deck.duration || 0;
         this.checkBufferAheadAndCrossfade(deck.currentTime, this.duration);
@@ -565,7 +744,12 @@ class AudioEngine {
     });
 
     deck.addEventListener('ended', () => {
-      if (this.activeDeck === deckId && !this.isTransitioning) {
+      if (
+        this.activeDeck === deckId &&
+        !this.isTransitioning &&
+        !this.isWinNativePlaying &&
+        !this.isDirectHtmlFallback
+      ) {
         if (this.nextTrack) {
           this.startTransition();
         } else if (this.mediaCallbacks.onNext) {
@@ -579,23 +763,34 @@ class AudioEngine {
     });
 
     deck.addEventListener('play', () => {
-      if (this.activeDeck === deckId) {
+      if (this.activeDeck === deckId && !this.isWinNativePlaying) {
         this.isPlaying = true;
         this.notify();
       }
     });
 
     deck.addEventListener('pause', () => {
-      if (this.activeDeck === deckId && !this.isTransitioning && !this.isBufferPlaying) {
+      if (
+        this.activeDeck === deckId &&
+        !this.isTransitioning &&
+        !this.isBufferPlaying &&
+        !this.isWinNativePlaying &&
+        !this.isDirectHtmlFallback
+      ) {
         this.isPlaying = false;
         this.notify();
       }
     });
 
     deck.addEventListener('error', () => {
-      if (this.activeDeck === deckId && !this.isNativeDirectPlaying && !this.isBufferPlaying) {
-        this.isPlaying = false;
-        this.notify();
+      if (
+        this.activeDeck === deckId &&
+        !this.isNativeDirectPlaying &&
+        !this.isBufferPlaying &&
+        !this.isWinNativePlaying &&
+        !this.isDirectHtmlFallback
+      ) {
+        void this.handleWindowsElementPlaybackError('deck');
       }
     });
   }
@@ -1123,6 +1318,46 @@ class AudioEngine {
     this.highResTicker = window.setInterval(() => {
       if (!this.isPlaying) return;
 
+      if (this.isWinNativePlaying) {
+        const now = performance.now();
+        if (!this.winStatePollInflight && now - this.lastWinStatePollMs >= 200) {
+          this.winStatePollInflight = true;
+          this.lastWinStatePollMs = now;
+          NativeBridge.winAudioState()
+            .then((st) => {
+              if (!st || !this.isWinNativePlaying) return;
+              if (typeof st.pos === 'number' && Number.isFinite(st.pos)) {
+                this.currentTime = st.pos;
+              }
+              if (typeof st.dur === 'number' && st.dur > 0) {
+                this.duration = st.dur;
+              }
+              if (st.ended) {
+                this.isWinNativePlaying = false;
+                this.winNativeLoadedTrackId = '';
+                this.isPlaying = false;
+                if (this.repeatMode === 'one' && this.currentTrack) {
+                  this.currentTime = 0;
+                  void this.play();
+                  return;
+                }
+                if (this.mediaCallbacks.onNext) {
+                  this.mediaCallbacks.onNext();
+                } else {
+                  this.notify();
+                }
+                return;
+              }
+              this.notify();
+            })
+            .catch(() => {})
+            .finally(() => {
+              this.winStatePollInflight = false;
+            });
+        }
+        return;
+      }
+
       if (this.isNativeDirectPlaying) {
         const st = NativeBridge.nativeGetPlaybackState();
         if (st) {
@@ -1409,9 +1644,18 @@ class AudioEngine {
       this.isNativeDirectPlaying = false;
       this.isBufferPlaying = false;
       this.currentBuffer = null;
-      let resolvedUrl = track.objectUrl || '';
+      let resolvedUrl =
+        (NativeBridge.isWindowsExe() && track.nativePath
+          ? convertNativeFilePathToUrl(track.nativePath)
+          : '') ||
+        convertNativeFilePathToUrl(track.objectUrl || '') ||
+        track.objectUrl ||
+        '';
       if (!resolvedUrl && track.file) {
         resolvedUrl = URL.createObjectURL(track.file);
+        track.objectUrl = resolvedUrl;
+      }
+      if (resolvedUrl) {
         track.objectUrl = resolvedUrl;
       }
       if (resolvedUrl.startsWith('content://') && this.directFallbackAudio) {
@@ -1495,6 +1739,25 @@ class AudioEngine {
       }
     }
 
+    if (
+      NativeBridge.isWindowsExe() &&
+      this.currentTrack?.sourceType === 'file' &&
+      this.currentTrack?.nativePath
+    ) {
+      if (this.isWinNativePlaying && this.winNativeLoadedTrackId === this.currentTrack.id) {
+        await NativeBridge.winAudioResume();
+        this.isPlaying = true;
+        this.notify(true);
+        this.startHighResTicker();
+        return;
+      }
+      if (this.winAudioMode === 'winnative') {
+        const startedWin = await this.tryWindowsNativePlayback(this.currentTime);
+        if (startedWin) return;
+      }
+      await this.syncWindowsAudioOutput(undefined, undefined, false);
+    }
+
     if (this.isBufferPlaying) {
       if (this.isPlaying) return;
       if (this.ctx && this.ctx.state !== 'running') {
@@ -1503,6 +1766,10 @@ class AudioEngine {
           new Promise<void>((resolve) => setTimeout(resolve, 900)),
         ]);
       }
+      if (NativeBridge.isWindowsExe() && !this.selectedSinkId && this.lastWinDefaultDeviceName) {
+        const autoSink = await NativeBridge.findMatchingChromiumSinkId(this.lastWinDefaultDeviceName);
+        if (autoSink) await this.applyOutputSinkToAudio(autoSink);
+      }
       this.startBufferPlayback(this.currentTime);
       this.isPlaying = true;
       this.notify();
@@ -1510,12 +1777,20 @@ class AudioEngine {
       try {
         this.directFallbackAudio.muted = false;
         this.directFallbackAudio.volume = this.isMuted ? 0 : Math.pow(this.volume, 2);
-        await this.applyOutputSinkToAudio(this.selectedSinkId);
+        const sinkToUse =
+          this.selectedSinkId ||
+          (NativeBridge.isWindowsExe() && this.lastWinDefaultDeviceName
+            ? await NativeBridge.findMatchingChromiumSinkId(this.lastWinDefaultDeviceName)
+            : '');
+        await this.applyOutputSinkToAudio(sinkToUse);
         await this.directFallbackAudio.play();
         this.isPlaying = true;
         this.notify();
       } catch (err) {
         console.error('Direct HTML fallback playback error:', err);
+        if (NativeBridge.isWindowsExe()) {
+          await this.tryWindowsNativePlayback(this.currentTime);
+        }
       }
     } else {
       const activeEl = this.activeAudioElement;
@@ -1523,9 +1798,13 @@ class AudioEngine {
         const tryDirectFallback = async () => {
           if (!this.directFallbackAudio) return false;
           const fallbackSrc =
+            (NativeBridge.isWindowsExe() && this.currentTrack?.nativePath
+              ? convertNativeFilePathToUrl(this.currentTrack.nativePath)
+              : '') ||
             convertNativeFilePathToUrl(
               this.currentTrack?.objectUrl || this.currentTrack?.nativePath || activeEl.currentSrc || activeEl.src || ''
-            ) || activeEl.src;
+            ) ||
+            activeEl.src;
           if (!fallbackSrc) return false;
           try {
             const resumeAt = activeEl.currentTime || this.currentTime || 0;
@@ -1534,7 +1813,12 @@ class AudioEngine {
             this.applyAudioSrcSafely(this.directFallbackAudio, fallbackSrc);
             this.directFallbackAudio.muted = false;
             this.directFallbackAudio.volume = this.isMuted ? 0 : Math.pow(this.volume, 2);
-            await this.applyOutputSinkToAudio(this.selectedSinkId);
+            const sinkToUse =
+              this.selectedSinkId ||
+              (NativeBridge.isWindowsExe() && this.lastWinDefaultDeviceName
+                ? await NativeBridge.findMatchingChromiumSinkId(this.lastWinDefaultDeviceName)
+                : '');
+            await this.applyOutputSinkToAudio(sinkToUse);
             this.directFallbackAudio.load();
             if (resumeAt > 0.05) {
               try {
@@ -1560,8 +1844,12 @@ class AudioEngine {
               new Promise<void>((resolve) => setTimeout(resolve, 900)),
             ]);
           }
+          if (NativeBridge.isWindowsExe() && !this.selectedSinkId && this.lastWinDefaultDeviceName) {
+            const autoSink = await NativeBridge.findMatchingChromiumSinkId(this.lastWinDefaultDeviceName);
+            if (autoSink) await this.applyOutputSinkToAudio(autoSink);
+          }
           // If WebAudio AudioContext fails to reach 'running' (e.g. Windows WASAPI BT driver stall)
-          // or mediaSource wasn't bound cleanly, bypass via direct HTMLAudio output element
+          // or mediaSource wasn't bound cleanly, bypass via direct HTMLAudio or WinRT MediaPlayer
           const ctxStillNotRunning = !this.ctx || this.ctx.state !== 'running';
           if (ctxStillNotRunning || activeEl.error) {
             const fellBack = await tryDirectFallback();
@@ -1569,18 +1857,30 @@ class AudioEngine {
               this.startHighResTicker();
               return;
             }
+            if (NativeBridge.isWindowsExe()) {
+              const winOk = await this.tryWindowsNativePlayback(this.currentTime);
+              if (winOk) return;
+            }
           }
           if (this.masterGain && this.ctx) {
             const targetVol = this.isMuted ? 0 : Math.pow(this.volume, 2);
             this.masterGain.gain.setTargetAtTime(targetVol, this.ctx.currentTime, 0.01);
           }
           await activeEl.play();
+          if (activeEl.error) {
+            throw new Error('Active deck media error');
+          }
           this.isPlaying = true;
           this.notify();
         } catch (err) {
-          console.error('Playback error, trying HTML fallback:', err);
-          await tryDirectFallback();
+          console.error('Playback error, trying HTML / Windows native fallback:', err);
+          const fellBack = await tryDirectFallback();
+          if (!fellBack && NativeBridge.isWindowsExe()) {
+            await this.tryWindowsNativePlayback(this.currentTime);
+          }
         }
+      } else if (NativeBridge.isWindowsExe()) {
+        await this.tryWindowsNativePlayback(this.currentTime);
       }
     }
     this.startHighResTicker();
@@ -1634,6 +1934,9 @@ class AudioEngine {
     if (this.isNativeDirectPlaying) {
       NativeBridge.nativePause();
     }
+    if (this.isWinNativePlaying) {
+      void NativeBridge.winAudioPause();
+    }
     if (this.deckA) this.deckA.pause();
     if (this.deckB) this.deckB.pause();
     if (this.directFallbackAudio) this.directFallbackAudio.pause();
@@ -1666,7 +1969,12 @@ class AudioEngine {
   private stopAllAudio() {
     this.pause();
     NativeBridge.nativeStop();
+    if (this.isWinNativePlaying || this.winNativeLoadedTrackId) {
+      void NativeBridge.winAudioStop();
+    }
     this.nativeLoadedTrackId = '';
+    this.winNativeLoadedTrackId = '';
+    this.isWinNativePlaying = false;
     this.isDirectHtmlFallback = false;
     this.currentTime = 0;
     if (this.deckA) {
@@ -1684,6 +1992,8 @@ class AudioEngine {
     this.currentTime = Math.max(0, Math.min(seconds, this.duration));
     if (this.isNativeDirectPlaying) {
       NativeBridge.nativeSeek(this.currentTime);
+    } else if (this.isWinNativePlaying) {
+      void NativeBridge.winAudioSeek(this.currentTime);
     } else if (this.isBufferPlaying) {
       if (this.isPlaying) {
         this.startBufferPlayback(this.currentTime);
@@ -1705,6 +2015,9 @@ class AudioEngine {
     const val = this.isMuted ? 0 : Math.pow(this.volume, 2);
     if (this.isNativeDirectPlaying) {
       NativeBridge.nativeSetVolume(val);
+    }
+    if (this.isWinNativePlaying) {
+      void NativeBridge.winAudioVolume(val);
     }
     if (this.directFallbackAudio) {
       this.directFallbackAudio.volume = val;

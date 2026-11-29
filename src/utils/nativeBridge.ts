@@ -55,6 +55,10 @@ export interface AudioHardwareInfo {
   activeUsbDac?: ActiveUsbDacInfo;
   outputDevices: AudioOutputDeviceInfo[];
   rawNotes?: string;
+  activeWinDefaultId?: string;
+  activeWinDefaultName?: string;
+  activeWinBitsPerSample?: number;
+  activeWinIsFloat?: boolean;
 }
 
 export interface NativePermissionStatus {
@@ -296,6 +300,49 @@ interface AuraWinNativeInterface {
   loadVideoLibraryJson?(): Promise<string | null>;
   openExternalMedia?(filePath: string): Promise<boolean>;
   inspectVideoAudio?(filePath: string): Promise<DetectedVideoAudioInfo>;
+  getMediaBaseUrl?(): string;
+  getAudioHardwareInfo?(forceRefresh?: boolean): Promise<{
+    defaultDeviceId?: string;
+    defaultDeviceName?: string;
+    defaultSampleRate?: number;
+    defaultBitsPerSample?: number;
+    defaultIsFloat?: boolean;
+    defaultChannels?: number;
+    defaultBusType?: string;
+    isHandsFree?: boolean;
+    btDeviceName?: string;
+    btSampleRate?: number;
+    btBitsPerSample?: number;
+    btCodecName?: string;
+    btCodecVerified?: boolean;
+    btBitrateLabel?: string;
+    endpoints?: Array<{
+      id: string;
+      name: string;
+      busType: string;
+      sampleRate: number;
+      bitsPerSample: number;
+      isFloat: boolean;
+      channels: number;
+      isDefault: boolean;
+      isHandsFree: boolean;
+    }>;
+  } | null>;
+  winAudioPlay?(filePath: string, volume?: number): Promise<{ ok: boolean; error?: string }>;
+  winAudioPause?(): Promise<boolean>;
+  winAudioResume?(): Promise<boolean>;
+  winAudioSeek?(sec: number): Promise<boolean>;
+  winAudioVolume?(vol: number): Promise<boolean>;
+  winAudioStop?(): Promise<boolean>;
+  winAudioState?(): Promise<{
+    active: boolean;
+    playing: boolean;
+    paused: boolean;
+    pos: number;
+    dur: number;
+    ended: boolean;
+    error?: string;
+  }>;
 }
 
 declare global {
@@ -309,17 +356,44 @@ declare global {
   }
 }
 
+let cachedWinMediaBaseUrl: string | null = null;
+function getWindowsHttpMediaBase(): string {
+  if (typeof window === 'undefined' || !window.AuraWinNative?.isWindowsExe) return '';
+  if (cachedWinMediaBaseUrl !== null) return cachedWinMediaBaseUrl;
+  try {
+    const val = window.AuraWinNative.getMediaBaseUrl?.() || '';
+    if (val) cachedWinMediaBaseUrl = val;
+    return val;
+  } catch {
+    return '';
+  }
+}
+
 export function convertNativeFilePathToUrl(filePath: string): string {
   if (!filePath) return '';
   const isWinExe = typeof window !== 'undefined' && !!window.AuraWinNative?.isWindowsExe;
+  const winHttpBase = isWinExe ? getWindowsHttpMediaBase() : '';
   const winMediaBase =
     typeof window !== 'undefined' && window.location?.origin?.startsWith('app://')
       ? window.location.origin
       : 'app://aura-player';
 
+  const buildWinUrl = (encodedRawParam: string, rawDecoded?: string) => {
+    if (winHttpBase) {
+      const target = rawDecoded !== undefined ? rawDecoded : (() => {
+        try { return decodeURIComponent(encodedRawParam); } catch { return encodedRawParam; }
+      })();
+      return `${winHttpBase}&p=${encodeURIComponent(target)}`;
+    }
+    return `${winMediaBase}/__local_media__/?p=${encodedRawParam}`;
+  };
+
   if (isWinExe && filePath.startsWith('auramedia://local/?p=')) {
-    const rawParam = filePath.slice('auramedia://local/?p='.length);
-    return `${winMediaBase}/__local_media__/?p=${rawParam}`;
+    return buildWinUrl(filePath.slice('auramedia://local/?p='.length));
+  }
+  if (isWinExe && filePath.includes('/__local_media__/?p=')) {
+    const idx = filePath.indexOf('/__local_media__/?p=');
+    return buildWinUrl(filePath.slice(idx + '/__local_media__/?p='.length));
   }
   if (
     filePath.startsWith('http://') ||
@@ -333,7 +407,7 @@ export function convertNativeFilePathToUrl(filePath: string): string {
     return filePath;
   }
   if (isWinExe) {
-    return `${winMediaBase}/__local_media__/?p=${encodeURIComponent(filePath)}`;
+    return buildWinUrl(encodeURIComponent(filePath), filePath);
   }
   if (window.Capacitor?.convertFileSrc) {
     return window.Capacitor.convertFileSrc(filePath);
@@ -576,7 +650,7 @@ export const NativeBridge = {
       }
     }
 
-    // 2. Web / PWA / Windows Browser Audio Hardware Inspection
+    // 2. Web / PWA / Windows Desktop Audio Hardware Inspection
     const outputDevices: AudioOutputDeviceInfo[] = [];
     let storedSinkId = '';
     try {
@@ -587,71 +661,172 @@ export const NativeBridge = {
       }
     } catch {}
 
+    const chromiumOutputs: MediaDeviceInfo[] = [];
     try {
       if (navigator.mediaDevices?.enumerateDevices) {
         const mediaDevices = await navigator.mediaDevices.enumerateDevices();
-        const audioOutputs = mediaDevices.filter((d) => d.kind === 'audiooutput');
-        audioOutputs.forEach((d, idx) => {
-          const label = d.label || `Ses Çıkışı #${idx + 1}`;
-          const lower = label.toLowerCase();
-          const isBtDevice =
-            lower.includes('bluetooth') ||
-            lower.includes('a2dp') ||
-            lower.includes('avrcp') ||
-            lower.includes('hands-free') ||
-            lower.includes('stereo') && (lower.includes('headphone') || lower.includes('kulakl') || lower.includes('headset')) ||
-            lower.includes('airpods') ||
-            lower.includes('buds') ||
-            lower.includes('tws');
-          const type = isBtDevice
-            ? 'Bluetooth A2DP'
-            : lower.includes('usb') || lower.includes('dac')
-            ? 'USB Audio DAC'
-            : lower.includes('headphone') || lower.includes('kulaklık') || lower.includes('kulaklik')
-            ? 'Kablolu Kulaklık'
-            : 'Sistem Ses Çıkışı';
-
-          const isSelected = storedSinkId
-            ? d.deviceId === storedSinkId
-            : d.deviceId === 'default' || idx === 0;
-
-          outputDevices.push({
-            id: d.deviceId || `web-${idx}`,
-            name: label,
-            type,
-            sampleRates: [44100, ctxSampleRate || 48000, 96000],
-            encodings: ['PCM 16-Bit', 'PCM 24-Bit / Float32 WebAudio'],
-            channels: [2],
-            isActive: isSelected,
-          });
-        });
+        chromiumOutputs.push(...mediaDevices.filter((d) => d.kind === 'audiooutput'));
       }
     } catch {}
 
     const isWinExe = typeof window !== 'undefined' && !!window.AuraWinNative?.isWindowsExe;
     let winSys: Awaited<ReturnType<AuraWinNativeInterface['getSystemInfo']>> | null = null;
-    if (isWinExe && window.AuraWinNative?.getSystemInfo) {
+    let winHw: Awaited<ReturnType<NonNullable<AuraWinNativeInterface['getAudioHardwareInfo']>>> = null;
+
+    if (isWinExe && window.AuraWinNative) {
       try {
-        winSys = await window.AuraWinNative.getSystemInfo();
+        [winSys, winHw] = await Promise.all([
+          window.AuraWinNative.getSystemInfo ? window.AuraWinNative.getSystemInfo() : Promise.resolve(null),
+          window.AuraWinNative.getAudioHardwareInfo
+            ? window.AuraWinNative.getAudioHardwareInfo(false)
+            : Promise.resolve(null),
+        ]);
       } catch {}
+    }
+
+    const matchChromiumSinkForWinName = (winName: string): string | null => {
+      if (!winName || chromiumOutputs.length === 0) return null;
+      const clean = (s: string) => s.toLowerCase().replace(/^varsayılan\s*-\s*|^default\s*-\s*/i, '').trim();
+      const target = clean(winName);
+      const exact = chromiumOutputs.find((c) => {
+        const cl = clean(c.label || '');
+        return cl && (cl === target || cl.includes(target) || target.includes(cl));
+      });
+      if (exact?.deviceId) return exact.deviceId;
+      // Fuzzy match by parenthesized device name (e.g. "QCY MeloBuds Pro Stereo")
+      const paren = /\(([^)]+)\)/.exec(target)?.[1];
+      if (paren) {
+        const fuzzy = chromiumOutputs.find((c) => (c.label || '').toLowerCase().includes(paren));
+        if (fuzzy?.deviceId) return fuzzy.deviceId;
+      }
+      return null;
+    };
+
+    const busLabel = (bus: string, isHf: boolean) => {
+      if (isHf) return 'Bluetooth Hands-Free (HFP)';
+      if (bus === 'bluetooth') return 'Bluetooth A2DP';
+      if (bus === 'usbdac') return 'USB Audio DAC';
+      if (bus === 'headphones') return 'Kablolu Kulaklık';
+      if (bus === 'hdmi') return 'HDMI / Ekran Ses Çıkışı';
+      return 'Windows WASAPI Çıkışı';
+    };
+
+    if (isWinExe && winHw && Array.isArray(winHw.endpoints) && winHw.endpoints.length > 0) {
+      winHw.endpoints.forEach((ep, idx) => {
+        const matchedSink = matchChromiumSinkForWinName(ep.name);
+        const sinkId = matchedSink || (ep.isDefault ? 'default' : `win-${idx}`);
+        const enc = ep.isFloat
+          ? `WASAPI ${ep.bitsPerSample || 32}-Bit Float`
+          : `WASAPI ${ep.bitsPerSample || 16}-Bit PCM`;
+        const isSelected = storedSinkId
+          ? sinkId === storedSinkId
+          : !!ep.isDefault;
+
+        outputDevices.push({
+          id: sinkId,
+          name: ep.name,
+          type: busLabel(ep.busType, ep.isHandsFree),
+          sampleRates: [ep.sampleRate || 48000, 44100, 48000, 96000].filter(
+            (v, i, arr) => arr.indexOf(v) === i
+          ),
+          encodings: [enc, 'WebAudio 32-Bit Float DSP'],
+          channels: [ep.channels || 2],
+          isActive: isSelected,
+        });
+      });
+    } else {
+      chromiumOutputs.forEach((d, idx) => {
+        const label = d.label || `Ses Çıkışı #${idx + 1}`;
+        const lower = label.toLowerCase();
+        const isHandsFree =
+          lower.includes('hands-free') || lower.includes('ag audio') || lower.includes('headset');
+        const isBtDevice =
+          isHandsFree ||
+          lower.includes('bluetooth') ||
+          lower.includes('a2dp') ||
+          lower.includes('avrcp') ||
+          (lower.includes('stereo') &&
+            (lower.includes('headphone') || lower.includes('kulakl') || lower.includes('headset'))) ||
+          lower.includes('airpods') ||
+          lower.includes('buds') ||
+          lower.includes('tws');
+        const type = isHandsFree
+          ? 'Bluetooth Hands-Free (HFP)'
+          : isBtDevice
+            ? 'Bluetooth A2DP'
+            : lower.includes('usb') || lower.includes('dac')
+              ? 'USB Audio DAC'
+              : lower.includes('headphone') || lower.includes('kulaklık') || lower.includes('kulaklik')
+                ? 'Kablolu Kulaklık'
+                : 'Sistem Ses Çıkışı';
+
+        const isSelected = storedSinkId
+          ? d.deviceId === storedSinkId
+          : d.deviceId === 'default' || idx === 0;
+
+        outputDevices.push({
+          id: d.deviceId || `web-${idx}`,
+          name: label,
+          type,
+          sampleRates: [44100, ctxSampleRate || 48000, 96000],
+          encodings: ['PCM 16-Bit', 'PCM 24-Bit / Float32 WebAudio'],
+          channels: [2],
+          isActive: isSelected,
+        });
+      });
     }
 
     if (outputDevices.length === 0) {
       outputDevices.push({
         id: 'default',
-        name: isWinExe ? 'Windows WASAPI Varsayılan Çıkışı' : 'Dahili Web Audio Donanım Çıkışı',
+        name: isWinExe ? winHw?.defaultDeviceName || 'Windows WASAPI Varsayılan Çıkışı' : 'Dahili Web Audio Donanım Çıkışı',
         type: isWinExe ? 'Windows WASAPI Ses Aygıtı' : 'Sistem Hoparlörü / Kulaklık',
-        sampleRates: [44100, ctxSampleRate || 48000, 96000, 192000],
-        encodings: ['32-Bit Float DSP'],
-        channels: [2],
+        sampleRates: [winHw?.defaultSampleRate || 48000, 44100, 96000, 192000],
+        encodings: ['WASAPI 32-Bit Float DSP'],
+        channels: [winHw?.defaultChannels || 2],
         isActive: true,
       });
     }
 
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
     const isAndroid = /android/i.test(ua);
-    const sr = ctxSampleRate || 48000;
+    const sr = (isWinExe && winHw?.defaultSampleRate) || ctxSampleRate || 48000;
     const lat = ctxBaseLatency ? Math.round(ctxBaseLatency * 1000 * 10) / 10 : Math.round((256 / sr) * 1000 * 10) / 10;
+
+    const winBtConnected =
+      isWinExe &&
+      !!(
+        winHw?.btDeviceName ||
+        winHw?.defaultBusType === 'bluetooth' ||
+        outputDevices.some((d) => d.type.includes('Bluetooth A2DP'))
+      );
+
+    const activeBluetooth: ActiveBluetoothInfo | undefined = winBtConnected
+      ? {
+          connected: true,
+          deviceName:
+            winHw?.btDeviceName ||
+            winHw?.defaultDeviceName ||
+            outputDevices.find((d) => d.type.includes('Bluetooth'))?.name ||
+            'Windows Bluetooth Ses',
+          codecName: winHw?.btCodecName || 'AAC',
+          sampleRateHz: winHw?.btSampleRate || winHw?.defaultSampleRate || sr,
+          bitsPerSample: winHw?.btBitsPerSample || winHw?.defaultBitsPerSample || 32,
+          bitrateLabel: winHw?.btBitrateLabel || 'Windows WASAPI A2DP',
+          codecVerified: !!winHw?.btCodecVerified,
+        }
+      : undefined;
+
+    const activeUsbDac: ActiveUsbDacInfo | undefined =
+      isWinExe && winHw?.defaultBusType === 'usbdac'
+        ? {
+            connected: true,
+            deviceName: winHw.defaultDeviceName || 'Windows USB Audio DAC',
+            maxSampleRateHz: winHw.defaultSampleRate || sr,
+            maxBits: winHw.defaultBitsPerSample || 32,
+            isDirectRoutingActive: true,
+          }
+        : undefined;
 
     return {
       isNativeApk: false,
@@ -662,7 +837,7 @@ export const NativeBridge = {
           ? 'Android Tarayıcı'
           : 'Web Platformu',
       deviceModel: isWinExe
-        ? `Masaüstü (.EXE · ${winSys?.arch || 'x64'})`
+        ? winHw?.defaultDeviceName || `Masaüstü (.EXE · ${winSys?.arch || 'x64'})`
         : isAndroid
           ? 'Mobil Cihaz'
           : 'Masaüstü / Mobil',
@@ -674,12 +849,103 @@ export const NativeBridge = {
       nativeSampleRateHz: sr,
       framesPerBuffer: Math.round((lat / 1000) * sr) || 256,
       estimatedLatencyMs: lat,
-      maxChannels: 2,
+      maxChannels: (isWinExe && winHw?.defaultChannels) || 2,
       supportsHiRes24Bit: true,
-      supportsDirectUsbDac: outputDevices.some((d) => d.type.includes('USB')),
-      supportsBluetoothLdac: outputDevices.some((d) => d.type.includes('Bluetooth')),
+      supportsDirectUsbDac: !!activeUsbDac || outputDevices.some((d) => d.type.includes('USB')),
+      supportsBluetoothLdac: winBtConnected || outputDevices.some((d) => d.type.includes('Bluetooth')),
+      activeBluetooth,
+      activeUsbDac,
       outputDevices,
+      activeWinDefaultId: winHw?.defaultDeviceId || undefined,
+      activeWinDefaultName: winHw?.defaultDeviceName || undefined,
+      activeWinBitsPerSample: winHw?.defaultBitsPerSample || undefined,
+      activeWinIsFloat: winHw?.defaultIsFloat,
     };
+  },
+
+  async findMatchingChromiumSinkId(preferredWinName?: string): Promise<string> {
+    if (typeof window === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return '';
+    try {
+      const list = (await navigator.mediaDevices.enumerateDevices()).filter(
+        (d) => d.kind === 'audiooutput' && d.deviceId
+      );
+      if (list.length === 0) return '';
+      const clean = (s: string) => s.toLowerCase().replace(/^varsayılan\s*-\s*|^default\s*-\s*/i, '').trim();
+      const notHandsFree = (d: MediaDeviceInfo) => {
+        const l = (d.label || '').toLowerCase();
+        return !l.includes('hands-free') && !l.includes('ag audio');
+      };
+
+      if (preferredWinName) {
+        const target = clean(preferredWinName);
+        const exact = list.find((d) => {
+          const dl = clean(d.label || '');
+          return dl && (dl === target || dl.includes(target) || target.includes(dl));
+        });
+        if (exact && exact.deviceId !== 'default') return exact.deviceId;
+        const paren = /\(([^)]+)\)/.exec(target)?.[1];
+        if (paren) {
+          const fuzzy = list.find(
+            (d) => notHandsFree(d) && (d.label || '').toLowerCase().includes(paren)
+          );
+          if (fuzzy && fuzzy.deviceId !== 'default') return fuzzy.deviceId;
+        }
+      }
+
+      // Prefer active A2DP Bluetooth Stereo endpoint over generic/Hands-Free when present
+      const stereoBt = list.find((d) => {
+        const l = (d.label || '').toLowerCase();
+        return (
+          d.deviceId !== 'default' &&
+          d.deviceId !== 'communications' &&
+          notHandsFree(d) &&
+          (l.includes('stereo') || l.includes('a2dp') || l.includes('bluetooth') || l.includes('buds') || l.includes('airpods'))
+        );
+      });
+      if (stereoBt) return stereoBt.deviceId;
+      return '';
+    } catch {
+      return '';
+    }
+  },
+
+  async winAudioPlay(filePath: string, volume = 0.85): Promise<boolean> {
+    if (typeof window === 'undefined' || !window.AuraWinNative?.winAudioPlay || !filePath) return false;
+    try {
+      const res = await window.AuraWinNative.winAudioPlay(filePath, volume);
+      return !!res?.ok;
+    } catch {
+      return false;
+    }
+  },
+
+  async winAudioPause(): Promise<void> {
+    try { await window.AuraWinNative?.winAudioPause?.(); } catch {}
+  },
+
+  async winAudioResume(): Promise<void> {
+    try { await window.AuraWinNative?.winAudioResume?.(); } catch {}
+  },
+
+  async winAudioSeek(sec: number): Promise<void> {
+    try { await window.AuraWinNative?.winAudioSeek?.(sec); } catch {}
+  },
+
+  async winAudioVolume(vol: number): Promise<void> {
+    try { await window.AuraWinNative?.winAudioVolume?.(vol); } catch {}
+  },
+
+  async winAudioStop(): Promise<void> {
+    try { await window.AuraWinNative?.winAudioStop?.(); } catch {}
+  },
+
+  async winAudioState() {
+    if (typeof window === 'undefined' || !window.AuraWinNative?.winAudioState) return null;
+    try {
+      return await window.AuraWinNative.winAudioState();
+    } catch {
+      return null;
+    }
   },
 
   convertNativeScanPayload(rawJson: string): {

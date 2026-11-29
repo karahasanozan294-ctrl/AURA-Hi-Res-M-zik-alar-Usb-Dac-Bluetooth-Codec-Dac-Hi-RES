@@ -989,21 +989,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             const bt = hardwareInfo?.activeBluetooth;
             const usb = hardwareInfo?.activeUsbDac;
+            const isWinExe = NativeBridge.isWindowsExe();
             const driverDisplayName =
               nativeDirect?.activeDriver ||
-              (currentDriver === 'aaudio'
-                ? 'AAudio'
-                : currentDriver === 'opensles'
-                  ? 'OpenSL ES'
-                  : currentDriver === 'hires'
-                    ? 'Hi-Res Direct'
-                    : 'AudioTrack');
+              (isWinExe
+                ? audioEngine.winAudioMode === 'winnative' || audioEngine.isWinNativePlaying
+                  ? 'Windows Media Foundation'
+                  : 'Windows WASAPI DSP'
+                : currentDriver === 'aaudio'
+                  ? 'AAudio'
+                  : currentDriver === 'opensles'
+                    ? 'OpenSL ES'
+                    : currentDriver === 'hires'
+                      ? 'Hi-Res Direct'
+                      : 'AudioTrack');
 
             const btRateKhzLabel = bt?.sampleRateHz
               ? `${(bt.sampleRateHz / 1000).toFixed(bt.sampleRateHz % 1000 === 0 ? 0 : 1)} kHz`
               : 'A2DP';
             const btVerifiedNow = !!bt?.codecVerified && (bt?.bitsPerSample || 0) > 0;
             const btPrivBlocked =
+              !isWinExe &&
               !btVerifiedNow &&
               permissionStatus.bluetoothGranted !== false &&
               (!!bt?.privilegedBlocked || /securityexception|privileged/i.test(`${bt?.diagnosticNote || ''} ${bt?.bitrateLabel || ''}`));
@@ -1013,18 +1019,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             const deviceDisplayLine = bt?.connected
               ? btVerifiedNow
                 ? `Bluetooth · ${bt.deviceName} · ${bt.codecName} · ${bt.bitsPerSample} Bit · ${btRateKhzLabel}`
-                : `Bluetooth · ${bt.deviceName} · ${btRateKhzLabel} · ${
-                    (bt.bitsPerSample || 0) > 0
-                      ? `${bt.bitsPerSample} Bit`
-                      : permissionStatus.bluetoothGranted === false
-                        ? 'Bit/Codec için Bluetooth İzni Gerekli'
-                        : btPrivBlocked
-                          ? 'A2DP Bit Sistem Korumalı'
-                          : btCleanDiagNote
-                  }`
+                : isWinExe
+                  ? `Bluetooth · ${bt.deviceName} · ${bt.codecName || 'A2DP'} · ${bt.bitsPerSample || hardwareInfo?.activeWinBitsPerSample || 32} Bit · ${btRateKhzLabel}`
+                  : `Bluetooth · ${bt.deviceName} · ${btRateKhzLabel} · ${
+                      (bt.bitsPerSample || 0) > 0
+                        ? `${bt.bitsPerSample} Bit`
+                        : permissionStatus.bluetoothGranted === false
+                          ? 'Bit/Codec için Bluetooth İzni Gerekli'
+                          : btPrivBlocked
+                            ? 'A2DP Bit Sistem Korumalı'
+                            : btCleanDiagNote
+                    }`
               : usb?.connected
                 ? `USB DAC · ${usb.deviceName}`
                 : nativeDirect?.activeDeviceName ||
+                  (isWinExe ? hardwareInfo?.activeWinDefaultName : undefined) ||
                   hardwareInfo?.outputDevices?.[0]?.name ||
                   (audioRouting === 'headphones'
                     ? '3.5mm / Kablolu Kulaklık'
@@ -1178,13 +1187,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <strong className="font-semibold">Android Gizlilik Kısıtı:</strong> Android 13 ve üzeri sürümlerde sistem, 3. parti uygulamaların Bluetooth hava yolu bit derinliğini (24/32-Bit) doğrudan okumasını engeller. Kulaklığınız <strong className="text-amber-200">{btRateKhzLabel}</strong> yüksek çözünürlüklü hatta çalışıyor ve Geliştirici Seçenekleri'ndeki 32 Bit / 96 kHz LDAC ayarınız sistem tarafından uygulanır.
                       </div>
                     )}
-                    {bt?.connected && (
+                    {bt?.connected && NativeBridge.isNativeApk() && (
                       <div className="pt-1.5 text-[10px] text-neutral-400 leading-relaxed">
                         İpucu: Aşağıdaki <strong className="text-neutral-200">Örnekleme Biçimi</strong> bölümünden <strong className="text-neutral-200">Codec</strong> veya <strong className="text-neutral-200">32 bit</strong> seçerseniz uygulama PCM çıkışı da doğrudan 32-Bit gönderilir.
                       </div>
                     )}
+                    {isWinExe && bt?.connected && (
+                      <div className="pt-1.5 text-[10px] text-neutral-400 leading-relaxed">
+                        Windows A2DP Stereo çıkışında aktif kodek ({bt.codecName || 'A2DP'}) ve WASAPI örnekleme formatı ({hardwareInfo?.activeWinBitsPerSample || 32}-Bit {hardwareInfo?.activeWinIsFloat ? 'Float' : 'PCM'}) otomatik algılanır.
+                      </div>
+                    )}
                     {!NativeBridge.isNativeApk() && (
-                      <div className="pt-2.5 border-t border-neutral-800/70 flex flex-col gap-2">
+                      <div className="pt-2.5 border-t border-neutral-800/70 flex flex-col gap-2.5">
+                        {isWinExe && (
+                          <div className="flex flex-col gap-1.5">
+                            <span className="text-[11px] font-semibold text-neutral-300">
+                              Windows Ses Motoru Modu
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                              {[
+                                { id: 'auto' as const, label: 'Otomatik (DSP + Native Yedek)' },
+                                { id: 'webaudio' as const, label: 'WebAudio 32-Bit DSP' },
+                                { id: 'winnative' as const, label: 'Windows Native (Direct)' },
+                              ].map((m) => {
+                                const selectedMode = audioEngine.winAudioMode === m.id;
+                                return (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    onClick={async () => {
+                                      await audioEngine.setWindowsAudioMode(m.id);
+                                      setHwStatusMessage(`Windows ses motoru değiştirildi: ${m.label}`);
+                                    }}
+                                    className={`px-2.5 py-2 rounded-lg border text-[10px] font-bold transition-all cursor-pointer ${
+                                      selectedMode
+                                        ? 'bg-blue-500/20 border-blue-400 text-blue-200'
+                                        : 'bg-neutral-900 border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                                    }`}
+                                  >
+                                    {m.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold text-neutral-300">
                             Windows / Bluetooth Ses Çıkış Aygıtı Seçimi
@@ -1192,6 +1239,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <button
                             type="button"
                             onClick={async () => {
+                              await audioEngine.syncWindowsAudioOutput(undefined, undefined, true);
                               await audioEngine.refreshWindowsAudioOutput();
                               await refreshHardwareAndPermissions();
                               setHwStatusMessage('Windows WASAPI / Bluetooth ses motoru yenilendi.');
@@ -1208,13 +1256,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             const isSelectedSink =
                               audioEngine.selectedSinkId
                                 ? audioEngine.selectedSinkId === idStr
-                                : dev.isActive || idStr === 'default';
+                                : !!dev.isActive || idStr === 'default';
                             return (
                               <button
                                 key={`${idStr}-${idx}`}
                                 type="button"
                                 onClick={async () => {
-                                  await audioEngine.setOutputSinkId(idStr);
+                                  const resolvedSink = idStr.startsWith('win-')
+                                    ? (await NativeBridge.findMatchingChromiumSinkId(dev.name)) || ''
+                                    : idStr;
+                                  await audioEngine.setOutputSinkId(resolvedSink);
                                   await refreshHardwareAndPermissions();
                                   setHwStatusMessage(`Ses çıkışı yönlendirildi: ${dev.name}`);
                                 }}
@@ -1588,6 +1639,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* Live Native Direct AudioTrack Bypass, Bluetooth Codec & USB DAC Status */}
               {(() => {
                 const nativeDirect = audioEngine.getNativeDirectStatus();
+                const isWinExe = NativeBridge.isWindowsExe();
                 const bt = hardwareInfo?.activeBluetooth;
                 const usb = hardwareInfo?.activeUsbDac;
                 return (
@@ -1621,7 +1673,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div className="flex justify-between">
                             <span className="text-neutral-500">Aktif Kodek:</span>
                             <span className="text-blue-400 font-bold">
-                              {bt.codecVerified ? bt.codecName : `${bt.codecName} (Doğrulanmadı)`}
+                              {isWinExe
+                                ? bt.codecVerified
+                                  ? `${bt.codecName} (Otomatik Algılandı)`
+                                  : `${bt.codecName} (Windows A2DP)`
+                                : bt.codecVerified
+                                  ? bt.codecName
+                                  : `${bt.codecName} (Doğrulanmadı)`}
                             </span>
                           </div>
                           <div className="flex justify-between">
@@ -1630,19 +1688,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               {bt.sampleRateHz > 0 ? `${(bt.sampleRateHz / 1000).toFixed(1)} kHz` : '—'} /{' '}
                               {bt.bitsPerSample > 0
                                 ? `${bt.bitsPerSample}-Bit`
-                                : permissionStatus.bluetoothGranted === false
-                                  ? 'BT İzni Gerekli'
-                                  : bt.privilegedBlocked || /securityexception|privileged/i.test(`${bt.diagnosticNote || ''} ${bt.bitrateLabel || ''}`)
-                                    ? 'Sistem Korumalı (A2DP)'
-                                    : bt.diagnosticNote || 'Sistem Korumalı'}
+                                : isWinExe
+                                  ? `${hardwareInfo?.activeWinBitsPerSample || 32}-Bit WASAPI`
+                                  : permissionStatus.bluetoothGranted === false
+                                    ? 'BT İzni Gerekli'
+                                    : bt.privilegedBlocked || /securityexception|privileged/i.test(`${bt.diagnosticNote || ''} ${bt.bitrateLabel || ''}`)
+                                      ? 'Sistem Korumalı (A2DP)'
+                                      : bt.diagnosticNote || 'Sistem Korumalı'}
                             </span>
                           </div>
                           <div className="flex justify-between">
                             <span className="text-neutral-500">Bit Hızı / Durum:</span>
                             <span className="text-amber-400 text-right">
-                              {bt.bitrateLabel && !/securityexception/i.test(bt.bitrateLabel)
-                                ? bt.bitrateLabel
-                                : 'Android BT Gizlilik Kısıtı (Geliştirici Ayarı Aktif)'}
+                              {isWinExe
+                                ? bt.bitrateLabel || 'Windows WASAPI BthA2dp'
+                                : bt.bitrateLabel && !/securityexception/i.test(bt.bitrateLabel)
+                                  ? bt.bitrateLabel
+                                  : 'Android BT Gizlilik Kısıtı (Geliştirici Ayarı Aktif)'}
                             </span>
                           </div>
                           {permissionStatus.bluetoothGranted === false && NativeBridge.isNativeApk() && (
@@ -1656,12 +1718,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </button>
                           )}
                           <p className="text-[10px] font-sans text-neutral-400 mt-1.5 pt-1.5 border-t border-neutral-800/80 leading-relaxed">
-                            Android 13+ güvenlik kuralları gereği Bluetooth A2DP bit derinliği sistem içinde korunur; Geliştirici Seçenekleri'ndeki 24/32-Bit LDAC ayarı geçerlidir ve AURA Hi RES Müzik Çalar PCM ses hattını doğrudan aktarır.
+                            {isWinExe
+                              ? 'Windows 10/11 WASAPI & BthA2dp sürücü katmanı üzerinden bağlı Bluetooth çıkış aygıtı, örnekleme hızı ve aktif kodek (LDAC / aptX / AAC / SBC) otomatik algılanır.'
+                              : 'Android 13+ güvenlik kuralları gereği Bluetooth A2DP bit derinliği sistem içinde korunur; Geliştirici Seçenekleri\'ndeki 24/32-Bit LDAC ayarı geçerlidir ve AURA Hi RES Müzik Çalar PCM ses hattını doğrudan aktarır.'}
                           </p>
                         </div>
                       ) : (
                         <p className="text-[11px] text-neutral-400 leading-relaxed">
-                          Şu anda bağlı bir Bluetooth A2DP kulaklık yok. Bağlandığında telefonunuzun kullandığı gerçek LDAC / LHDC / aptX / AAC kodek ve 24/32-bit hızı burada okunur.
+                          Şu anda bağlı bir Bluetooth A2DP kulaklık yok. Bağlandığında {isWinExe ? 'Windows BthA2dp / WASAPI' : 'telefonunuzun'} kullandığı aktif kodek (LDAC / aptX / AAC / SBC) ve örnekleme hızı burada otomatik görüntülenir.
                         </p>
                       )}
                     </div>
@@ -1672,12 +1736,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="flex items-center gap-2">
                           <Usb className="w-4 h-4 text-emerald-400" />
                           <span className="text-xs font-bold text-neutral-100">
-                            USB DAC & Native Direct Bypass
+                            {isWinExe ? 'Windows WASAPI & USB DAC Çıkışı' : 'USB DAC & Native Direct Bypass'}
                           </span>
                         </div>
                         <span
                           className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold border ${
-                            nativeDirect?.active && nativeDirect.isDirectBypassActive
+                            (nativeDirect?.active && nativeDirect.isDirectBypassActive) ||
+                            (isWinExe && audioEngine.isWinNativePlaying)
                               ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                               : usb?.connected
                               ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
@@ -1686,8 +1751,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           {nativeDirect?.active && nativeDirect.isDirectBypassActive
                             ? 'DIRECT BYPASS AKTİF'
+                            : isWinExe && audioEngine.isWinNativePlaying
+                            ? 'WIN NATIVE AKTİF'
                             : usb?.connected
                             ? 'USB DAC BAĞLI'
+                            : isWinExe
+                            ? 'WASAPI OTOMATİK'
                             : dacConfig.hardwareBypassEnabled
                             ? 'BYPASS HAZIR (APK)'
                             : 'STANDART MİKSER'}
@@ -1696,7 +1765,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       <div className="text-[11px] font-mono text-neutral-300 bg-neutral-950 p-3 rounded-xl border border-neutral-800 flex flex-col gap-1">
                         <div className="flex justify-between">
-                          <span className="text-neutral-500">USB OTG DAC:</span>
+                          <span className="text-neutral-500">USB DAC:</span>
                           <span className={usb?.connected ? 'text-emerald-400 font-bold' : 'text-neutral-400'}>
                             {usb?.connected ? usb.deviceName : 'Bağlı USB DAC Yok'}
                           </span>
@@ -1709,13 +1778,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   nativeDirect.pcmEncodingLabel ||
                                   `${nativeDirect.pcmBits}-Bit${nativeDirect.pcmBits === 32 ? ' Float' : ' PCM'}`
                                 })`
-                              : `WebAudio 32-Bit Float DSP (${dacConfig.bitDepth}-Bit)`}
+                              : isWinExe && audioEngine.isWinNativePlaying
+                                ? 'Windows Native (Media Foundation)'
+                                : isWinExe
+                                  ? `WASAPI (${((hardwareInfo?.nativeSampleRateHz || hardwareSampleRate) / 1000).toFixed(1)}kHz / ${hardwareInfo?.activeWinBitsPerSample || 32}-Bit${hardwareInfo?.activeWinIsFloat ? ' Float' : ''})`
+                                  : `WebAudio 32-Bit Float DSP (${dacConfig.bitDepth}-Bit)`}
                           </span>
                         </div>
                         <div className="flex justify-between">
                           <span className="text-neutral-500">Yönlendirme:</span>
                           <span className="text-cyan-400 truncate max-w-[180px]">
-                            {nativeDirect?.activeDeviceName || (usb?.connected ? usb.deviceName : 'Otomatik Donanım Seçimi')}
+                            {nativeDirect?.activeDeviceName ||
+                              (isWinExe ? hardwareInfo?.activeWinDefaultName : undefined) ||
+                              (usb?.connected ? usb.deviceName : 'Otomatik Donanım Seçimi')}
                           </span>
                         </div>
                       </div>
@@ -1951,7 +2026,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={
                           isDesktopSelectable
                             ? async () => {
-                                await audioEngine.setOutputSinkId(idStr);
+                                const resolvedSink = idStr.startsWith('win-')
+                                  ? (await NativeBridge.findMatchingChromiumSinkId(dev.name)) || ''
+                                  : idStr;
+                                await audioEngine.setOutputSinkId(resolvedSink);
                                 await refreshHardwareAndPermissions();
                                 setHwStatusMessage(`Aktif çıkış değiştirildi: ${dev.name}`);
                               }
