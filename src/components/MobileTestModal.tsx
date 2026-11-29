@@ -85,7 +85,7 @@ cd android && ./gradlew assembleDebug bundleRelease`;
 
   const windowsExeCommands = `npm install
 ELECTRON_BUILD=true npm run build
-npm install --no-save electron electron-builder png-to-ico
+npm install --no-save electron electron-builder
 npx electron-builder --win --x64 --config electron-builder.yml`;
 
   const cleanFingerprint = sha256Input.trim() || 'PLAY_CONSOLE_SHA256_PARMAK_IZINI_BURAYA_YAPISTIRIN';

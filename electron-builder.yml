@@ -1,15 +1,19 @@
 appId: app.aurasub.hiresplayer
 productName: AURA Hi RES Muzik Calar
-copyright: Copyright © 2026 AURA Audio
+copyright: Copyright 2026 AURA Audio
 asar: true
+npmRebuild: false
+buildDependenciesFromSource: false
 directories:
   output: release
 files:
   - dist/**/*
   - electron/**/*
+  - public/**/*
   - package.json
+  - "!node_modules/**/*"
 win:
-  icon: build/icon.ico
+  icon: public/pwa-512x512.png
   target:
     - target: nsis
       arch:

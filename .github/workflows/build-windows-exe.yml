@@ -16,6 +16,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Enable Windows Developer Mode (Allow Symbolic Links for winCodeSign)
+        shell: pwsh
+        run: |
+          reg add "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"
+          Remove-Item "$env:LOCALAPPDATA\electron-builder\Cache\winCodeSign" -Recurse -ErrorAction SilentlyContinue
+
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
@@ -30,32 +36,53 @@ jobs:
       - name: Install Electron & Electron Builder (Build-time Only)
         shell: bash
         run: |
-          npm install --no-save --legacy-peer-deps electron electron-builder png-to-ico
+          npm install --no-save --legacy-peer-deps electron electron-builder
 
-      - name: Generate Windows Application Icon (.ico)
+      - name: Prepare Clean Dependency-Free Electron Staging Directory
         shell: bash
         run: |
-          mkdir -p build
-          node -e '
-            const fs = require("fs");
-            const pngToIcoMod = require("png-to-ico");
-            const pngToIco = pngToIcoMod.default || pngToIcoMod;
-            pngToIco("public/pwa-512x512.png")
-              .then((buf) => fs.writeFileSync("build/icon.ico", buf))
-              .catch((err) => {
-                console.warn("ICO fallback:", err);
-                fs.copyFileSync("public/pwa-512x512.png", "build/icon.png");
-              });
-          '
+          rm -rf electron-stage release
+          mkdir -p electron-stage/electron electron-stage/public electron-stage/dist
+          cp -r dist/. electron-stage/dist/
+          cp -r electron/. electron-stage/electron/
+          cp electron-builder.yml electron-stage/electron-builder.yml
+          cp public/pwa-512x512.png electron-stage/public/pwa-512x512.png
+          cp public/pwa-192x192.png electron-stage/public/pwa-192x192.png
+
+          ELECTRON_VER=$(node -p "require('./node_modules/electron/package.json').version")
+          echo "Detected Electron version: $ELECTRON_VER"
+          echo "ELECTRON_VER=$ELECTRON_VER" >> $GITHUB_ENV
+
+          node -e "
+            const fs = require('fs');
+            const pkg = {
+              name: 'aura-hires-music-player',
+              productName: 'AURA Hi RES Muzik Calar',
+              version: '1.0.${{ github.run_number }}',
+              description: 'AURA Hi RES Muzik Calar - 64-Bit DSP & Subwoofer Ses Motoru',
+              author: 'AURA Audio',
+              main: 'electron/main.cjs',
+              dependencies: {}
+            };
+            fs.writeFileSync('electron-stage/package.json', JSON.stringify(pkg, null, 2));
+          "
 
       - name: Package Windows NSIS Setup & Portable EXE
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          npx electron-builder --win --x64 --config electron-builder.yml -c.extraMetadata.version="1.0.${{ github.run_number }}"
-          cp -f release/AURA-Hi-RES-Muzik-Calar-Setup.exe ./AURA-Hi-RES-Muzik-Calar-Setup.exe
-          cp -f release/AURA-Hi-RES-Muzik-Calar-Portable.exe ./AURA-Hi-RES-Muzik-Calar-Portable.exe
+          ROOT_DIR="$(pwd)"
+          export PATH="$ROOT_DIR/node_modules/.bin:$PATH"
+          cd electron-stage
+          electron-builder --win --x64 \
+            --config electron-builder.yml \
+            -c.electronVersion="$ELECTRON_VER"
+
+          cd "$ROOT_DIR"
+          ls -la electron-stage/release/
+          cp -f electron-stage/release/AURA-Hi-RES-Muzik-Calar-Setup.exe ./AURA-Hi-RES-Muzik-Calar-Setup.exe
+          cp -f electron-stage/release/AURA-Hi-RES-Muzik-Calar-Portable.exe ./AURA-Hi-RES-Muzik-Calar-Portable.exe
           ls -lh AURA-Hi-RES-Muzik-Calar-*.exe
 
       - name: Upload Windows EXE Builds as Workflow Artifacts
