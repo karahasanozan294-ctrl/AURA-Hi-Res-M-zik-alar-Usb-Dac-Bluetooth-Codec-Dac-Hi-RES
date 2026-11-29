@@ -1183,6 +1183,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         İpucu: Aşağıdaki <strong className="text-neutral-200">Örnekleme Biçimi</strong> bölümünden <strong className="text-neutral-200">Codec</strong> veya <strong className="text-neutral-200">32 bit</strong> seçerseniz uygulama PCM çıkışı da doğrudan 32-Bit gönderilir.
                       </div>
                     )}
+                    {!NativeBridge.isNativeApk() && (
+                      <div className="pt-2.5 border-t border-neutral-800/70 flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-neutral-300">
+                            Windows / Bluetooth Ses Çıkış Aygıtı Seçimi
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await audioEngine.refreshWindowsAudioOutput();
+                              await refreshHardwareAndPermissions();
+                              setHwStatusMessage('Windows WASAPI / Bluetooth ses motoru yenilendi.');
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>WASAPI / BT Yenile</span>
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {(hardwareInfo?.outputDevices || []).map((dev, idx) => {
+                            const idStr = String(dev.id);
+                            const isSelectedSink =
+                              audioEngine.selectedSinkId
+                                ? audioEngine.selectedSinkId === idStr
+                                : dev.isActive || idStr === 'default';
+                            return (
+                              <button
+                                key={`${idStr}-${idx}`}
+                                type="button"
+                                onClick={async () => {
+                                  await audioEngine.setOutputSinkId(idStr);
+                                  await refreshHardwareAndPermissions();
+                                  setHwStatusMessage(`Ses çıkışı yönlendirildi: ${dev.name}`);
+                                }}
+                                className={`px-2.5 py-2 rounded-lg border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                                  isSelectedSink
+                                    ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-200'
+                                    : 'bg-neutral-900 border-neutral-800 text-neutral-300 hover:border-neutral-700'
+                                }`}
+                              >
+                                <span className="text-[11px] font-semibold truncate">{dev.name}</span>
+                                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-neutral-950 border border-neutral-800 shrink-0 text-amber-300">
+                                  {isSelectedSink ? 'AKTİF' : dev.type.split(' ')[0]}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1864,62 +1915,105 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* Detected Output Hardware Devices List */}
               <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
                     <Smartphone className="w-4 h-4 text-amber-400" />
                     Algılanan Ses Çıkış Aygıtları ({hardwareInfo?.outputDevices.length || 0})
                   </span>
+                  {!NativeBridge.isNativeApk() && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await audioEngine.refreshWindowsAudioOutput();
+                        await refreshHardwareAndPermissions();
+                        setHwStatusMessage('Windows WASAPI / Bluetooth ses çıkış hattı yeniden başlatıldı.');
+                      }}
+                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 text-[11px] font-bold border border-cyan-500/30 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Bluetooth / WASAPI Motorunu Yenile</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-2.5">
-                  {hardwareInfo?.outputDevices.map((dev, idx) => (
-                    <div
-                      key={`${dev.id}-${idx}`}
-                      className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex flex-col gap-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Speaker className="w-4 h-4 text-cyan-400 shrink-0" />
-                          <span className="text-xs font-bold text-neutral-100 truncate">{dev.name}</span>
+                  {hardwareInfo?.outputDevices.map((dev, idx) => {
+                    const idStr = String(dev.id);
+                    const isDesktopSelectable = !NativeBridge.isNativeApk();
+                    const isActiveSink = isDesktopSelectable
+                      ? audioEngine.selectedSinkId
+                        ? audioEngine.selectedSinkId === idStr
+                        : !!dev.isActive
+                      : !!dev.isActive;
+                    return (
+                      <div
+                        key={`${dev.id}-${idx}`}
+                        onClick={
+                          isDesktopSelectable
+                            ? async () => {
+                                await audioEngine.setOutputSinkId(idStr);
+                                await refreshHardwareAndPermissions();
+                                setHwStatusMessage(`Aktif çıkış değiştirildi: ${dev.name}`);
+                              }
+                            : undefined
+                        }
+                        className={`p-3.5 rounded-xl bg-neutral-950 border flex flex-col gap-2 transition-all ${
+                          isDesktopSelectable ? 'cursor-pointer hover:border-cyan-500/50' : ''
+                        } ${
+                          isActiveSink ? 'border-emerald-500/60 ring-1 ring-emerald-500/20' : 'border-neutral-800'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Speaker className={`w-4 h-4 shrink-0 ${isActiveSink ? 'text-emerald-400' : 'text-cyan-400'}`} />
+                            <span className="text-xs font-bold text-neutral-100 truncate">{dev.name}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isActiveSink && (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
+                                AKTİF ÇIKIŞ
+                              </span>
+                            )}
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-neutral-900 text-amber-400 border border-neutral-800">
+                              {dev.type}
+                            </span>
+                          </div>
                         </div>
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-neutral-900 text-amber-400 border border-neutral-800 shrink-0">
-                          {dev.type}
-                        </span>
-                      </div>
 
-                      <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
-                        <span className="text-neutral-500">Desteklenen Hızlar:</span>
-                        {dev.sampleRates.length > 0 ? (
-                          dev.sampleRates.map((sr) => (
-                            <span
-                              key={sr}
-                              className="px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20"
-                            >
-                              {sr >= 1000 ? `${sr / 1000}kHz` : `${sr}Hz`}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-neutral-400">Standart (48kHz)</span>
-                        )}
-                      </div>
+                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                          <span className="text-neutral-500">Desteklenen Hızlar:</span>
+                          {dev.sampleRates.length > 0 ? (
+                            dev.sampleRates.map((sr) => (
+                              <span
+                                key={sr}
+                                className="px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20"
+                              >
+                                {sr >= 1000 ? `${sr / 1000}kHz` : `${sr}Hz`}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-neutral-400">Standart (48kHz)</span>
+                          )}
+                        </div>
 
-                      <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
-                        <span className="text-neutral-500">Ses Formatları:</span>
-                        {dev.encodings.length > 0 ? (
-                          dev.encodings.map((enc) => (
-                            <span
-                              key={enc}
-                              className="px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-300 border border-purple-500/20"
-                            >
-                              {enc}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-neutral-400">PCM 16 / 24 / 32-Bit</span>
-                        )}
+                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                          <span className="text-neutral-500">Ses Formatları:</span>
+                          {dev.encodings.length > 0 ? (
+                            dev.encodings.map((enc) => (
+                              <span
+                                key={enc}
+                                className="px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-300 border border-purple-500/20"
+                              >
+                                {enc}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-neutral-400">PCM 16 / 24 / 32-Bit</span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>

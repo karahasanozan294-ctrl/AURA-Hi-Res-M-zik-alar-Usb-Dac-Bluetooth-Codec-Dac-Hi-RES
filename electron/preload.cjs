@@ -32,4 +32,16 @@ contextBridge.exposeInMainWorld('AuraWinNative', {
     }
   },
   toggleFullscreen: () => ipcRenderer.invoke('aura:toggle-fullscreen'),
+  pickVideoFiles: () => ipcRenderer.invoke('aura:pick-video-files'),
+  pickVideoFolder: (includeSubfolders = true) =>
+    ipcRenderer.invoke('aura:pick-video-folder', { includeSubfolders: !!includeSubfolders }),
+  scanDefaultVideos: (includeSubfolders = true) =>
+    ipcRenderer.invoke('aura:scan-default-videos', { includeSubfolders: !!includeSubfolders }),
+  saveVideoLibraryJson: (json) =>
+    ipcRenderer.invoke('aura:save-video-library', typeof json === 'string' ? json : '[]'),
+  loadVideoLibraryJson: () => ipcRenderer.invoke('aura:load-video-library'),
+  openExternalMedia: (filePath) =>
+    ipcRenderer.invoke('aura:open-external-media', typeof filePath === 'string' ? filePath : ''),
+  inspectVideoAudio: (filePath) =>
+    ipcRenderer.invoke('aura:inspect-video-audio', typeof filePath === 'string' ? filePath : ''),
 });

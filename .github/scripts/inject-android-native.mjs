@@ -8,6 +8,7 @@ if (fs.existsSync(manifestPath)) {
   const permissionsBlock = [
     '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
     '    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />',
+    '    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
     '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
     '    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />',
     '    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
@@ -19,12 +20,17 @@ if (fs.existsSync(manifestPath)) {
 
   if (!manifest.includes('android.permission.POST_NOTIFICATIONS')) {
     manifest = manifest.replace('<application', `${permissionsBlock}\n    <application`);
+  } else if (!manifest.includes('android.permission.READ_MEDIA_VIDEO')) {
+    manifest = manifest.replace('<application', '    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />\n    <application');
   }
   if (!manifest.includes('android:requestLegacyExternalStorage')) {
     manifest = manifest.replace(/<application\b/, '<application android:requestLegacyExternalStorage="true"');
   }
   if (!manifest.includes('android:largeHeap')) {
     manifest = manifest.replace(/<application\b/, '<application android:largeHeap="true"');
+  }
+  if (!manifest.includes('android:hardwareAccelerated')) {
+    manifest = manifest.replace(/<application\b/, '<application android:hardwareAccelerated="true"');
   }
   if (!manifest.includes('AuraPlaybackService')) {
     manifest = manifest.replace(
@@ -2180,6 +2186,15 @@ public class MainActivity extends BridgeActivity {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean isVideoStorageGranted() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO)
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
     private void requestNativeAudioFocus() {
         try {
             AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -2439,6 +2454,155 @@ public class MainActivity extends BridgeActivity {
         if (name == null) return false;
         String lower = name.toLowerCase(Locale.ROOT);
         return lower.endsWith(".lrc") || lower.endsWith(".lrc.txt");
+    }
+
+    private boolean isVideoFileName(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".mp4")
+                || lower.endsWith(".m4v")
+                || lower.endsWith(".mkv")
+                || lower.endsWith(".webm")
+                || lower.endsWith(".mov")
+                || lower.endsWith(".avi")
+                || lower.endsWith(".wmv")
+                || lower.endsWith(".flv")
+                || lower.endsWith(".f4v")
+                || lower.endsWith(".ts")
+                || lower.endsWith(".m2ts")
+                || lower.endsWith(".mts")
+                || lower.endsWith(".mpg")
+                || lower.endsWith(".mpeg")
+                || lower.endsWith(".3gp")
+                || lower.endsWith(".3g2")
+                || lower.endsWith(".ogv")
+                || lower.endsWith(".vob")
+                || lower.endsWith(".asf")
+                || lower.endsWith(".divx")
+                || lower.endsWith(".hevc")
+                || lower.endsWith(".h265")
+                || lower.endsWith(".265")
+                || lower.endsWith(".av1")
+                || lower.endsWith(".rmvb");
+    }
+
+    private boolean isSubtitleFileName(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".srt")
+                || lower.endsWith(".vtt")
+                || lower.endsWith(".ass")
+                || lower.endsWith(".ssa");
+    }
+
+    private String normalizeVideoStemKey(String name) {
+        if (name == null) return "";
+        String base = name.replaceFirst("\\\\.[^.]+$", "");
+        return base.toLowerCase(Locale.ROOT)
+                .replaceAll("[_\\\\-.]+", " ")
+                .replaceAll("\\\\s+", " ")
+                .trim();
+    }
+
+    private String readSmallTextFile(File f, int maxBytes) {
+        if (f == null || !f.exists() || !f.isFile() || f.length() <= 0 || f.length() > maxBytes) return "";
+        try (FileInputStream fis = new FileInputStream(f);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[4096];
+            int r;
+            int total = 0;
+            while ((r = fis.read(buf)) != -1 && total < maxBytes) {
+                bos.write(buf, 0, r);
+                total += r;
+            }
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private void collectVideosRecursive(
+            File dir,
+            int depth,
+            Map<String, JSONObject> videoByPath,
+            Map<String, String[]> subByKey,
+            int[] metaBudget
+    ) {
+        if (dir == null || !dir.exists() || !dir.isDirectory() || depth > 8) return;
+        String dirName = dir.getName();
+        if (dirName.startsWith(".")) return;
+        String dirLower = dir.getAbsolutePath().toLowerCase(Locale.ROOT);
+        if (dirLower.contains("/android/data") || dirLower.contains("/android/obb") || dirLower.endsWith("/.thumbnails")) {
+            return;
+        }
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                collectVideosRecursive(f, depth + 1, videoByPath, subByKey, metaBudget);
+                continue;
+            }
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            String filePath = f.getAbsolutePath();
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (isSubtitleFileName(lower)) {
+                String k = normalizeVideoStemKey(name);
+                if (!k.isEmpty() && !subByKey.containsKey(k)) {
+                    String txt = readSmallTextFile(f, 2 * 1024 * 1024);
+                    if (!txt.trim().isEmpty()) {
+                        subByKey.put(k, new String[]{name, txt});
+                    }
+                }
+                continue;
+            }
+            if (!isVideoFileName(lower)) continue;
+            String canonical = filePath.toLowerCase(Locale.ROOT);
+            if (videoByPath.containsKey(canonical)) continue;
+            long size = f.length();
+            if (size < 8192) continue;
+
+            int vw = 0;
+            int vh = 0;
+            long durMs = 0L;
+            String baseName = name.replaceFirst("\\\\.[^.]+$", "");
+            String parsedTitle = baseName;
+
+            if (metaBudget[0] > 0) {
+                metaBudget[0]--;
+                MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                try {
+                    mmr.setDataSource(filePath);
+                    String wStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+                    String hStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+                    String dStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                    String tStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                    if (wStr != null) vw = Integer.parseInt(wStr.trim());
+                    if (hStr != null) vh = Integer.parseInt(hStr.trim());
+                    if (dStr != null) durMs = Long.parseLong(dStr.trim());
+                    if (tStr != null && !tStr.trim().isEmpty()) parsedTitle = tStr.trim();
+                } catch (Exception ignored) {
+                } finally {
+                    try { mmr.release(); } catch (Exception ignored) {}
+                }
+            }
+
+            try {
+                String cUri = resolveContentUriForPath(filePath);
+                JSONObject item = new JSONObject();
+                item.put("id", "fs-vid-" + Math.abs(filePath.hashCode()));
+                item.put("title", parsedTitle);
+                item.put("fileName", name);
+                item.put("width", vw);
+                item.put("height", vh);
+                item.put("durationMs", durMs);
+                item.put("path", filePath);
+                item.put("contentUri", cUri);
+                item.put("mimeType", "video/*");
+                item.put("sizeBytes", size);
+                videoByPath.put(canonical, item);
+            } catch (Exception ignored) {}
+        }
     }
 
     private String resolveContentUriForPath(String filePath) {
@@ -2816,6 +2980,7 @@ public class MainActivity extends BridgeActivity {
             try {
                 obj.put("notificationsGranted", isNotificationGranted());
                 obj.put("storageGranted", isStorageGranted());
+                obj.put("videoStorageGranted", isVideoStorageGranted());
                 obj.put("bluetoothGranted", isBluetoothConnectGranted());
             } catch (Exception ignored) {}
             return obj.toString();
@@ -2831,6 +2996,9 @@ public class MainActivity extends BridgeActivity {
                     }
                     if (!isStorageGranted()) {
                         needed.add(Manifest.permission.READ_MEDIA_AUDIO);
+                    }
+                    if (!isVideoStorageGranted()) {
+                        needed.add(Manifest.permission.READ_MEDIA_VIDEO);
                     }
                 } else {
                     if (!isStorageGranted()) {
@@ -2869,7 +3037,29 @@ public class MainActivity extends BridgeActivity {
                 if (Build.VERSION.SDK_INT >= 33) {
                     ActivityCompat.requestPermissions(
                             MainActivity.this,
-                            new String[]{Manifest.permission.READ_MEDIA_AUDIO},
+                            new String[]{
+                                    Manifest.permission.READ_MEDIA_AUDIO,
+                                    Manifest.permission.READ_MEDIA_VIDEO
+                            },
+                            REQ_STORAGE_PERM
+                    );
+                } else {
+                    ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},
+                            REQ_STORAGE_PERM
+                    );
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void requestVideoStoragePermission() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            new String[]{Manifest.permission.READ_MEDIA_VIDEO},
                             REQ_STORAGE_PERM
                     );
                 } else {
@@ -4609,6 +4799,302 @@ public class MainActivity extends BridgeActivity {
                 result.put("lyrics", lrcArr);
             } catch (Exception ignored) {}
             return result.toString();
+        }
+
+        @JavascriptInterface
+        public String scanInternalVideos() {
+            JSONObject result = new JSONObject();
+            JSONArray videosArr = new JSONArray();
+            if (!isVideoStorageGranted()) {
+                try {
+                    result.put("permissionDenied", true);
+                    result.put("videos", videosArr);
+                } catch (Exception ignored) {}
+                return result.toString();
+            }
+
+            Map<String, JSONObject> videoByPath = new LinkedHashMap<>();
+            Map<String, String[]> subByKey = new LinkedHashMap<>();
+            ContentResolver cr = getContentResolver();
+
+            // Layer 1: MediaStore.Video.Media
+            try {
+                String[] proj = {
+                        MediaStore.Video.Media._ID,
+                        MediaStore.Video.Media.DISPLAY_NAME,
+                        MediaStore.Video.Media.TITLE,
+                        MediaStore.Video.Media.DATA,
+                        MediaStore.Video.Media.MIME_TYPE,
+                        MediaStore.Video.Media.SIZE,
+                        MediaStore.Video.Media.DURATION,
+                        MediaStore.Video.Media.WIDTH,
+                        MediaStore.Video.Media.HEIGHT
+                };
+                try (Cursor c = cr.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj, null, null,
+                        MediaStore.Video.Media.DATE_MODIFIED + " DESC")) {
+                    if (c != null) {
+                        int idCol = c.getColumnIndex(MediaStore.Video.Media._ID);
+                        int nameCol = c.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME);
+                        int titleCol = c.getColumnIndex(MediaStore.Video.Media.TITLE);
+                        int pathCol = c.getColumnIndex(MediaStore.Video.Media.DATA);
+                        int mimeCol = c.getColumnIndex(MediaStore.Video.Media.MIME_TYPE);
+                        int sizeCol = c.getColumnIndex(MediaStore.Video.Media.SIZE);
+                        int durCol = c.getColumnIndex(MediaStore.Video.Media.DURATION);
+                        int wCol = c.getColumnIndex(MediaStore.Video.Media.WIDTH);
+                        int hCol = c.getColumnIndex(MediaStore.Video.Media.HEIGHT);
+
+                        while (c.moveToNext()) {
+                            long rowId = idCol >= 0 ? c.getLong(idCol) : 0L;
+                            String vPath = pathCol >= 0 ? c.getString(pathCol) : "";
+                            String vName = nameCol >= 0 ? c.getString(nameCol) : "";
+                            if ((vName == null || vName.isEmpty()) && vPath != null && !vPath.isEmpty()) {
+                                vName = new File(vPath).getName();
+                            }
+                            if (vPath != null && vPath.toLowerCase(Locale.ROOT).contains("/.thumbnails/")) continue;
+                            String cUri = rowId > 0
+                                    ? ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, rowId).toString()
+                                    : "";
+                            String mapKey = (vPath != null && !vPath.isEmpty()) ? vPath.toLowerCase(Locale.ROOT) : cUri;
+                            if (mapKey.isEmpty() || videoByPath.containsKey(mapKey)) continue;
+
+                            String rawTitle = titleCol >= 0 ? c.getString(titleCol) : "";
+                            String finalTitle = (rawTitle != null && !rawTitle.trim().isEmpty())
+                                    ? rawTitle.trim()
+                                    : (vName != null ? vName.replaceFirst("\\\\.[^.]+$", "") : "Video");
+
+                            JSONObject item = new JSONObject();
+                            item.put("id", "ms-vid-" + (rowId > 0 ? rowId : Math.abs(mapKey.hashCode())));
+                            item.put("title", finalTitle);
+                            item.put("fileName", vName != null ? vName : finalTitle);
+                            item.put("width", wCol >= 0 ? c.getInt(wCol) : 0);
+                            item.put("height", hCol >= 0 ? c.getInt(hCol) : 0);
+                            item.put("durationMs", durCol >= 0 ? c.getLong(durCol) : 0L);
+                            item.put("path", vPath != null ? vPath : "");
+                            item.put("contentUri", cUri);
+                            item.put("mimeType", mimeCol >= 0 && c.getString(mimeCol) != null ? c.getString(mimeCol) : "video/*");
+                            item.put("sizeBytes", sizeCol >= 0 ? c.getLong(sizeCol) : 0L);
+                            videoByPath.put(mapKey, item);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // Layer 2: MediaStore.Files for containers (MKV, AVI, TS, M2TS, FLV, VOB, RMVB, HEVC) & subtitles
+            try {
+                Uri filesUri = MediaStore.Files.getContentUri("external");
+                String[] fProj = {
+                        MediaStore.Files.FileColumns._ID,
+                        MediaStore.Files.FileColumns.DISPLAY_NAME,
+                        MediaStore.Files.FileColumns.DATA,
+                        MediaStore.Files.FileColumns.MIME_TYPE,
+                        MediaStore.Files.FileColumns.SIZE,
+                        MediaStore.Files.FileColumns.TITLE
+                };
+                String fSel = MediaStore.Files.FileColumns.DATA + " LIKE '%.srt' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.vtt' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.ass' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.ssa' OR "
+                        + MediaStore.Files.FileColumns.MIME_TYPE + " LIKE 'video/%' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.mkv' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.avi' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.mov' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.wmv' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.flv' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.ts' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.m2ts' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.vob' OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE '%.webm'";
+                try (Cursor fc = cr.query(filesUri, fProj, fSel, null, null)) {
+                    if (fc != null) {
+                        int idCol = fc.getColumnIndex(MediaStore.Files.FileColumns._ID);
+                        int nameCol = fc.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME);
+                        int pathCol = fc.getColumnIndex(MediaStore.Files.FileColumns.DATA);
+                        int mimeCol = fc.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE);
+                        int sizeCol = fc.getColumnIndex(MediaStore.Files.FileColumns.SIZE);
+                        int titleCol = fc.getColumnIndex(MediaStore.Files.FileColumns.TITLE);
+                        while (fc.moveToNext()) {
+                            String fPath = pathCol >= 0 ? fc.getString(pathCol) : null;
+                            if (fPath == null || fPath.isEmpty()) continue;
+                            String fName = (nameCol >= 0 && fc.getString(nameCol) != null)
+                                    ? fc.getString(nameCol)
+                                    : new File(fPath).getName();
+                            if (isSubtitleFileName(fPath)) {
+                                String k = normalizeVideoStemKey(fName);
+                                if (!k.isEmpty() && !subByKey.containsKey(k)) {
+                                    String txt = readSmallTextFile(new File(fPath), 2 * 1024 * 1024);
+                                    if (!txt.trim().isEmpty()) {
+                                        subByKey.put(k, new String[]{fName, txt});
+                                    }
+                                }
+                            } else if (isVideoFileName(fPath) && !fPath.toLowerCase(Locale.ROOT).contains("/.thumbnails/")) {
+                                String key = fPath.toLowerCase(Locale.ROOT);
+                                if (!videoByPath.containsKey(key)) {
+                                    long rowId = idCol >= 0 ? fc.getLong(idCol) : 0L;
+                                    String cUri = rowId > 0 ? ContentUris.withAppendedId(filesUri, rowId).toString() : "";
+                                    String rawTitle = titleCol >= 0 ? fc.getString(titleCol) : "";
+                                    String title = (rawTitle != null && !rawTitle.isEmpty())
+                                            ? rawTitle
+                                            : fName.replaceFirst("\\\\.[^.]+$", "");
+                                    JSONObject item = new JSONObject();
+                                    item.put("id", "mf-vid-" + rowId);
+                                    item.put("title", title);
+                                    item.put("fileName", fName);
+                                    item.put("width", 0);
+                                    item.put("height", 0);
+                                    item.put("durationMs", 0L);
+                                    item.put("path", fPath);
+                                    item.put("contentUri", cUri);
+                                    item.put("mimeType", mimeCol >= 0 && fc.getString(mimeCol) != null ? fc.getString(mimeCol) : "video/*");
+                                    item.put("sizeBytes", sizeCol >= 0 ? fc.getLong(sizeCol) : 0L);
+                                    videoByPath.put(key, item);
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // Layer 3: Recursive walk on primary & SD roots
+            int[] metaBudget = new int[]{35};
+            for (File root : collectStorageRoots()) {
+                collectVideosRecursive(root, 0, videoByPath, subByKey, metaBudget);
+            }
+
+            // Attach matched subtitles + probe audio track quality (for up to 35 videos)
+            int audioProbeBudget = 35;
+            for (JSONObject v : videoByPath.values()) {
+                String fn = v.optString("fileName", "");
+                String k = normalizeVideoStemKey(fn);
+                if (!k.isEmpty() && subByKey.containsKey(k)) {
+                    String[] pair = subByKey.get(k);
+                    if (pair != null && pair.length == 2) {
+                        try {
+                            v.put("subtitleName", pair[0]);
+                            v.put("subtitleText", pair[1]);
+                        } catch (Exception ignored) {}
+                    }
+                }
+                if (audioProbeBudget > 0) {
+                    audioProbeBudget--;
+                    try {
+                        JSONObject aMeta = probeVideoAudioMetaJson(v.optString("path", ""), v.optString("contentUri", ""));
+                        if (aMeta.has("audioCodec")) v.put("audioCodec", aMeta.optString("audioCodec", ""));
+                        if (aMeta.optInt("audioSampleRate", 0) > 0) v.put("audioSampleRate", aMeta.optInt("audioSampleRate", 0));
+                        if (aMeta.has("audioBitDepth")) v.put("audioBitDepth", aMeta.optString("audioBitDepth", ""));
+                        if (aMeta.optInt("audioChannels", 0) > 0) v.put("audioChannels", aMeta.optInt("audioChannels", 0));
+                        if (aMeta.optInt("audioBitrateKbps", 0) > 0) v.put("audioBitrateKbps", aMeta.optInt("audioBitrateKbps", 0));
+                    } catch (Exception ignored) {}
+                }
+                videosArr.put(v);
+            }
+
+            try {
+                result.put("permissionDenied", false);
+                result.put("videos", videosArr);
+            } catch (Exception ignored) {}
+            return result.toString();
+        }
+
+        private String mapAndroidAudioMimeToCodec(String mime) {
+            if (mime == null) return "";
+            String m = mime.toLowerCase(Locale.ROOT);
+            if (m.contains("flac")) return "FLAC";
+            if (m.contains("alac")) return "ALAC";
+            if (m.contains("opus")) return "Opus";
+            if (m.contains("vorbis")) return "Vorbis";
+            if (m.contains("eac3") || m.contains("e-ac-3")) return "Dolby E-AC-3";
+            if (m.contains("ac3") || m.contains("ac-3")) return "Dolby AC-3";
+            if (m.contains("truehd") || m.contains("true-hd")) return "Dolby TrueHD";
+            if (m.contains("dts-hd") || m.contains("dtshd")) return "DTS-HD MA";
+            if (m.contains("dts")) return "DTS";
+            if (m.contains("mp4a") || m.contains("aac")) return "AAC";
+            if (m.contains("mpeg")) return "MP3";
+            if (m.contains("raw")) return "PCM";
+            return m.replace("audio/", "").toUpperCase(Locale.ROOT);
+        }
+
+        private JSONObject probeVideoAudioMetaJson(String filePath, String contentUri) {
+            JSONObject obj = new JSONObject();
+            MediaExtractor extractor = new MediaExtractor();
+            try {
+                boolean opened = false;
+                if (filePath != null && !filePath.isEmpty()) {
+                    try {
+                        File f = new File(filePath);
+                        if (f.exists() && f.canRead()) {
+                            extractor.setDataSource(filePath);
+                            opened = true;
+                        }
+                    } catch (Exception ignored) {}
+                }
+                if (!opened && contentUri != null && !contentUri.isEmpty()) {
+                    try {
+                        extractor.setDataSource(MainActivity.this, Uri.parse(contentUri), null);
+                        opened = true;
+                    } catch (Exception ignored) {}
+                }
+                if (!opened) return obj;
+
+                int trackCount = extractor.getTrackCount();
+                for (int i = 0; i < trackCount; i++) {
+                    MediaFormat fmt = extractor.getTrackFormat(i);
+                    String mime = fmt.getString(MediaFormat.KEY_MIME);
+                    if (mime != null && mime.startsWith("audio/")) {
+                        String codec = mapAndroidAudioMimeToCodec(mime);
+                        int sr = fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 0;
+                        int ch = fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 0;
+                        int brBps = fmt.containsKey(MediaFormat.KEY_BIT_RATE) ? fmt.getInteger(MediaFormat.KEY_BIT_RATE) : 0;
+                        String bitDepth = "16";
+                        if (Build.VERSION.SDK_INT >= 24 && fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            int enc = fmt.getInteger(MediaFormat.KEY_PCM_ENCODING);
+                            if (enc == AudioFormat.ENCODING_PCM_FLOAT || enc == 22) bitDepth = "32";
+                            else if (enc == 21) bitDepth = "24";
+                        } else if (fmt.containsKey("bits-per-sample")) {
+                            int bps = fmt.getInteger("bits-per-sample");
+                            if (bps >= 32) bitDepth = "32";
+                            else if (bps >= 24) bitDepth = "24";
+                        } else if ("FLAC".equals(codec) || "ALAC".equals(codec) || "Dolby TrueHD".equals(codec) || codec.startsWith("DTS") || "Opus".equals(codec)) {
+                            bitDepth = "24";
+                        }
+                        if (!codec.isEmpty()) obj.put("audioCodec", codec);
+                        if (sr > 0) obj.put("audioSampleRate", sr);
+                        obj.put("audioBitDepth", bitDepth);
+                        if (ch > 0) obj.put("audioChannels", ch);
+                        if (brBps > 0) obj.put("audioBitrateKbps", Math.round(brBps / 1000f));
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                try { extractor.release(); } catch (Exception ignored) {}
+            }
+            return obj;
+        }
+
+        @JavascriptInterface
+        public String inspectVideoAudioTrack(String filePath, String contentUri) {
+            return probeVideoAudioMetaJson(filePath, contentUri).toString();
+        }
+
+        @JavascriptInterface
+        public boolean openVideoExternal(String filePath, String contentUri) {
+            try {
+                String resolvedUriStr = (contentUri != null && !contentUri.isEmpty()) ? contentUri : "";
+                if (resolvedUriStr.isEmpty() && filePath != null && !filePath.isEmpty()) {
+                    resolvedUriStr = resolveContentUriForPath(filePath);
+                }
+                Uri targetUri = !resolvedUriStr.isEmpty()
+                        ? Uri.parse(resolvedUriStr)
+                        : (filePath != null && !filePath.isEmpty() ? Uri.fromFile(new File(filePath)) : null);
+                if (targetUri == null) return false;
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(targetUri, "video/*");
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(intent, "Video Oynatıcı Seçin"));
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
         }
 
         @JavascriptInterface

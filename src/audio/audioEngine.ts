@@ -17,7 +17,7 @@ import {
   generateCyberpunkSynthTrack,
   generateSubwooferTestTrack,
 } from './audioSynthesizer';
-import { NativeBridge, NativePlaybackState } from '../utils/nativeBridge';
+import { convertNativeFilePathToUrl, NativeBridge, NativePlaybackState } from '../utils/nativeBridge';
 
 export const EQ_FREQUENCIES = [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
@@ -41,6 +41,7 @@ const STORAGE_KEYS = {
   PREAMP: 'aurasub_preamp',
   LIMITER: 'aurasub_limiter',
   EQ: 'aurasub_eq_bands',
+  OUTPUT_SINK: 'aurasub_output_sink_id',
 };
 
 function loadStoredConfig<T>(key: string, defaultValue: T): T {
@@ -130,6 +131,8 @@ class AudioEngine {
   public isMuted = false;
   public preAmpGainDb = loadStoredConfig<number>(STORAGE_KEYS.PREAMP, 0);
   public limiterEnabled = loadStoredConfig<boolean>(STORAGE_KEYS.LIMITER, true);
+  public selectedSinkId = loadStoredConfig<string>(STORAGE_KEYS.OUTPUT_SINK, '');
+  private deviceChangeDebounceTimer: number | null = null;
 
   // Buffer-Ahead & Crossfade Architecture (Persisted)
   public transitionConfig: PlaybackTransitionConfig = loadStoredConfig<PlaybackTransitionConfig>(
@@ -240,6 +243,178 @@ class AudioEngine {
   constructor() {
     this.createAudioElements();
     this.attachNativeMediaCommandListener();
+    this.attachDeviceChangeListener();
+  }
+
+  private isRefreshingOutput = false;
+  private lastOutputDeviceSig = '';
+
+  private attachDeviceChangeListener() {
+    if (typeof window === 'undefined' || !navigator.mediaDevices?.addEventListener) return;
+    navigator.mediaDevices.addEventListener('devicechange', () => {
+      if (this.deviceChangeDebounceTimer) {
+        clearTimeout(this.deviceChangeDebounceTimer);
+      }
+      this.deviceChangeDebounceTimer = window.setTimeout(async () => {
+        if (this.isRefreshingOutput) return;
+        this.isRefreshingOutput = true;
+        try {
+          let sigChanged = false;
+          try {
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const outputs = devices.filter((d) => d.kind === 'audiooutput');
+            const nextSig = outputs.map((d) => `${d.deviceId}:${d.label}`).join('|');
+            sigChanged = this.lastOutputDeviceSig === '' || nextSig !== this.lastOutputDeviceSig;
+            this.lastOutputDeviceSig = nextSig;
+            if (this.selectedSinkId && !outputs.some((d) => d.deviceId === this.selectedSinkId)) {
+              this.selectedSinkId = '';
+              saveStoredConfig(STORAGE_KEYS.OUTPUT_SINK, '');
+              sigChanged = true;
+            }
+          } catch {}
+
+          if (!NativeBridge.isNativeApk() && this.ctx && sigChanged) {
+            await this.refreshWindowsAudioOutput();
+            return;
+          }
+
+          await this.applyOutputSinkToAudio(this.selectedSinkId);
+
+          if (this.ctx && this.ctx.state !== 'running') {
+            await Promise.race([
+              this.ctx.resume().catch(() => {}),
+              new Promise<void>((resolve) => setTimeout(resolve, 900)),
+            ]);
+          }
+
+          if (this.isPlaying && this.isBufferPlaying && this.ctx && this.currentBuffer) {
+            this.startBufferPlayback(this.currentTime);
+          }
+
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('aurasub-hw-changed'));
+          }
+          this.notify();
+        } finally {
+          this.isRefreshingOutput = false;
+        }
+      }, 380);
+    });
+  }
+
+  private async applyOutputSinkToAudio(sinkId: string) {
+    const targetId = sinkId || '';
+    if (this.ctx) {
+      const anyCtx = this.ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+      if (typeof anyCtx.setSinkId === 'function') {
+        try {
+          await anyCtx.setSinkId(targetId);
+        } catch (err) {
+          if (targetId) {
+            try {
+              await anyCtx.setSinkId('');
+            } catch {}
+          } else {
+            console.warn('AudioContext.setSinkId failed:', err);
+          }
+        }
+      }
+    }
+    if (this.directFallbackAudio) {
+      const anyEl = this.directFallbackAudio as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+      if (typeof anyEl.setSinkId === 'function') {
+        try {
+          await anyEl.setSinkId(targetId);
+        } catch {
+          if (targetId) {
+            try {
+              await anyEl.setSinkId('');
+            } catch {}
+          }
+        }
+      }
+    }
+  }
+
+  public async setOutputSinkId(deviceId: string) {
+    const normalized = !deviceId || deviceId === 'default' ? '' : deviceId;
+    this.selectedSinkId = normalized;
+    saveStoredConfig(STORAGE_KEYS.OUTPUT_SINK, normalized);
+    await this.initContext();
+    await this.applyOutputSinkToAudio(normalized);
+    if (this.ctx && this.ctx.state === 'suspended') {
+      await Promise.race([
+        this.ctx.resume().catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 900)),
+      ]);
+    }
+    this.configVersion++;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('aurasub-hw-changed'));
+    }
+    this.notify();
+  }
+
+  public async refreshWindowsAudioOutput() {
+    const wasPlaying = this.isPlaying;
+    const resumePos = this.currentTime;
+    const track = this.currentTrack;
+
+    this.pause();
+
+    if (this.deckA) {
+      try {
+        this.deckA.pause();
+        this.deckA.removeAttribute('src');
+        this.deckA.load();
+      } catch {}
+    }
+    if (this.deckB) {
+      try {
+        this.deckB.pause();
+        this.deckB.removeAttribute('src');
+        this.deckB.load();
+      } catch {}
+    }
+    if (this.directFallbackAudio) {
+      try {
+        this.directFallbackAudio.pause();
+        this.directFallbackAudio.removeAttribute('src');
+        this.directFallbackAudio.load();
+      } catch {}
+    }
+
+    if (this.ctx) {
+      try {
+        await this.ctx.close();
+      } catch {}
+      this.ctx = null;
+    }
+    this.mediaSourceA = null;
+    this.mediaSourceB = null;
+    this.deckAGain = null;
+    this.deckBGain = null;
+    this.preAmpGain = null;
+    this.masterGain = null;
+    this.activeDeck = 'A';
+
+    this.createAudioElements();
+    await this.initContext();
+
+    if (track) {
+      await this.setTrack(track);
+      if (resumePos > 0) {
+        this.seek(resumePos);
+      }
+      if (wasPlaying) {
+        await this.play();
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('aurasub-hw-changed'));
+    }
+    this.notify(true);
   }
 
   private attachNativeMediaCommandListener() {
@@ -290,12 +465,17 @@ class AudioEngine {
 
     this.deckA = new Audio();
     this.deckA.preload = 'auto';
+    this.deckA.muted = false;
+    this.deckA.volume = 1.0;
 
     this.deckB = new Audio();
     this.deckB.preload = 'auto';
+    this.deckB.muted = false;
+    this.deckB.volume = 1.0;
 
     this.directFallbackAudio = new Audio();
     this.directFallbackAudio.preload = 'auto';
+    this.directFallbackAudio.muted = false;
     this.setupDirectFallbackListeners(this.directFallbackAudio);
 
     this.setupDeckListeners(this.deckA, 'A');
@@ -348,16 +528,30 @@ class AudioEngine {
 
   private applyAudioSrcSafely(el: HTMLAudioElement, url: string) {
     if (!url) return;
-    const isRemoteHttp =
-      (url.startsWith('http://') || url.startsWith('https://')) &&
-      typeof window !== 'undefined' &&
-      !url.startsWith(window.location.origin);
-    if (isRemoteHttp) {
+    const normalizedUrl = convertNativeFilePathToUrl(url) || url;
+    const isSpecialLocalScheme =
+      normalizedUrl.startsWith('blob:') ||
+      normalizedUrl.startsWith('data:') ||
+      normalizedUrl.startsWith('content:');
+    let isCrossOrigin = false;
+    if (!isSpecialLocalScheme && typeof window !== 'undefined') {
+      try {
+        const parsed = new URL(normalizedUrl, window.location.href);
+        isCrossOrigin = parsed.origin !== window.location.origin;
+      } catch {
+        isCrossOrigin =
+          normalizedUrl.startsWith('http://') ||
+          normalizedUrl.startsWith('https://') ||
+          normalizedUrl.startsWith('auramedia://');
+      }
+    }
+    if (isCrossOrigin) {
       el.crossOrigin = 'anonymous';
     } else {
       el.removeAttribute('crossorigin');
     }
-    el.src = url;
+    el.muted = false;
+    el.src = normalizedUrl;
   }
 
   private setupDeckListeners(deck: HTMLAudioElement, deckId: 'A' | 'B') {
@@ -605,12 +799,15 @@ class AudioEngine {
         latencyHint: 'playback',
       });
       this.buildAudioGraph();
+      if (this.selectedSinkId) {
+        await this.applyOutputSinkToAudio(this.selectedSinkId);
+      }
     }
 
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state !== 'running') {
       await Promise.race([
         this.ctx.resume().catch(() => {}),
-        new Promise<void>((resolve) => setTimeout(resolve, 120)),
+        new Promise<void>((resolve) => setTimeout(resolve, 900)),
       ]);
     }
     return this.ctx;
@@ -1300,12 +1497,20 @@ class AudioEngine {
 
     if (this.isBufferPlaying) {
       if (this.isPlaying) return;
+      if (this.ctx && this.ctx.state !== 'running') {
+        await Promise.race([
+          this.ctx.resume().catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 900)),
+        ]);
+      }
       this.startBufferPlayback(this.currentTime);
       this.isPlaying = true;
       this.notify();
     } else if (this.isDirectHtmlFallback && this.directFallbackAudio) {
       try {
+        this.directFallbackAudio.muted = false;
         this.directFallbackAudio.volume = this.isMuted ? 0 : Math.pow(this.volume, 2);
+        await this.applyOutputSinkToAudio(this.selectedSinkId);
         await this.directFallbackAudio.play();
         this.isPlaying = true;
         this.notify();
@@ -1315,15 +1520,66 @@ class AudioEngine {
     } else {
       const activeEl = this.activeAudioElement;
       if (activeEl) {
+        const tryDirectFallback = async () => {
+          if (!this.directFallbackAudio) return false;
+          const fallbackSrc =
+            convertNativeFilePathToUrl(
+              this.currentTrack?.objectUrl || this.currentTrack?.nativePath || activeEl.currentSrc || activeEl.src || ''
+            ) || activeEl.src;
+          if (!fallbackSrc) return false;
+          try {
+            const resumeAt = activeEl.currentTime || this.currentTime || 0;
+            activeEl.pause();
+            this.isDirectHtmlFallback = true;
+            this.applyAudioSrcSafely(this.directFallbackAudio, fallbackSrc);
+            this.directFallbackAudio.muted = false;
+            this.directFallbackAudio.volume = this.isMuted ? 0 : Math.pow(this.volume, 2);
+            await this.applyOutputSinkToAudio(this.selectedSinkId);
+            this.directFallbackAudio.load();
+            if (resumeAt > 0.05) {
+              try {
+                this.directFallbackAudio.currentTime = resumeAt;
+              } catch {}
+            }
+            await this.directFallbackAudio.play();
+            this.isPlaying = true;
+            this.notify();
+            return true;
+          } catch (fbErr) {
+            console.error('Direct fallback error:', fbErr);
+            return false;
+          }
+        };
+
         try {
-          if (this.ctx && this.ctx.state === 'suspended') {
-            await this.ctx.resume().catch(() => {});
+          activeEl.muted = false;
+          activeEl.volume = 1.0;
+          if (this.ctx && this.ctx.state !== 'running') {
+            await Promise.race([
+              this.ctx.resume().catch(() => {}),
+              new Promise<void>((resolve) => setTimeout(resolve, 900)),
+            ]);
+          }
+          // If WebAudio AudioContext fails to reach 'running' (e.g. Windows WASAPI BT driver stall)
+          // or mediaSource wasn't bound cleanly, bypass via direct HTMLAudio output element
+          const ctxStillNotRunning = !this.ctx || this.ctx.state !== 'running';
+          if (ctxStillNotRunning || activeEl.error) {
+            const fellBack = await tryDirectFallback();
+            if (fellBack) {
+              this.startHighResTicker();
+              return;
+            }
+          }
+          if (this.masterGain && this.ctx) {
+            const targetVol = this.isMuted ? 0 : Math.pow(this.volume, 2);
+            this.masterGain.gain.setTargetAtTime(targetVol, this.ctx.currentTime, 0.01);
           }
           await activeEl.play();
           this.isPlaying = true;
           this.notify();
         } catch (err) {
-          console.error('Playback error:', err);
+          console.error('Playback error, trying HTML fallback:', err);
+          await tryDirectFallback();
         }
       }
     }

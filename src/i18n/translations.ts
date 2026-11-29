@@ -64,6 +64,7 @@ export interface TranslationDict {
   brandSuffix: string;
   navPlayer: string;
   navLibrary: string;
+  navVideo: string;
   navSettings: string;
   addFiles: string;
   themeDarkTitle: string;
@@ -71,6 +72,7 @@ export interface TranslationDict {
   languageTitle: string;
   dockLibrary: string;
   dockPlayer: string;
+  dockVideo: string;
   dockSubEq: string;
   dockScan: string;
   play: string;
@@ -186,6 +188,14 @@ export interface TranslationDict {
   tapToWakeHint: string;
   startMusic: string;
   sleepCompletedReason: string;
+  videoPlayerTitle: string;
+  addVideosBtn: string;
+  scanVideosBtn: string;
+  scanVideoFolderBtn: string;
+  loadSubtitleBtn: string;
+  externalPlayerBtn: string;
+  noVideosTitle: string;
+  noVideosDesc: string;
 }
 
 const en: TranslationDict = {
@@ -193,6 +203,7 @@ const en: TranslationDict = {
   brandSuffix: 'Music Player',
   navPlayer: 'Player',
   navLibrary: 'Library',
+  navVideo: 'Video 8K',
   navSettings: 'Settings',
   addFiles: 'Add',
   themeDarkTitle: 'Switch to Dark Theme',
@@ -200,6 +211,7 @@ const en: TranslationDict = {
   languageTitle: 'App Language',
   dockLibrary: 'Library',
   dockPlayer: 'Player',
+  dockVideo: 'Video',
   dockSubEq: 'Sub & EQ',
   dockScan: 'Scan',
   play: 'Play',
@@ -315,6 +327,14 @@ const en: TranslationDict = {
   tapToWakeHint: 'Tap screen or press any key to wake up',
   startMusic: 'Start Music',
   sleepCompletedReason: 'Sleep Timer Completed',
+  videoPlayerTitle: '8K UHD Cinema & All-Format Video Engine',
+  addVideosBtn: 'Add Video Files',
+  scanVideosBtn: 'Auto-Scan Device Videos',
+  scanVideoFolderBtn: 'Scan Video Folder',
+  loadSubtitleBtn: 'Load Subtitle (.SRT/.VTT)',
+  externalPlayerBtn: 'Open in External Player',
+  noVideosTitle: 'No Videos Loaded Yet',
+  noVideosDesc: 'Drop or pick 8K/4K MKV, MP4, MOV, AVI, WEBM, TS or any video format.',
 };
 
 const tr: TranslationDict = {
@@ -322,6 +342,7 @@ const tr: TranslationDict = {
   brandSuffix: 'Müzik Çalar',
   navPlayer: 'Çalar',
   navLibrary: 'Kitaplık',
+  navVideo: 'Video 8K',
   navSettings: 'Ayarlar',
   addFiles: 'Ekle',
   themeDarkTitle: 'Karanlık Temaya Geç',
@@ -329,6 +350,7 @@ const tr: TranslationDict = {
   languageTitle: 'Uygulama Dili',
   dockLibrary: 'Kitaplık',
   dockPlayer: 'Çalar',
+  dockVideo: 'Video',
   dockSubEq: 'Sub & EQ',
   dockScan: 'Tara',
   play: 'Oynat',
@@ -444,6 +466,14 @@ const tr: TranslationDict = {
   tapToWakeHint: 'Uyanmak için ekrana dokunun veya herhangi bir tuşa basın',
   startMusic: 'Müziği Başlat',
   sleepCompletedReason: 'Uyku Zamanlayıcısı Tamamlandı',
+  videoPlayerTitle: '8K UHD Sinema & Tüm Biçimler Video Motoru',
+  addVideosBtn: 'Video Dosyası Ekle',
+  scanVideosBtn: 'Cihazdaki Videoları Tara',
+  scanVideoFolderBtn: 'Video Klasörü Tara',
+  loadSubtitleBtn: 'Altyazı Yükle (.SRT/.VTT)',
+  externalPlayerBtn: 'Harici Oynatıcıda Aç',
+  noVideosTitle: 'Henüz Video Eklenmedi',
+  noVideosDesc: '8K/4K MKV, MP4, MOV, AVI, WEBM, TS, HEVC veya herhangi bir video dosyasını seçin ya da sürükleyin.',
 };
 
 const partial = (override: Partial<TranslationDict>): TranslationDict => ({

@@ -1,6 +1,12 @@
 import { AudioFormat, AudioTrack, BitDepth } from '../types/audio';
+import {
+  classifyVideoResolution,
+  detectVideoFormat,
+  VideoItem,
+} from '../types/video';
 import { parseLrcLyrics } from './lyricsParser';
 import { normalizeSongKey } from './folderScanner';
+import { DetectedVideoAudioInfo } from './videoAudioInspector';
 
 export interface AudioOutputDeviceInfo {
   id: number | string;
@@ -195,6 +201,10 @@ interface AuraSubNativeInterface {
   setSystemBarTheme?(isLight: boolean): void;
   saveNativeLibraryJson?(json: string): boolean;
   loadNativeLibraryJson?(): string;
+  scanInternalVideos?(): string;
+  requestVideoStoragePermission?(): void;
+  openVideoExternal?(filePath: string, contentUri: string): boolean;
+  inspectVideoAudioTrack?(filePath: string, contentUri: string): string;
 }
 
 interface WindowsScanAudioItem {
@@ -224,6 +234,26 @@ interface WindowsScanResult {
   lyrics: WindowsScanLyricItem[];
 }
 
+export interface WindowsScanVideoItem {
+  id: string;
+  title: string;
+  fileName: string;
+  ext: string;
+  width: number;
+  height: number;
+  durationSec: number;
+  path: string;
+  mimeType: string;
+  sizeBytes: number;
+  subtitleName?: string;
+  subtitleText?: string;
+  audioCodec?: string;
+  audioSampleRate?: number;
+  audioBitDepth?: string;
+  audioChannels?: number;
+  audioBitrateKbps?: number;
+}
+
 interface AuraWinNativeInterface {
   isWindowsExe: boolean;
   platform: string;
@@ -251,6 +281,21 @@ interface AuraWinNativeInterface {
     isPlaying: boolean;
   }): void;
   toggleFullscreen(): Promise<boolean>;
+  pickVideoFiles?(): Promise<{ canceled: boolean; videos: WindowsScanVideoItem[] }>;
+  pickVideoFolder?(includeSubfolders?: boolean): Promise<{
+    canceled: boolean;
+    folderPaths: string[];
+    videos: WindowsScanVideoItem[];
+  }>;
+  scanDefaultVideos?(includeSubfolders?: boolean): Promise<{
+    canceled: boolean;
+    folderPaths: string[];
+    videos: WindowsScanVideoItem[];
+  }>;
+  saveVideoLibraryJson?(json: string): Promise<boolean>;
+  loadVideoLibraryJson?(): Promise<string | null>;
+  openExternalMedia?(filePath: string): Promise<boolean>;
+  inspectVideoAudio?(filePath: string): Promise<DetectedVideoAudioInfo>;
 }
 
 declare global {
@@ -266,18 +311,29 @@ declare global {
 
 export function convertNativeFilePathToUrl(filePath: string): string {
   if (!filePath) return '';
+  const isWinExe = typeof window !== 'undefined' && !!window.AuraWinNative?.isWindowsExe;
+  const winMediaBase =
+    typeof window !== 'undefined' && window.location?.origin?.startsWith('app://')
+      ? window.location.origin
+      : 'app://aura-player';
+
+  if (isWinExe && filePath.startsWith('auramedia://local/?p=')) {
+    const rawParam = filePath.slice('auramedia://local/?p='.length);
+    return `${winMediaBase}/__local_media__/?p=${rawParam}`;
+  }
   if (
     filePath.startsWith('http://') ||
     filePath.startsWith('https://') ||
     filePath.startsWith('content://') ||
     filePath.startsWith('auramedia://') ||
+    filePath.startsWith('app://') ||
     filePath.startsWith('blob:') ||
     filePath.startsWith('data:')
   ) {
     return filePath;
   }
-  if (typeof window !== 'undefined' && window.AuraWinNative?.isWindowsExe) {
-    return `auramedia://local/?p=${encodeURIComponent(filePath)}`;
+  if (isWinExe) {
+    return `${winMediaBase}/__local_media__/?p=${encodeURIComponent(filePath)}`;
   }
   if (window.Capacitor?.convertFileSrc) {
     return window.Capacitor.convertFileSrc(filePath);
@@ -520,8 +576,17 @@ export const NativeBridge = {
       }
     }
 
-    // 2. Web / PWA Browser Audio Hardware Inspection fallback
+    // 2. Web / PWA / Windows Browser Audio Hardware Inspection
     const outputDevices: AudioOutputDeviceInfo[] = [];
+    let storedSinkId = '';
+    try {
+      const rawSink = typeof window !== 'undefined' ? localStorage.getItem('aurasub_output_sink_id') : '';
+      if (rawSink) {
+        const parsed = JSON.parse(rawSink);
+        if (typeof parsed === 'string') storedSinkId = parsed;
+      }
+    } catch {}
+
     try {
       if (navigator.mediaDevices?.enumerateDevices) {
         const mediaDevices = await navigator.mediaDevices.enumerateDevices();
@@ -529,13 +594,26 @@ export const NativeBridge = {
         audioOutputs.forEach((d, idx) => {
           const label = d.label || `Ses Çıkışı #${idx + 1}`;
           const lower = label.toLowerCase();
-          const type = lower.includes('bluetooth')
+          const isBtDevice =
+            lower.includes('bluetooth') ||
+            lower.includes('a2dp') ||
+            lower.includes('avrcp') ||
+            lower.includes('hands-free') ||
+            lower.includes('stereo') && (lower.includes('headphone') || lower.includes('kulakl') || lower.includes('headset')) ||
+            lower.includes('airpods') ||
+            lower.includes('buds') ||
+            lower.includes('tws');
+          const type = isBtDevice
             ? 'Bluetooth A2DP'
             : lower.includes('usb') || lower.includes('dac')
             ? 'USB Audio DAC'
-            : lower.includes('headphone') || lower.includes('kulaklık')
+            : lower.includes('headphone') || lower.includes('kulaklık') || lower.includes('kulaklik')
             ? 'Kablolu Kulaklık'
             : 'Sistem Ses Çıkışı';
+
+          const isSelected = storedSinkId
+            ? d.deviceId === storedSinkId
+            : d.deviceId === 'default' || idx === 0;
 
           outputDevices.push({
             id: d.deviceId || `web-${idx}`,
@@ -544,7 +622,7 @@ export const NativeBridge = {
             sampleRates: [44100, ctxSampleRate || 48000, 96000],
             encodings: ['PCM 16-Bit', 'PCM 24-Bit / Float32 WebAudio'],
             channels: [2],
-            isActive: d.deviceId === 'default' || idx === 0,
+            isActive: isSelected,
           });
         });
       }
@@ -1165,5 +1243,241 @@ export const NativeBridge = {
       } catch {}
     }
     return null;
+  },
+
+  async saveDesktopVideoLibraryJson(json: string): Promise<boolean> {
+    if (typeof window !== 'undefined' && window.AuraWinNative?.saveVideoLibraryJson) {
+      try {
+        return await window.AuraWinNative.saveVideoLibraryJson(json);
+      } catch {}
+    }
+    return false;
+  },
+
+  async loadDesktopVideoLibraryJson(): Promise<string | null> {
+    if (typeof window !== 'undefined' && window.AuraWinNative?.loadVideoLibraryJson) {
+      try {
+        return await window.AuraWinNative.loadVideoLibraryJson();
+      } catch {}
+    }
+    return null;
+  },
+
+  convertWindowsVideoPayload(items: WindowsScanVideoItem[]): VideoItem[] {
+    if (!Array.isArray(items)) return [];
+    const now = Date.now();
+    return items.map((item, idx) => {
+      const fileName = item.fileName || item.path.split(/[\\/]/).pop() || item.title || 'Video';
+      const width = Number(item.width) || 0;
+      const height = Number(item.height) || 0;
+      return {
+        id: item.id || `winvid-${now}-${idx}`,
+        title: item.title || fileName.replace(/\.[^/.]+$/, ''),
+        fileName,
+        format: detectVideoFormat(item.path || fileName, item.mimeType || ''),
+        width,
+        height,
+        resolutionTag: classifyVideoResolution(width, height),
+        duration: Number(item.durationSec) || 0,
+        sizeBytes: Number(item.sizeBytes) || 0,
+        objectUrl: convertNativeFilePathToUrl(item.path),
+        nativePath: item.path,
+        subtitleName: item.subtitleName || undefined,
+        subtitleText: item.subtitleText || undefined,
+        audioCodec: item.audioCodec || undefined,
+        audioSampleRate: item.audioSampleRate && item.audioSampleRate > 0 ? Number(item.audioSampleRate) : undefined,
+        audioBitDepth: item.audioBitDepth || undefined,
+        audioChannels: item.audioChannels && item.audioChannels > 0 ? Number(item.audioChannels) : undefined,
+        audioBitrateKbps: item.audioBitrateKbps && item.audioBitrateKbps > 0 ? Number(item.audioBitrateKbps) : undefined,
+        addedAt: now + idx,
+      };
+    });
+  },
+
+  async pickWindowsVideoFiles(): Promise<{ canceled: boolean; videos: VideoItem[] }> {
+    if (typeof window === 'undefined' || !window.AuraWinNative?.pickVideoFiles) {
+      return { canceled: true, videos: [] };
+    }
+    try {
+      const res = await window.AuraWinNative.pickVideoFiles();
+      return {
+        canceled: !!res?.canceled,
+        videos: this.convertWindowsVideoPayload(res?.videos || []),
+      };
+    } catch {
+      return { canceled: true, videos: [] };
+    }
+  },
+
+  async pickWindowsVideoFolder(includeSubfolders = true): Promise<{
+    canceled: boolean;
+    folderPaths: string[];
+    videos: VideoItem[];
+  }> {
+    if (typeof window === 'undefined' || !window.AuraWinNative?.pickVideoFolder) {
+      return { canceled: true, folderPaths: [], videos: [] };
+    }
+    try {
+      const res = await window.AuraWinNative.pickVideoFolder(includeSubfolders);
+      return {
+        canceled: !!res?.canceled,
+        folderPaths: Array.isArray(res?.folderPaths) ? res.folderPaths : [],
+        videos: this.convertWindowsVideoPayload(res?.videos || []),
+      };
+    } catch {
+      return { canceled: true, folderPaths: [], videos: [] };
+    }
+  },
+
+  async scanWindowsDefaultVideos(includeSubfolders = true): Promise<{
+    canceled: boolean;
+    folderPaths: string[];
+    videos: VideoItem[];
+  }> {
+    if (typeof window === 'undefined' || !window.AuraWinNative?.scanDefaultVideos) {
+      return { canceled: false, folderPaths: [], videos: [] };
+    }
+    try {
+      const res = await window.AuraWinNative.scanDefaultVideos(includeSubfolders);
+      return {
+        canceled: !!res?.canceled,
+        folderPaths: Array.isArray(res?.folderPaths) ? res.folderPaths : [],
+        videos: this.convertWindowsVideoPayload(res?.videos || []),
+      };
+    } catch {
+      return { canceled: false, folderPaths: [], videos: [] };
+    }
+  },
+
+  async requestVideoStoragePermission(): Promise<boolean> {
+    if (typeof window === 'undefined' || !window.AuraSubNative) return false;
+    try {
+      const status = JSON.parse(window.AuraSubNative.getPermissionStatus() || '{}');
+      if (status.videoStorageGranted) return true;
+      if (typeof window.AuraSubNative.requestVideoStoragePermission === 'function') {
+        window.AuraSubNative.requestVideoStoragePermission();
+      } else {
+        window.AuraSubNative.requestStoragePermission();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const updated = JSON.parse(window.AuraSubNative.getPermissionStatus() || '{}');
+      return !!(updated.videoStorageGranted ?? updated.storageGranted);
+    } catch {
+      return false;
+    }
+  },
+
+  async scanAndroidInternalVideos(): Promise<{
+    videos: VideoItem[];
+    permissionDenied: boolean;
+  }> {
+    if (typeof window === 'undefined' || !window.AuraSubNative?.scanInternalVideos) {
+      return { videos: [], permissionDenied: false };
+    }
+    try {
+      const status = JSON.parse(window.AuraSubNative.getPermissionStatus() || '{}');
+      if (!(status.videoStorageGranted ?? status.storageGranted)) {
+        const granted = await this.requestVideoStoragePermission();
+        if (!granted) {
+          return { videos: [], permissionDenied: true };
+        }
+      }
+      const raw = window.AuraSubNative.scanInternalVideos();
+      const parsed = JSON.parse(raw || '{}');
+      if (parsed.permissionDenied) {
+        return { videos: [], permissionDenied: true };
+      }
+      const list = Array.isArray(parsed.videos) ? parsed.videos : [];
+      const now = Date.now();
+      const videos: VideoItem[] = list
+        .map((item: any, idx: number) => {
+          const pathStr = typeof item.path === 'string' ? item.path : '';
+          const cUri = typeof item.contentUri === 'string' ? item.contentUri : '';
+          const fileName =
+            item.fileName || (pathStr ? pathStr.split(/[\\/]/).pop() : '') || item.title || 'Video';
+          const objectUrl = convertNativeFilePathToUrl(pathStr) || cUri;
+          if (!objectUrl) return null;
+          const width = Number(item.width) || 0;
+          const height = Number(item.height) || 0;
+          const durationSec = item.durationMs > 0 ? Math.max(1, Math.round(item.durationMs / 1000)) : 0;
+          return {
+            id: String(item.id || `andvid-${now}-${idx}`),
+            title: item.title || fileName.replace(/\.[^/.]+$/, ''),
+            fileName,
+            format: detectVideoFormat(pathStr || fileName, item.mimeType || ''),
+            width,
+            height,
+            resolutionTag: classifyVideoResolution(width, height),
+            duration: durationSec,
+            sizeBytes: Number(item.sizeBytes) || 0,
+            objectUrl,
+            nativePath: pathStr || undefined,
+            contentUri: cUri || undefined,
+            subtitleName: item.subtitleName || undefined,
+            subtitleText: item.subtitleText || undefined,
+            audioCodec: item.audioCodec || undefined,
+            audioSampleRate: item.audioSampleRate > 0 ? Number(item.audioSampleRate) : undefined,
+            audioBitDepth: item.audioBitDepth || undefined,
+            audioChannels: item.audioChannels > 0 ? Number(item.audioChannels) : undefined,
+            audioBitrateKbps: item.audioBitrateKbps > 0 ? Number(item.audioBitrateKbps) : undefined,
+            addedAt: now + idx,
+          } as VideoItem;
+        })
+        .filter((x: VideoItem | null): x is VideoItem => x !== null);
+      return { videos, permissionDenied: false };
+    } catch (e) {
+      console.error('scanAndroidInternalVideos error:', e);
+      return { videos: [], permissionDenied: false };
+    }
+  },
+
+  async inspectNativeVideoAudio(
+    filePath?: string,
+    contentUri?: string
+  ): Promise<DetectedVideoAudioInfo> {
+    if (typeof window === 'undefined') return {};
+    if (window.AuraWinNative?.inspectVideoAudio && filePath) {
+      try {
+        const res = await window.AuraWinNative.inspectVideoAudio(filePath);
+        if (res && typeof res === 'object') {
+          return {
+            audioCodec: res.audioCodec || undefined,
+            audioSampleRate: res.audioSampleRate && res.audioSampleRate > 0 ? Number(res.audioSampleRate) : undefined,
+            audioBitDepth: res.audioBitDepth || undefined,
+            audioChannels: res.audioChannels && res.audioChannels > 0 ? Number(res.audioChannels) : undefined,
+            audioBitrateKbps: res.audioBitrateKbps && res.audioBitrateKbps > 0 ? Number(res.audioBitrateKbps) : undefined,
+          };
+        }
+      } catch {}
+    }
+    if (window.AuraSubNative?.inspectVideoAudioTrack && (filePath || contentUri)) {
+      try {
+        const raw = window.AuraSubNative.inspectVideoAudioTrack(filePath || '', contentUri || '');
+        const parsed = JSON.parse(raw || '{}');
+        return {
+          audioCodec: parsed.audioCodec || undefined,
+          audioSampleRate: parsed.audioSampleRate > 0 ? Number(parsed.audioSampleRate) : undefined,
+          audioBitDepth: parsed.audioBitDepth || undefined,
+          audioChannels: parsed.audioChannels > 0 ? Number(parsed.audioChannels) : undefined,
+          audioBitrateKbps: parsed.audioBitrateKbps > 0 ? Number(parsed.audioBitrateKbps) : undefined,
+        };
+      } catch {}
+    }
+    return {};
+  },
+
+  async openVideoInExternalPlayer(filePath?: string, contentUri?: string): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    if (window.AuraWinNative?.openExternalMedia && filePath) {
+      try {
+        return await window.AuraWinNative.openExternalMedia(filePath);
+      } catch {}
+    }
+    if (window.AuraSubNative?.openVideoExternal && (filePath || contentUri)) {
+      try {
+        return !!window.AuraSubNative.openVideoExternal(filePath || '', contentUri || '');
+      } catch {}
+    }
+    return false;
   },
 };

@@ -11,8 +11,8 @@ import { ColorMode } from '../types/audio';
 import { SUPPORTED_LANGUAGES, useLanguage } from '../i18n/LanguageContext';
 
 interface HeaderProps {
-  activeView: 'player' | 'library';
-  onSelectView: (view: 'player' | 'library') => void;
+  activeView: 'player' | 'library' | 'video';
+  onSelectView: (view: 'player' | 'library' | 'video') => void;
   onOpenSettings: () => void;
   colorMode: ColorMode;
   onToggleColorMode: () => void;
@@ -77,6 +77,17 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             {t.navLibrary}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectView('video')}
+            className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer pb-0.5 ${
+              activeView === 'video'
+                ? 'text-amber-400 border-b-2 border-amber-400'
+                : 'text-[#f2efeb]/65 hover:text-[#f2efeb]'
+            }`}
+          >
+            {t.navVideo}
           </button>
           <button
             type="button"

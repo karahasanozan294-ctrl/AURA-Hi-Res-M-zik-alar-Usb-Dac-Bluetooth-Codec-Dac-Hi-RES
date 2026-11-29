@@ -19,6 +19,7 @@ import { PowerSavingOverlay } from './components/PowerSavingOverlay';
 import { SettingsModal, SettingsTabId } from './components/SettingsModal';
 import { SpectrumVisualizer } from './components/SpectrumVisualizer';
 import { StreamTelemetry } from './components/StreamTelemetry';
+import { VideoPlayerView } from './components/VideoPlayerView';
 import {
   AudioTrack,
   BluetoothCodecConfig,
@@ -107,7 +108,7 @@ export default function App() {
     }
     return false;
   });
-  const [activeView, setActiveView] = useState<'player' | 'library'>('player');
+  const [activeView, setActiveView] = useState<'player' | 'library' | 'video'>('player');
   const [likedTrackIds, setLikedTrackIds] = useState<string[]>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -975,7 +976,7 @@ export default function App() {
     await handleSelectTrack(pick);
   };
 
-  const handleSelectView = (view: 'player' | 'library') => {
+  const handleSelectView = (view: 'player' | 'library' | 'video') => {
     setActiveView(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1101,6 +1102,15 @@ export default function App() {
               </aside>
             </div>
           </>
+        ) : activeView === 'video' ? (
+          /* Dedicated 8K UHD & All-Format Video Player Section */
+          <VideoPlayerView
+            onRequestStopMusic={() => {
+              if (audioEngine.isPlaying) {
+                audioEngine.pause();
+              }
+            }}
+          />
         ) : (
           /* Dedicated Organized Music Library (Kitaplık) View */
           <MusicLibrary

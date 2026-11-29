@@ -8,12 +8,12 @@ const {
   ipcMain,
   nativeImage,
   protocol,
+  session,
   shell,
 } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { Readable } = require('stream');
 const zlib = require('zlib');
 
 // Register permanent privileged schemes before app.whenReady()
@@ -45,6 +45,18 @@ if (process.platform === 'win32') {
   app.setAppUserModelId('app.aurasub.hiresplayer');
 }
 
+// Ensure WebAudio / HTML5 <audio>/<video> + 8K GPU hardware video decoding work smoothly on Windows
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-frame-rate-limit');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-zero-copy');
+app.commandLine.appendSwitch('enable-accelerated-video-decode');
+app.commandLine.appendSwitch('enable-accelerated-mjpeg-decode');
+app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,PlatformAC3DecoderSupport,CanvasOopRasterization,D3D11VideoDecoderIgnoreWorkarounds');
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -70,6 +82,36 @@ const AUDIO_EXTENSIONS = new Set([
   '.wma',
 ]);
 
+const VIDEO_EXTENSIONS = new Set([
+  '.mp4',
+  '.m4v',
+  '.mkv',
+  '.webm',
+  '.mov',
+  '.avi',
+  '.wmv',
+  '.flv',
+  '.f4v',
+  '.ts',
+  '.m2ts',
+  '.mts',
+  '.mpg',
+  '.mpeg',
+  '.3gp',
+  '.3g2',
+  '.ogv',
+  '.vob',
+  '.asf',
+  '.divx',
+  '.hevc',
+  '.h265',
+  '.265',
+  '.av1',
+  '.rmvb',
+]);
+
+const SUBTITLE_EXTENSIONS = new Set(['.srt', '.vtt', '.ass', '.ssa']);
+
 const LYRIC_EXTENSIONS = new Set(['.lrc', '.txt']);
 
 const MIME_MAP = {
@@ -91,7 +133,31 @@ const MIME_MAP = {
   '.wav': 'audio/wav',
   '.mp3': 'audio/mpeg',
   '.m4a': 'audio/mp4',
-  '.mp4': 'audio/mp4',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mkv': 'video/x-matroska',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.avi': 'video/x-msvideo',
+  '.wmv': 'video/x-ms-wmv',
+  '.asf': 'video/x-ms-asf',
+  '.flv': 'video/x-flv',
+  '.f4v': 'video/mp4',
+  '.ts': 'video/mp2t',
+  '.m2ts': 'video/mp2t',
+  '.mts': 'video/mp2t',
+  '.mpg': 'video/mpeg',
+  '.mpeg': 'video/mpeg',
+  '.3gp': 'video/3gpp',
+  '.3g2': 'video/3gpp2',
+  '.ogv': 'video/ogg',
+  '.vob': 'video/mpeg',
+  '.divx': 'video/x-msvideo',
+  '.hevc': 'video/mp4',
+  '.h265': 'video/mp4',
+  '.265': 'video/mp4',
+  '.av1': 'video/webm',
+  '.rmvb': 'application/vnd.rn-realmedia-vbr',
   '.alac': 'audio/mp4',
   '.aac': 'audio/aac',
   '.ogg': 'audio/ogg',
@@ -565,6 +631,335 @@ function scanFoldersRecursive(folderPaths, includeSubfolders = true) {
   return { audio, lyrics };
 }
 
+function inspectMp4VideoAudioBuf(buf) {
+  const sounPattern = Buffer.from('soun');
+  const stsdPattern = Buffer.from('stsd');
+  const fccMap = {
+    mp4a: { codec: 'AAC' },
+    alac: { codec: 'ALAC', bits: '24' },
+    fLaC: { codec: 'FLAC', bits: '24' },
+    Opus: { codec: 'Opus', bits: '24' },
+    'ac-3': { codec: 'Dolby AC-3' },
+    'ec-3': { codec: 'Dolby E-AC-3' },
+    mlpa: { codec: 'Dolby TrueHD', bits: '24' },
+    dtsc: { codec: 'DTS', bits: '24' },
+    dtsh: { codec: 'DTS-HD MA', bits: '24' },
+    dtsl: { codec: 'DTS-HD MA', bits: '24' },
+    twos: { codec: 'PCM' },
+    sowt: { codec: 'PCM' },
+    lpcm: { codec: 'PCM' },
+    in24: { codec: 'PCM 24-Bit', bits: '24' },
+    in32: { codec: 'PCM 32-Bit', bits: '32' },
+    fl32: { codec: 'PCM 32-Bit Float', bits: '32' },
+  };
+  let pos = 0;
+  while (pos < buf.length - 64) {
+    const sounIdx = buf.indexOf(sounPattern, pos);
+    if (sounIdx < 0) break;
+    const stsdIdx = buf.indexOf(stsdPattern, sounIdx);
+    if (stsdIdx >= 4 && stsdIdx - sounIdx < 4096 && stsdIdx + 48 <= buf.length) {
+      const entryStart = stsdIdx + 12;
+      const fcc = buf.toString('ascii', entryStart + 4, entryStart + 8);
+      const mapped = fccMap[fcc];
+      if (mapped) {
+        const channels = buf.readUInt16BE(entryStart + 24);
+        const sampleSize = buf.readUInt16BE(entryStart + 26);
+        const srFixed = buf.readUInt32BE(entryStart + 32);
+        const sampleRate = (srFixed >>> 16) || 48000;
+        let bitDepth = mapped.bits || (sampleSize >= 32 ? '32' : sampleSize >= 24 ? '24' : '16');
+        let bitrateKbps;
+        const btrtIdx = buf.indexOf(Buffer.from('btrt'), entryStart);
+        if (btrtIdx >= 0 && btrtIdx - entryStart < 512 && btrtIdx + 16 <= buf.length) {
+          const avg = buf.readUInt32BE(btrtIdx + 12);
+          if (avg > 8000 && avg < 100000000) bitrateKbps = Math.round(avg / 1000);
+        }
+        return {
+          audioCodec: mapped.codec,
+          audioSampleRate: sampleRate >= 8000 && sampleRate <= 768000 ? sampleRate : 48000,
+          audioBitDepth: bitDepth,
+          audioChannels: channels >= 1 && channels <= 16 ? channels : 2,
+          audioBitrateKbps: bitrateKbps,
+        };
+      }
+    }
+    pos = sounIdx + 4;
+  }
+  return null;
+}
+
+function readEbmlVintNode(buf, pos, isId = false) {
+  if (pos >= buf.length) return null;
+  const first = buf[pos];
+  if (first === 0) return null;
+  let mask = 0x80;
+  let len = 1;
+  while (len <= 8 && (first & mask) === 0) {
+    mask >>= 1;
+    len++;
+  }
+  if (len > 8 || pos + len > buf.length) return null;
+  let value = isId ? first : first & ~mask;
+  for (let i = 1; i < len; i++) value = value * 256 + buf[pos + i];
+  return { value, len };
+}
+
+function inspectMkvVideoAudioBuf(buf) {
+  const tracksIdx = buf.indexOf(Buffer.from([0x16, 0x54, 0xae, 0x6b]));
+  if (tracksIdx < 0) return null;
+  const sz = readEbmlVintNode(buf, tracksIdx + 4, false);
+  if (!sz) return null;
+  const tracksEnd = Math.min(buf.length, tracksIdx + 4 + sz.len + sz.value);
+  let pos = tracksIdx + 4 + sz.len;
+  while (pos < tracksEnd - 3) {
+    const idInfo = readEbmlVintNode(buf, pos, true);
+    if (!idInfo) break;
+    const lenInfo = readEbmlVintNode(buf, pos + idInfo.len, false);
+    if (!lenInfo) break;
+    const bStart = pos + idInfo.len + lenInfo.len;
+    const bEnd = Math.min(tracksEnd, bStart + lenInfo.value);
+    if (idInfo.value === 0xae) {
+      let trackType = 0;
+      let codecId = '';
+      let sampleRate = 0;
+      let channels = 0;
+      let bitDepth = 0;
+      let p = bStart;
+      while (p < bEnd - 2) {
+        const subId = readEbmlVintNode(buf, p, true);
+        if (!subId) break;
+        const subLen = readEbmlVintNode(buf, p + subId.len, false);
+        if (!subLen) break;
+        const sbStart = p + subId.len + subLen.len;
+        const sbEnd = Math.min(bEnd, sbStart + subLen.value);
+        if (subId.value === 0x83 && subLen.value <= 4) {
+          let v = 0;
+          for (let i = 0; i < subLen.value; i++) v = v * 256 + buf[sbStart + i];
+          trackType = v;
+        } else if (subId.value === 0x86) {
+          codecId = buf.toString('ascii', sbStart, sbEnd).replace(/\0+$/, '');
+        } else if (subId.value === 0xe1) {
+          let ap = sbStart;
+          while (ap < sbEnd - 2) {
+            const aId = readEbmlVintNode(buf, ap, true);
+            if (!aId) break;
+            const aLen = readEbmlVintNode(buf, ap + aId.len, false);
+            if (!aLen) break;
+            const abStart = ap + aId.len + aLen.len;
+            const abEnd = Math.min(sbEnd, abStart + aLen.value);
+            if (aId.value === 0xb5 && abEnd <= buf.length) {
+              if (aLen.value === 4) sampleRate = Math.round(buf.readFloatBE(abStart));
+              else if (aLen.value === 8) sampleRate = Math.round(buf.readDoubleBE(abStart));
+            } else if (aId.value === 0x9f) {
+              let v = 0;
+              for (let i = 0; i < aLen.value && abStart + i < buf.length; i++) v = v * 256 + buf[abStart + i];
+              channels = v;
+            } else if (aId.value === 0x6264) {
+              let v = 0;
+              for (let i = 0; i < aLen.value && abStart + i < buf.length; i++) v = v * 256 + buf[abStart + i];
+              bitDepth = v;
+            }
+            ap = abEnd;
+          }
+        }
+        p = sbEnd;
+      }
+      if (trackType === 2 && codecId) {
+        const up = codecId.toUpperCase();
+        let codec = up.replace(/^A_/, '');
+        let defBits = '16';
+        if (up.startsWith('A_FLAC')) { codec = 'FLAC'; defBits = '24'; }
+        else if (up.startsWith('A_OPUS')) { codec = 'Opus'; defBits = '24'; }
+        else if (up.startsWith('A_AAC')) codec = 'AAC';
+        else if (up.startsWith('A_EAC3')) codec = 'Dolby E-AC-3';
+        else if (up.startsWith('A_AC3')) codec = 'Dolby AC-3';
+        else if (up.startsWith('A_TRUEHD')) { codec = 'Dolby TrueHD'; defBits = '24'; }
+        else if (up.startsWith('A_DTS/LOSSLESS') || up.includes('DTSHD')) { codec = 'DTS-HD MA'; defBits = '24'; }
+        else if (up.startsWith('A_DTS')) { codec = 'DTS'; defBits = '24'; }
+        else if (up.startsWith('A_PCM/FLOAT')) { codec = 'PCM Float'; defBits = '32'; }
+        else if (up.startsWith('A_PCM')) codec = 'PCM';
+        else if (up.startsWith('A_ALAC')) { codec = 'ALAC'; defBits = '24'; }
+        else if (up.startsWith('A_VORBIS')) codec = 'Vorbis';
+        else if (up.startsWith('A_MPEG/L3')) codec = 'MP3';
+        return {
+          audioCodec: codec,
+          audioSampleRate: sampleRate >= 8000 ? sampleRate : 48000,
+          audioBitDepth: bitDepth >= 32 ? '32' : bitDepth >= 24 ? '24' : bitDepth >= 16 ? '16' : defBits,
+          audioChannels: channels >= 1 ? channels : 2,
+        };
+      }
+    }
+    pos = bEnd;
+  }
+  return null;
+}
+
+function inspectAviVideoAudioBuf(buf) {
+  if (buf.length < 64 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'AVI ') {
+    return null;
+  }
+  const audsIdx = buf.indexOf(Buffer.from('auds'), 12);
+  if (audsIdx < 0 || audsIdx > 32768) return null;
+  const strfIdx = buf.indexOf(Buffer.from('strf'), audsIdx);
+  if (strfIdx < 0 || strfIdx - audsIdx > 512 || strfIdx + 24 > buf.length) return null;
+  const fmt = strfIdx + 8;
+  const tag = buf.readUInt16LE(fmt);
+  const ch = buf.readUInt16LE(fmt + 2);
+  const sr = buf.readUInt32LE(fmt + 4);
+  const avgBytes = buf.readUInt32LE(fmt + 8);
+  const bits = buf.readUInt16LE(fmt + 14);
+  let codec = 'Audio';
+  if (tag === 0x0001) codec = 'PCM';
+  else if (tag === 0x0003) codec = 'PCM Float';
+  else if (tag === 0x0055) codec = 'MP3';
+  else if (tag === 0x00ff) codec = 'AAC';
+  else if (tag === 0x2000) codec = 'Dolby AC-3';
+  else if (tag === 0x2001) codec = 'DTS';
+  return {
+    audioCodec: codec,
+    audioSampleRate: sr >= 8000 ? sr : 48000,
+    audioBitDepth: tag === 0x0003 || bits >= 32 ? '32' : bits >= 24 ? '24' : '16',
+    audioChannels: ch >= 1 ? ch : 2,
+    audioBitrateKbps: avgBytes > 0 ? Math.round((avgBytes * 8) / 1000) : undefined,
+  };
+}
+
+function inspectVideoAudioHeader(fullPath) {
+  let fd = null;
+  try {
+    const st = fs.statSync(fullPath);
+    if (!st.isFile() || st.size <= 64) return {};
+    fd = fs.openSync(fullPath, 'r');
+    const headLen = Math.min(st.size, 768 * 1024);
+    const headBuf = Buffer.allocUnsafe(headLen);
+    fs.readSync(fd, headBuf, 0, headLen, 0);
+
+    const lower = fullPath.toLowerCase();
+    if (lower.endsWith('.mkv') || lower.endsWith('.webm') || (headBuf[0] === 0x1a && headBuf[1] === 0x45)) {
+      const mkv = inspectMkvVideoAudioBuf(headBuf);
+      if (mkv) return mkv;
+    }
+    if (lower.endsWith('.avi') || headBuf.toString('ascii', 0, 4) === 'RIFF') {
+      const avi = inspectAviVideoAudioBuf(headBuf);
+      if (avi) return avi;
+    }
+    const mp4Head = inspectMp4VideoAudioBuf(headBuf);
+    if (mp4Head) return mp4Head;
+
+    if (st.size > headLen) {
+      const tailLen = Math.min(st.size, 768 * 1024);
+      const tailBuf = Buffer.allocUnsafe(tailLen);
+      fs.readSync(fd, tailBuf, 0, tailLen, st.size - tailLen);
+      const mp4Tail = inspectMp4VideoAudioBuf(tailBuf);
+      if (mp4Tail) return mp4Tail;
+    }
+  } catch {} finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+  return {};
+}
+
+function buildVideoRecordFromFile(fullPath, subtitleMap) {
+  const ext = path.extname(fullPath).toLowerCase();
+  const base = path.basename(fullPath, ext);
+  const st = fs.statSync(fullPath);
+  const sub = subtitleMap ? subtitleMap.get(normalizeSongKey(base)) : null;
+  const audioMeta = inspectVideoAudioHeader(fullPath);
+  let width = 0;
+  let height = 0;
+  if (/\b8k\b|4320p/i.test(base)) {
+    width = 7680;
+    height = 4320;
+  } else if (/\b4k\b|2160p|uhd/i.test(base)) {
+    width = 3840;
+    height = 2160;
+  }
+  return {
+    id: `winvid-${Buffer.from(fullPath).toString('base64url').slice(0, 22)}`,
+    title: base,
+    fileName: path.basename(fullPath),
+    ext,
+    width,
+    height,
+    durationSec: 0,
+    path: fullPath,
+    mimeType: MIME_MAP[ext] || 'video/mp4',
+    sizeBytes: st.size,
+    subtitleName: sub?.name || '',
+    subtitleText: sub?.text || '',
+    audioCodec: audioMeta.audioCodec || '',
+    audioSampleRate: audioMeta.audioSampleRate || 0,
+    audioBitDepth: audioMeta.audioBitDepth || '',
+    audioChannels: audioMeta.audioChannels || 0,
+    audioBitrateKbps: audioMeta.audioBitrateKbps || 0,
+  };
+}
+
+function scanVideoFoldersRecursive(folderPaths, includeSubfolders = true) {
+  const videoPaths = [];
+  const subtitleMap = new Map();
+  const visitedDirs = new Set();
+  const seenFiles = new Set();
+
+  const walk = (dirPath, depth) => {
+    if (!dirPath || depth > 14) return;
+    let resolvedDir;
+    try {
+      resolvedDir = path.resolve(dirPath);
+      if (visitedDirs.has(resolvedDir.toLowerCase())) return;
+      visitedDirs.add(resolvedDir.toLowerCase());
+      if (!fs.statSync(resolvedDir).isDirectory()) return;
+    } catch {
+      return;
+    }
+    let entries = [];
+    try {
+      entries = fs.readdirSync(resolvedDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(resolvedDir, entry.name);
+      if (entry.isDirectory()) {
+        if (includeSubfolders && !entry.name.startsWith('.')) {
+          walk(fullPath, depth + 1);
+        }
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const dedupKey = fullPath.toLowerCase();
+      if (seenFiles.has(dedupKey)) continue;
+      seenFiles.add(dedupKey);
+      const ext = path.extname(entry.name).toLowerCase();
+      if (VIDEO_EXTENSIONS.has(ext)) {
+        videoPaths.push(fullPath);
+      } else if (SUBTITLE_EXTENSIONS.has(ext)) {
+        try {
+          const st = fs.statSync(fullPath);
+          if (st.size > 0 && st.size <= 4 * 1024 * 1024) {
+            const text = fs.readFileSync(fullPath, 'utf8');
+            const k = normalizeSongKey(entry.name);
+            if (k && text.trim()) subtitleMap.set(k, { name: entry.name, text });
+          }
+        } catch {}
+      }
+    }
+  };
+
+  for (const dir of folderPaths) {
+    walk(dir, 0);
+  }
+
+  const videos = [];
+  for (const vp of videoPaths) {
+    try {
+      videos.push(buildVideoRecordFromFile(vp, subtitleMap));
+    } catch {}
+  }
+  return { videos };
+}
+
 function getWindowsAudioDefaultRoots() {
   const candidates = [];
   const tryAdd = (dirPath, name) => {
@@ -579,6 +974,9 @@ function getWindowsAudioDefaultRoots() {
 
   try {
     tryAdd(app.getPath('music'), 'Müzik (Music)');
+  } catch {}
+  try {
+    tryAdd(app.getPath('videos'), 'Videolar (Videos)');
   } catch {}
   try {
     tryAdd(app.getPath('downloads'), 'İndirilenler (Downloads)');
@@ -782,15 +1180,344 @@ function registerIpcHandlers() {
     mainWindow.setFullScreen(next);
     return next;
   });
+
+  ipcMain.handle('aura:pick-video-files', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Video Dosyalarını Seçin (8K / 4K / Tüm Biçimler) — AURA',
+      buttonLabel: 'Videoları Ekle',
+      defaultPath: (() => {
+        try {
+          return app.getPath('videos');
+        } catch {
+          return os.homedir();
+        }
+      })(),
+      filters: [
+        {
+          name: 'Tüm Video & Altyazı Dosyaları',
+          extensions: [
+            'mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'flv', 'f4v',
+            'ts', 'm2ts', 'mts', 'mpg', 'mpeg', '3gp', '3g2', 'ogv', 'vob',
+            'asf', 'divx', 'hevc', 'h265', 'av1', 'rmvb', 'srt', 'vtt', 'ass',
+          ],
+        },
+        { name: 'Tüm Dosyalar', extensions: ['*'] },
+      ],
+      properties: ['openFile', 'multiSelections'],
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+      return { canceled: true, videos: [] };
+    }
+    const subtitleMap = new Map();
+    const videoPaths = [];
+    for (const fp of res.filePaths) {
+      const ext = path.extname(fp).toLowerCase();
+      if (SUBTITLE_EXTENSIONS.has(ext)) {
+        try {
+          const text = fs.readFileSync(fp, 'utf8');
+          const key = normalizeSongKey(path.basename(fp));
+          if (key && text.trim()) subtitleMap.set(key, { name: path.basename(fp), text });
+        } catch {}
+      } else if (VIDEO_EXTENSIONS.has(ext)) {
+        videoPaths.push(fp);
+      }
+    }
+    const videos = [];
+    for (const vp of videoPaths) {
+      try {
+        // Also inspect sibling subtitles in the same folder
+        const dir = path.dirname(vp);
+        const baseKey = normalizeSongKey(path.basename(vp));
+        for (const subExt of SUBTITLE_EXTENSIONS) {
+          const cand = path.join(dir, `${path.basename(vp, path.extname(vp))}${subExt}`);
+          if (fs.existsSync(cand) && !subtitleMap.has(baseKey)) {
+            try {
+              const text = fs.readFileSync(cand, 'utf8');
+              if (text.trim()) subtitleMap.set(baseKey, { name: path.basename(cand), text });
+            } catch {}
+          }
+        }
+        videos.push(buildVideoRecordFromFile(vp, subtitleMap));
+      } catch {}
+    }
+    return { canceled: false, videos };
+  });
+
+  ipcMain.handle('aura:pick-video-folder', async (_event, opts = {}) => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Video Klasörünü Seçin — AURA 8K Video Oynatıcı',
+      buttonLabel: 'Klasörü Tara',
+      defaultPath: (() => {
+        try {
+          return app.getPath('videos');
+        } catch {
+          return os.homedir();
+        }
+      })(),
+      properties: ['openDirectory', 'multiSelections'],
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+      return { canceled: true, folderPaths: [], videos: [] };
+    }
+    const scanned = scanVideoFoldersRecursive(res.filePaths, opts.includeSubfolders !== false);
+    return {
+      canceled: false,
+      folderPaths: res.filePaths,
+      ...scanned,
+    };
+  });
+
+  ipcMain.handle('aura:scan-default-videos', async (_event, opts = {}) => {
+    const targets = [];
+    for (const key of ['videos', 'downloads']) {
+      try {
+        const dir = app.getPath(key);
+        if (dir && fs.existsSync(dir)) targets.push(dir);
+      } catch {}
+    }
+    const scanned = scanVideoFoldersRecursive(targets, opts.includeSubfolders !== false);
+    return {
+      canceled: false,
+      folderPaths: targets,
+      ...scanned,
+    };
+  });
+
+  ipcMain.handle('aura:save-video-library', async (_event, jsonStr) => {
+    try {
+      const targetFile = path.join(app.getPath('userData'), 'aurasub_videos.json');
+      fs.writeFileSync(targetFile, typeof jsonStr === 'string' ? jsonStr : '[]', 'utf8');
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle('aura:load-video-library', async () => {
+    try {
+      const targetFile = path.join(app.getPath('userData'), 'aurasub_videos.json');
+      if (!fs.existsSync(targetFile)) return null;
+      return fs.readFileSync(targetFile, 'utf8');
+    } catch {
+      return null;
+    }
+  });
+
+  ipcMain.handle('aura:open-external-media', async (_event, filePath) => {
+    try {
+      if (!filePath || typeof filePath !== 'string') return false;
+      const resolved = path.resolve(filePath);
+      if (!fs.existsSync(resolved)) return false;
+      const err = await shell.openPath(resolved);
+      return !err;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle('aura:inspect-video-audio', async (_event, filePath) => {
+    if (!filePath || typeof filePath !== 'string') return {};
+    return inspectVideoAudioHeader(path.resolve(filePath));
+  });
 }
 
 // ============================================================================
-// Protocols: app:// (SPA assets) and auramedia:// (Range Audio Streaming)
+// Protocols: app:// (SPA + same-origin media) and auramedia:// (Range Audio Streaming)
 // ============================================================================
+const MEDIA_CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': 'Range, Content-Type',
+  'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Content-Type',
+};
+
+function createFileRangeWebStream(filePath, start, end, signal, isVideo = false) {
+  const CHUNK_SIZE = isVideo ? 2 * 1024 * 1024 : 256 * 1024;
+  let fileHandle = null;
+  let position = start;
+  let closed = false;
+
+  const closeHandle = async () => {
+    if (closed) return;
+    closed = true;
+    if (fileHandle) {
+      const h = fileHandle;
+      fileHandle = null;
+      try {
+        await h.close();
+      } catch {}
+    }
+  };
+
+  if (signal) {
+    if (signal.aborted) {
+      return new ReadableStream({
+        start(controller) {
+          controller.close();
+        },
+      });
+    }
+    signal.addEventListener('abort', () => {
+      closeHandle();
+    }, { once: true });
+  }
+
+  return new ReadableStream({
+    async start() {
+      fileHandle = await fs.promises.open(filePath, 'r');
+    },
+    async pull(controller) {
+      if (closed || !fileHandle || signal?.aborted) {
+        await closeHandle();
+        try {
+          controller.close();
+        } catch {}
+        return;
+      }
+      const remaining = end - position + 1;
+      if (remaining <= 0) {
+        await closeHandle();
+        try {
+          controller.close();
+        } catch {}
+        return;
+      }
+      const toRead = Math.min(CHUNK_SIZE, remaining);
+      const buffer = Buffer.allocUnsafe(toRead);
+      try {
+        const res = await fileHandle.read(buffer, 0, toRead, position);
+        if (!res || res.bytesRead <= 0) {
+          await closeHandle();
+          try {
+            controller.close();
+          } catch {}
+          return;
+        }
+        position += res.bytesRead;
+        const slice =
+          res.bytesRead === toRead
+            ? buffer
+            : buffer.subarray(0, res.bytesRead);
+        controller.enqueue(new Uint8Array(slice));
+        if (position > end) {
+          await closeHandle();
+          try {
+            controller.close();
+          } catch {}
+        }
+      } catch (err) {
+        await closeHandle();
+        try {
+          controller.error(err);
+        } catch {}
+      }
+    },
+    async cancel() {
+      await closeHandle();
+    },
+  });
+}
+
+async function serveLocalAudioFile(rawPath, request) {
+  try {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: MEDIA_CORS_HEADERS });
+    }
+    if (!rawPath) {
+      return new Response('Missing file path', { status: 400, headers: MEDIA_CORS_HEADERS });
+    }
+
+    const resolved = path.resolve(rawPath);
+    const ext = path.extname(resolved).toLowerCase();
+    const isAudio = AUDIO_EXTENSIONS.has(ext);
+    const isVideo = VIDEO_EXTENSIONS.has(ext);
+    if (!isAudio && !isVideo) {
+      return new Response('Unsupported media extension', { status: 403, headers: MEDIA_CORS_HEADERS });
+    }
+
+    const stat = await fs.promises.stat(resolved);
+    if (!stat.isFile()) {
+      return new Response('Not a regular file', { status: 404, headers: MEDIA_CORS_HEADERS });
+    }
+
+    const totalSize = stat.size;
+    const mimeType = MIME_MAP[ext] || 'application/octet-stream';
+    const rangeHeader = request.headers.get('range');
+    const isHead = request.method === 'HEAD';
+
+    if (totalSize === 0) {
+      return new Response(isHead ? null : new Uint8Array(0), {
+        status: 200,
+        headers: {
+          ...MEDIA_CORS_HEADERS,
+          'Content-Type': mimeType,
+          'Content-Length': '0',
+          'Accept-Ranges': 'bytes',
+        },
+      });
+    }
+
+    if (rangeHeader) {
+      const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
+      if (match) {
+        let start = match[1] ? parseInt(match[1], 10) : 0;
+        let end = match[2] ? parseInt(match[2], 10) : totalSize - 1;
+        if (!match[1] && match[2]) {
+          const suffixLen = parseInt(match[2], 10);
+          start = Math.max(0, totalSize - suffixLen);
+          end = totalSize - 1;
+        }
+        start = Math.max(0, Math.min(start, totalSize - 1));
+        end = Math.max(start, Math.min(end, totalSize - 1));
+        const chunkSize = end - start + 1;
+
+        const body = isHead
+          ? null
+          : createFileRangeWebStream(resolved, start, end, request.signal, isVideo);
+
+        return new Response(body, {
+          status: 206,
+          headers: {
+            ...MEDIA_CORS_HEADERS,
+            'Content-Type': mimeType,
+            'Content-Length': String(chunkSize),
+            'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+            'Accept-Ranges': 'bytes',
+          },
+        });
+      }
+    }
+
+    const body = isHead
+      ? null
+      : createFileRangeWebStream(resolved, 0, totalSize - 1, request.signal, isVideo);
+
+    return new Response(body, {
+      status: 200,
+      headers: {
+        ...MEDIA_CORS_HEADERS,
+        'Content-Type': mimeType,
+        'Content-Length': String(totalSize),
+        'Accept-Ranges': 'bytes',
+      },
+    });
+  } catch (err) {
+    return new Response(`Media read error: ${err?.message || 'Not found'}`, {
+      status: 404,
+      headers: MEDIA_CORS_HEADERS,
+    });
+  }
+}
+
 function registerProtocols() {
   protocol.handle('app', async (request) => {
     try {
       const reqUrl = new URL(request.url);
+      if (reqUrl.pathname === '/__local_media__') {
+        const rawParam = reqUrl.searchParams.get('p');
+        return await serveLocalAudioFile(rawParam, request);
+      }
+
       let relPath = decodeURIComponent(reqUrl.pathname || '/');
       if (relPath === '/' || relPath === '') relPath = '/index.html';
 
@@ -821,65 +1548,12 @@ function registerProtocols() {
       const reqUrl = new URL(request.url);
       const rawParam = reqUrl.searchParams.get('p');
       const rawPath = rawParam || decodeURIComponent(reqUrl.pathname || '').replace(/^\/+/, '');
-      if (!rawPath) {
-        return new Response('Missing file path', { status: 400 });
-      }
-
-      const resolved = path.resolve(rawPath);
-      const ext = path.extname(resolved).toLowerCase();
-      if (!AUDIO_EXTENSIONS.has(ext)) {
-        return new Response('Unsupported audio extension', { status: 403 });
-      }
-
-      const stat = fs.statSync(resolved);
-      if (!stat.isFile()) {
-        return new Response('Not a regular file', { status: 404 });
-      }
-
-      const totalSize = stat.size;
-      const mimeType = MIME_MAP[ext] || 'application/octet-stream';
-      const rangeHeader = request.headers.get('range');
-
-      if (rangeHeader) {
-        const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
-        if (match) {
-          let start = match[1] ? parseInt(match[1], 10) : 0;
-          let end = match[2] ? parseInt(match[2], 10) : totalSize - 1;
-          if (!match[1] && match[2]) {
-            const suffixLen = parseInt(match[2], 10);
-            start = Math.max(0, totalSize - suffixLen);
-            end = totalSize - 1;
-          }
-          start = Math.max(0, Math.min(start, totalSize - 1));
-          end = Math.max(start, Math.min(end, totalSize - 1));
-          const chunkSize = end - start + 1;
-          const nodeStream = fs.createReadStream(resolved, { start, end });
-          const webStream = Readable.toWeb(nodeStream);
-
-          return new Response(webStream, {
-            status: 206,
-            headers: {
-              'Content-Type': mimeType,
-              'Content-Length': String(chunkSize),
-              'Content-Range': `bytes ${start}-${end}/${totalSize}`,
-              'Accept-Ranges': 'bytes',
-            },
-          });
-        }
-      }
-
-      const nodeStream = fs.createReadStream(resolved);
-      const webStream = Readable.toWeb(nodeStream);
-      return new Response(webStream, {
-        status: 200,
-        headers: {
-          'Content-Type': mimeType,
-          'Content-Length': String(totalSize),
-          'Accept-Ranges': 'bytes',
-        },
-      });
+      return await serveLocalAudioFile(rawPath, request);
     } catch (err) {
-      return new Response(`Media read error: ${err?.message || 'Not found'}`, { status: 404 });
+      return new Response(`Media read error: ${err?.message || 'Not found'}`, {
+        status: 404,
+        headers: MEDIA_CORS_HEADERS,
+      });
     }
   });
 }
@@ -903,8 +1577,11 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      backgroundThrottling: false,
     },
   });
+
+  mainWindow.webContents.setAudioMuted(false);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://') || url.startsWith('http://')) {
@@ -920,6 +1597,7 @@ function createWindow() {
   }
 
   mainWindow.once('ready-to-show', () => {
+    mainWindow?.webContents?.setAudioMuted(false);
     updateTaskbarAndTray();
   });
 
@@ -968,6 +1646,22 @@ if (gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    try {
+      const ses = session.defaultSession;
+      if (ses) {
+        const allowedPerms = new Set([
+          'media',
+          'audioCapture',
+          'speaker-selection',
+          'notifications',
+        ]);
+        ses.setPermissionCheckHandler((_wc, permission) => allowedPerms.has(permission));
+        ses.setPermissionRequestHandler((_wc, permission, callback) => {
+          callback(allowedPerms.has(permission));
+        });
+      }
+    } catch {}
+
     registerProtocols();
     registerIpcHandlers();
     createWindow();
