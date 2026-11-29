@@ -597,6 +597,44 @@ console.log('Generated C++17 NDK audio engine (AAudio + OpenSL ES) at:', cppDir)
 const appGradlePath = path.join('android', 'app', 'build.gradle');
 if (fs.existsSync(appGradlePath)) {
   let gradle = fs.readFileSync(appGradlePath, 'utf8');
+  let gradleDirty = false;
+
+  // Monotonically increment versionCode & versionName so Android PackageInstaller updates in-place over previous builds
+  const runNum = Math.max(1, parseInt(process.env.GITHUB_RUN_NUMBER || '1', 10) || 1);
+  const appVersionCode = 100 + runNum;
+  const appVersionName = `1.0.${runNum}`;
+  if (/\bversionCode\s+\d+/.test(gradle)) {
+    gradle = gradle.replace(/\bversionCode\s+\d+/, `versionCode ${appVersionCode}`);
+    gradleDirty = true;
+  }
+  if (/\bversionName\s+["'][^"']*["']/.test(gradle)) {
+    gradle = gradle.replace(/\bversionName\s+["'][^"']*["']/, `versionName "${appVersionName}"`);
+    gradleDirty = true;
+  }
+  console.log(`Configured Android versionCode=${appVersionCode}, versionName="${appVersionName}" for in-place APK updates.`);
+
+  // Optional custom persistent keystore from CI secrets (when absent, cached ~/.android/debug.keystore is used)
+  const customKeystore = process.env.AURA_KEYSTORE_PATH;
+  if (customKeystore && fs.existsSync(customKeystore) && !gradle.includes('auraPersistent')) {
+    const signingBlock = [
+      '    signingConfigs {',
+      '        auraPersistent {',
+      '            storeFile file(System.getenv("AURA_KEYSTORE_PATH"))',
+      '            storePassword(System.getenv("AURA_KEYSTORE_PASS") ?: "android")',
+      '            keyAlias(System.getenv("AURA_KEY_ALIAS") ?: "androiddebugkey")',
+      '            keyPassword(System.getenv("AURA_KEY_PASS") ?: "android")',
+      '        }',
+      '    }',
+    ].join('\n');
+    gradle = gradle.replace(/\bandroid\s*\{/, (m) => `${m}\n${signingBlock}`);
+    if (/\bbuildTypes\s*\{/.test(gradle)) {
+      gradle = gradle.replace(/\bbuildTypes\s*\{/, (m) => `${m}\n        debug {\n            signingConfig signingConfigs.auraPersistent\n        }`);
+      gradle = gradle.replace(/(\brelease\s*\{)/, '$1\n            signingConfig signingConfigs.auraPersistent');
+    }
+    gradleDirty = true;
+    console.log('Configured persistent custom signingConfig (auraPersistent) in android/app/build.gradle.');
+  }
+
   if (!gradle.includes('CMakeLists.txt')) {
     const compareSemverDesc = (a, b) => {
       const pa = a.split('.').map((x) => parseInt(x, 10) || 0);
@@ -647,11 +685,15 @@ if (fs.existsSync(appGradlePath)) {
 
       gradle = gradle.replace(/\bandroid\s*\{/, (m) => `${m}\n${androidExtBlock}`);
       gradle = gradle.replace(/\bdefaultConfig\s*\{/, (m) => `${m}\n        ndk {\n            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'\n        }\n        externalNativeBuild {\n            cmake {\n                cppFlags "-O3 -std=c++17"\n                arguments "-DANDROID_STL=c++_static"\n            }\n        }`);
-      fs.writeFileSync(appGradlePath, gradle, 'utf8');
+      gradleDirty = true;
       console.log(`Patched android/app/build.gradle with NDK (${detectedNdk}) & CMake (${detectedCmake || 'system'}).`);
     } else {
       console.warn(`Skipping externalNativeBuild in android/app/build.gradle (NDK=${detectedNdk || 'missing'}, CMake=${hasValidCmake ? (detectedCmake || 'system') : 'missing'}); Java AudioTrack/Hi-Res Direct driver remains active.`);
     }
+  }
+
+  if (gradleDirty) {
+    fs.writeFileSync(appGradlePath, gradle, 'utf8');
   }
 }
 

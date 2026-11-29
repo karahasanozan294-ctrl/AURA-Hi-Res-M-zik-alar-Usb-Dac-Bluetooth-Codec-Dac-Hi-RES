@@ -497,7 +497,7 @@ cd android && ./gradlew assembleDebug bundleRelease`;
                 <ol className="list-decimal list-inside space-y-1">
                   <li>AI Studio sağ üst menüden projeyi <strong>GitHub'a Aktar (Export / Push to GitHub)</strong> veya ZIP olarak indirip GitHub deponuza yükleyin.</li>
                   <li>GitHub'da <strong>Actions</strong> sekmesi otomatik başlar (yeşil tik olana kadar ~2 dk bekleyin).</li>
-                  <li>Deponuzun sağ menüsünden <strong>Releases &rarr; AURA Hi RES Müzik Çalar</strong> sayfasını telefonunuzda açıp <strong><code>AURA-Hi-RES-Muzik-Calar.apk</code></strong> dosyasına dokunun — zip açmadan doğrudan telefonunuza kurulur!</li>
+                  <li>Deponuzun sağ menüsünden <strong>Releases &rarr; AURA Hi RES Müzik Çalar</strong> sayfasını telefonunuzda açıp <strong><code>AURA-Hi-RES-Muzik-Calar.apk</code></strong> dosyasına dokunun — zip açmadan doğrudan telefonunuza kurulur ve sonraki her yeni APK sürümü yüklü uygulamayı veri kaybı olmadan günceller!</li>
                 </ol>
               </div>
             </div>

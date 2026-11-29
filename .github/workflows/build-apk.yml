@@ -27,6 +27,42 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Restore Persistent APK Signing Keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: aura-android-debug-keystore-v1
+
+      - name: Ensure Consistent Signing Keystore (In-Place APK Update)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > ~/.android/aura-signing.keystore
+            echo "AURA_KEYSTORE_PATH=$HOME/.android/aura-signing.keystore" >> $GITHUB_ENV
+            echo "AURA_KEYSTORE_PASS=${KEYSTORE_PASS:-android}" >> $GITHUB_ENV
+            echo "AURA_KEY_ALIAS=${KEY_ALIAS:-androiddebugkey}" >> $GITHUB_ENV
+            echo "AURA_KEY_PASS=${KEY_PASS:-android}" >> $GITHUB_ENV
+            echo "Using persistent repository secret keystore."
+          elif [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=AURA Hi RES, O=AURA Audio, C=TR"
+            echo "Generated persistent debug.keystore for seamless in-place APK updates."
+          else
+            echo "Restored existing persistent debug.keystore from cache (in-place APK update ready)."
+          fi
+
       - name: Install dependencies & build web bundle
         run: |
           npm install --legacy-peer-deps
@@ -112,10 +148,10 @@ jobs:
         continue-on-error: true
         with:
           tag_name: v1.0.0-latest
-          name: AURA Hi RES Müzik Çalar (Direct Phone APK)
+          name: AURA Hi RES Müzik Çalar (v1.0.${{ github.run_number }} Direct APK)
           body: |
-            Telefonunuza doğrudan indirip kurabileceğiniz çevrimdışı AURA Hi RES Müzik Çalar Android APK paketi.
-            - `AURA-Hi-RES-Muzik-Calar.apk`: Doğrudan Android telefona kurulum için (zip açmaya gerek yok).
+            Telefonunuza doğrudan indirip kurabileceğiniz çevrimdışı AURA Hi RES Müzik Çalar Android APK paketi (**v1.0.${{ github.run_number }}**).
+            - `AURA-Hi-RES-Muzik-Calar.apk`: Doğrudan Android telefona kurulum ve **yüklü uygulamayı veri kaybı olmadan üzerine güncelleme** için.
             - `AURA-Hi-RES-PlayStore.aab`: Google Play Console yüklemesi için.
           files: |
             AURA-Hi-RES-Muzik-Calar.apk
