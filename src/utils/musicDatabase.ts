@@ -146,7 +146,7 @@ export class MusicDatabase {
         sampleRate: track.sampleRate,
         bitDepth: track.bitDepth,
         bitrateKbps: track.bitrateKbps,
-        fileName: track.file?.name || track.nativePath?.split('/').pop() || prev?.fileName,
+        fileName: track.file?.name || track.nativePath?.split(/[\\/]/).pop() || prev?.fileName,
         nativePath: track.nativePath || prev?.nativePath,
         contentUri: track.contentUri || prev?.contentUri,
         coverColor: track.coverColor || prev?.coverColor,
@@ -178,6 +178,19 @@ export class MusicDatabase {
       } catch (e) {
         console.warn('Could not sync Android native library file:', e);
       }
+    }
+
+    // 1b. Windows EXE unlimited userData/aurasub_library.json persistence
+    if (NativeBridge.isWindowsExe()) {
+      NativeBridge.loadDesktopLibraryJson()
+        .then((existingRaw) => {
+          const existingList: StoredTrackRecord[] = existingRaw ? JSON.parse(existingRaw) : [];
+          const merged = this.serializeTrackCatalog(fileTracks, existingList, true, 0);
+          return NativeBridge.saveDesktopLibraryJson(JSON.stringify(merged));
+        })
+        .catch((e) => {
+          console.warn('Could not sync Windows desktop library file:', e);
+        });
     }
 
     // 2. Compact localStorage backup (kept lean to stay well below ~5MB Chromium limit)
@@ -252,7 +265,7 @@ export class MusicDatabase {
       bitDepth: track.bitDepth,
       bitrateKbps: track.bitrateKbps,
       fileBlob: blobToStore,
-      fileName: track.file?.name || track.nativePath?.split('/').pop() || existingRecord?.fileName,
+      fileName: track.file?.name || track.nativePath?.split(/[\\/]/).pop() || existingRecord?.fileName,
       nativePath: track.nativePath || existingRecord?.nativePath,
       contentUri: track.contentUri || existingRecord?.contentUri,
       coverColor: track.coverColor || existingRecord?.coverColor,
@@ -489,6 +502,21 @@ export class MusicDatabase {
       } catch {}
     }
 
+    // 2b. Merge from Windows EXE desktop JSON library file
+    if (NativeBridge.isWindowsExe()) {
+      try {
+        const rawWin = await NativeBridge.loadDesktopLibraryJson();
+        if (rawWin) {
+          const winRecords: StoredTrackRecord[] = JSON.parse(rawWin);
+          if (Array.isArray(winRecords)) {
+            for (const r of winRecords) {
+              if (r?.id) mergeHydrated(this.hydrateRecord(r));
+            }
+          }
+        }
+      } catch {}
+    }
+
     // 3. Merge any remaining tracks from localStorage backup
     if (typeof window !== 'undefined') {
       try {
@@ -514,6 +542,18 @@ export class MusicDatabase {
         if (rawNative) {
           const list: StoredTrackRecord[] = JSON.parse(rawNative);
           NativeBridge.saveNativeLibraryJson(
+            JSON.stringify(list.filter((item) => item.id !== trackId))
+          );
+        }
+      } catch {}
+    }
+
+    if (NativeBridge.isWindowsExe()) {
+      try {
+        const rawWin = await NativeBridge.loadDesktopLibraryJson();
+        if (rawWin) {
+          const list: StoredTrackRecord[] = JSON.parse(rawWin);
+          await NativeBridge.saveDesktopLibraryJson(
             JSON.stringify(list.filter((item) => item.id !== trackId))
           );
         }
@@ -550,6 +590,12 @@ export class MusicDatabase {
     if (NativeBridge.isNativeApk()) {
       try {
         NativeBridge.saveNativeLibraryJson('[]');
+      } catch {}
+    }
+
+    if (NativeBridge.isWindowsExe()) {
+      try {
+        await NativeBridge.saveDesktopLibraryJson('[]');
       } catch {}
     }
 

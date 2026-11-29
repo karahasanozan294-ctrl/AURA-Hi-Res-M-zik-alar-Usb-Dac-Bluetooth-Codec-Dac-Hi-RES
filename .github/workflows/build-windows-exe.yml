@@ -1,0 +1,86 @@
+name: Build AURA Hi RES Müzik Çalar Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Install dependencies & build Electron web bundle
+        shell: bash
+        run: |
+          npm install --legacy-peer-deps
+          ELECTRON_BUILD=true npm run build
+
+      - name: Install Electron & Electron Builder (Build-time Only)
+        shell: bash
+        run: |
+          npm install --no-save --legacy-peer-deps electron electron-builder png-to-ico
+
+      - name: Generate Windows Application Icon (.ico)
+        shell: bash
+        run: |
+          mkdir -p build
+          node -e '
+            const fs = require("fs");
+            const pngToIcoMod = require("png-to-ico");
+            const pngToIco = pngToIcoMod.default || pngToIcoMod;
+            pngToIco("public/pwa-512x512.png")
+              .then((buf) => fs.writeFileSync("build/icon.ico", buf))
+              .catch((err) => {
+                console.warn("ICO fallback:", err);
+                fs.copyFileSync("public/pwa-512x512.png", "build/icon.png");
+              });
+          '
+
+      - name: Package Windows NSIS Setup & Portable EXE
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npx electron-builder --win --x64 --config electron-builder.yml -c.extraMetadata.version="1.0.${{ github.run_number }}"
+          cp -f release/AURA-Hi-RES-Muzik-Calar-Setup.exe ./AURA-Hi-RES-Muzik-Calar-Setup.exe
+          cp -f release/AURA-Hi-RES-Muzik-Calar-Portable.exe ./AURA-Hi-RES-Muzik-Calar-Portable.exe
+          ls -lh AURA-Hi-RES-Muzik-Calar-*.exe
+
+      - name: Upload Windows EXE Builds as Workflow Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AURA-Hi-RES-Windows-Builds
+          path: |
+            AURA-Hi-RES-Muzik-Calar-Setup.exe
+            AURA-Hi-RES-Muzik-Calar-Portable.exe
+          if-no-files-found: error
+
+      - name: Publish Windows EXE to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        continue-on-error: true
+        with:
+          tag_name: windows-v1.0.0-latest
+          name: AURA Hi RES Müzik Çalar Windows PC (v1.0.${{ github.run_number }})
+          body: |
+            Windows 10/11 (64-Bit) için çevrimdışı **AURA Hi RES Müzik Çalar** masaüstü uygulaması (**v1.0.${{ github.run_number }}**).
+            - `AURA-Hi-RES-Muzik-Calar-Setup.exe`: Masaüstü kısayollu kurulum dosyası (yeni sürümler mevcut kurulumu veri kaybı olmadan günceller).
+            - `AURA-Hi-RES-Muzik-Calar-Portable.exe`: Kurulum gerektirmeyen taşınabilir tek dosya sürüm.
+          files: |
+            AURA-Hi-RES-Muzik-Calar-Setup.exe
+            AURA-Hi-RES-Muzik-Calar-Portable.exe
+          fail_on_unmatched_files: false
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -5,12 +5,25 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const isElectronBuild = process.env.ELECTRON_BUILD === 'true';
+  const electronPwaStubPlugin = {
+    name: 'electron-pwa-stub',
+    resolveId(id: string) {
+      if (id === 'virtual:pwa-register') return '\0virtual:pwa-register';
+    },
+    load(id: string) {
+      if (id === '\0virtual:pwa-register') return 'export function registerSW() {}';
+    },
+  };
+
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
-        registerType: 'autoUpdate',
+      isElectronBuild
+        ? electronPwaStubPlugin
+        : VitePWA({
+          registerType: 'autoUpdate',
         devOptions: {
           enabled: true,
         },

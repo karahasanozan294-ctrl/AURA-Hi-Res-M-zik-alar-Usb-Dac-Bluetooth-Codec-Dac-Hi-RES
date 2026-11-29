@@ -357,6 +357,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleRequestStorageAndScan = async () => {
+    if (NativeBridge.isWindowsExe()) {
+      setIsScanningInternalFromSettings(true);
+      setHwStatusMessage(null);
+      try {
+        let result = await NativeBridge.scanWindowsDefaultMusic(true);
+        if (!result.tracks.length) {
+          result = await NativeBridge.pickWindowsMusicFolder(true);
+        }
+        setIsScanningInternalFromSettings(false);
+        if (result.canceled) return;
+        if (result.tracks.length > 0) {
+          await MusicDatabase.saveTracks(result.tracks);
+          if (onInternalTracksAdded) {
+            onInternalTracksAdded(result.tracks);
+          }
+          setHwStatusMessage(
+            `Windows müzik klasöründen ${result.tracks.length} şarkı ve ${result.matchedLyricsCount} adet .LRC söz dosyası kütüphaneye eklendi!`
+          );
+        } else {
+          setHwStatusMessage('Seçilen Windows klasöründe ses dosyası bulunamadı.');
+        }
+      } catch {
+        setIsScanningInternalFromSettings(false);
+        setHwStatusMessage('Windows klasörü taranırken hata oluştu.');
+      }
+      return;
+    }
+
     if (!NativeBridge.isNativeApk()) {
       onClose();
       if (onOpenMusicScanner) onOpenMusicScanner();
@@ -1476,12 +1504,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center gap-2">
                   <span
                     className={`text-[10px] font-mono px-2.5 py-1 rounded-full border font-bold ${
-                      hardwareInfo?.isNativeApk
+                      hardwareInfo?.isNativeApk || hardwareInfo?.isWindowsExe
                         ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                         : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
                     }`}
                   >
-                    {hardwareInfo?.isNativeApk ? 'ANDROID APK NATIVE' : 'WEB AUDIO API'}
+                    {hardwareInfo?.isNativeApk
+                      ? 'ANDROID APK NATIVE'
+                      : hardwareInfo?.isWindowsExe
+                        ? 'WINDOWS PC (.EXE)'
+                        : 'WEB AUDIO API'}
                   </span>
                   <button
                     onClick={refreshHardwareAndPermissions}
@@ -1745,8 +1777,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <FolderSearch className="w-3.5 h-3.5" />
                       <span>
                         {isScanningInternalFromSettings
-                          ? 'Dahili Hafıza Taranıyor...'
-                          : 'Dahili Depolamadan Müzik & .LRC Tara'}
+                          ? 'Klasör Taranıyor...'
+                          : NativeBridge.isWindowsExe()
+                            ? 'Windows Müzik Klasörünü Tara'
+                            : 'Dahili Depolamadan Müzik & .LRC Tara'}
                       </span>
                     </button>
                     {onAddFiles && (

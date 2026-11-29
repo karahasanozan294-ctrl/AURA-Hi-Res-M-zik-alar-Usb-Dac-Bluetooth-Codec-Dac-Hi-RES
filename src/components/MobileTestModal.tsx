@@ -83,6 +83,11 @@ npx cap add android
 npx cap sync android
 cd android && ./gradlew assembleDebug bundleRelease`;
 
+  const windowsExeCommands = `npm install
+ELECTRON_BUILD=true npm run build
+npm install --no-save electron electron-builder png-to-ico
+npx electron-builder --win --x64 --config electron-builder.yml`;
+
   const cleanFingerprint = sha256Input.trim() || 'PLAY_CONSOLE_SHA256_PARMAK_IZINI_BURAYA_YAPISTIRIN';
 
   const assetLinksJson = JSON.stringify(
@@ -194,7 +199,7 @@ cd android && ./gradlew assembleDebug bundleRelease`;
             }`}
           >
             <Terminal className="w-3.5 h-3.5" />
-            <span>3. Offline APK & AAB Derle</span>
+            <span>3. APK &amp; Windows .EXE Derle</span>
           </button>
         </div>
 
@@ -484,22 +489,42 @@ cd android && ./gradlew assembleDebug bundleRelease`;
                 <Globe className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                 <div className="leading-relaxed">
                   <span className="font-bold text-emerald-300 block text-sm">
-                    GitHub ile Bilgisayarsız Doğrudan Telefona .APK Üretme Hazır!
+                    GitHub ile Bilgisayarsız Doğrudan .APK &amp; Windows .EXE Üretimi Hazır!
                   </span>
                   <p className="text-emerald-200/80 text-[11px] mt-1">
-                    Projenizin içinde hazır <code>.github/workflows/build-apk.yml</code> otomasyonu tanımlıdır. GitHub'a aktardığınızda bulut sunucular 2 dakikada doğrudan telefona kurulabilen <strong><code>AURA-Hi-RES-Muzik-Calar.apk</code></strong> dosyasını derleyip deponuzun <strong>Releases (Sürümler)</strong> sayfasında yayınlar.
+                    Projenizde hem Android için <code>.github/workflows/build-apk.yml</code> hem de Windows PC (10/11 64-Bit) için <code>.github/workflows/build-windows-exe.yml</code> tanımlıdır. GitHub'a aktardığınızda bulut sunucular hem <strong><code>AURA-Hi-RES-Muzik-Calar.apk</code></strong> hem de Windows için <strong><code>AURA-Hi-RES-Muzik-Calar-Setup.exe</code></strong> ve <strong><code>AURA-Hi-RES-Muzik-Calar-Portable.exe</code></strong> dosyalarını otomatik derler.
                   </p>
                 </div>
               </div>
 
               <div className="bg-neutral-950/70 border border-emerald-500/20 rounded-xl p-3 text-[11px] text-neutral-300 space-y-1.5">
-                <div className="font-bold text-neutral-100">Telefondan GitHub APK Kurulum Adımları:</div>
+                <div className="font-bold text-neutral-100">GitHub Releases'dan İndirme Adımları:</div>
                 <ol className="list-decimal list-inside space-y-1">
-                  <li>AI Studio sağ üst menüden projeyi <strong>GitHub'a Aktar (Export / Push to GitHub)</strong> veya ZIP olarak indirip GitHub deponuza yükleyin.</li>
-                  <li>GitHub'da <strong>Actions</strong> sekmesi otomatik başlar (yeşil tik olana kadar ~2 dk bekleyin).</li>
-                  <li>Deponuzun sağ menüsünden <strong>Releases &rarr; AURA Hi RES Müzik Çalar</strong> sayfasını telefonunuzda açıp <strong><code>AURA-Hi-RES-Muzik-Calar.apk</code></strong> dosyasına dokunun — zip açmadan doğrudan telefonunuza kurulur ve sonraki her yeni APK sürümü yüklü uygulamayı veri kaybı olmadan günceller!</li>
+                  <li>AI Studio sağ üst menüden projeyi <strong>GitHub'a Aktar (Push to GitHub)</strong> veya ZIP olarak yükleyin.</li>
+                  <li>GitHub'da <strong>Actions</strong> sekmesinde Android APK (~2 dk) ve Windows EXE (~3 dk) işlerinin tamamlanmasını bekleyin.</li>
+                  <li><strong>Releases</strong> sayfasından Android için <code>.apk</code>, Windows bilgisayarınız için <code>AURA-Hi-RES-Muzik-Calar-Setup.exe</code> (kurulumlu) veya <code>Portable.exe</code> (kurulumsuz) dosyasını indirip çalıştırın. Sonraki tüm yeni sürümler veri kaybı olmadan doğrudan üzerine güncellenir.</li>
                 </ol>
               </div>
+            </div>
+
+            {/* Option W: Windows EXE Electron Desktop Build */}
+            <div className="bg-neutral-950/80 border border-neutral-800 p-4 rounded-2xl flex flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-neutral-100 text-xs uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  Windows PC (.EXE Setup &amp; Portable) Yerel Derleme
+                </span>
+                <button
+                  onClick={() => handleCopy(windowsExeCommands, 'winexe')}
+                  className="flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded border border-emerald-500/30 hover:bg-emerald-500/20"
+                >
+                  {copiedKey === 'winexe' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedKey === 'winexe' ? 'Kopyalandı' : 'Komutları Kopyala'}</span>
+                </button>
+              </div>
+              <pre className="bg-neutral-900 p-3 rounded-xl font-mono text-[10px] text-neutral-300 overflow-x-auto border border-neutral-800 leading-relaxed">
+                {windowsExeCommands}
+              </pre>
             </div>
 
             {/* Option A: Standalone Offline Capacitor APK & AAB */}

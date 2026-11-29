@@ -34,6 +34,7 @@ export interface ActiveUsbDacInfo {
 
 export interface AudioHardwareInfo {
   isNativeApk: boolean;
+  isWindowsExe?: boolean;
   deviceManufacturer: string;
   deviceModel: string;
   osVersion: string;
@@ -52,6 +53,7 @@ export interface AudioHardwareInfo {
 
 export interface NativePermissionStatus {
   isNativeApk: boolean;
+  isWindowsExe?: boolean;
   notificationsGranted: boolean;
   storageGranted: boolean;
   bluetoothGranted?: boolean;
@@ -195,9 +197,66 @@ interface AuraSubNativeInterface {
   loadNativeLibraryJson?(): string;
 }
 
+interface WindowsScanAudioItem {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  sampleRate?: number;
+  bitsPerSample?: number;
+  path: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+interface WindowsScanLyricItem {
+  name: string;
+  path: string;
+  key?: string;
+  text?: string;
+}
+
+interface WindowsScanResult {
+  canceled: boolean;
+  folderPaths: string[];
+  audio: WindowsScanAudioItem[];
+  lyrics: WindowsScanLyricItem[];
+}
+
+interface AuraWinNativeInterface {
+  isWindowsExe: boolean;
+  platform: string;
+  pickMusicFolder(includeSubfolders?: boolean): Promise<WindowsScanResult>;
+  scanDefaultMusic(includeSubfolders?: boolean): Promise<WindowsScanResult>;
+  scanSpecificFolders(folderPaths: string[], includeSubfolders?: boolean): Promise<WindowsScanResult>;
+  listDirectoryChildren(dirPath?: string): Promise<DirectoryBrowseResult & { roots?: DeviceStorageRootInfo[] }>;
+  readLyricText(filePath: string): Promise<string>;
+  saveLibraryJson(json: string): Promise<boolean>;
+  loadLibraryJson(): Promise<string | null>;
+  getSystemInfo(): Promise<{
+    isWindowsExe: boolean;
+    platform: string;
+    arch: string;
+    osRelease: string;
+    hostname: string;
+    appVersion: string;
+    electronVersion: string;
+    musicDir: string;
+  }>;
+  updatePlaybackState(state: {
+    title: string;
+    artist: string;
+    audioSpec: string;
+    isPlaying: boolean;
+  }): void;
+  toggleFullscreen(): Promise<boolean>;
+}
+
 declare global {
   interface Window {
     AuraSubNative?: AuraSubNativeInterface;
+    AuraWinNative?: AuraWinNativeInterface;
     Capacitor?: {
       isNativePlatform?: () => boolean;
       convertFileSrc?: (filePath: string) => string;
@@ -207,8 +266,18 @@ declare global {
 
 export function convertNativeFilePathToUrl(filePath: string): string {
   if (!filePath) return '';
-  if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('content://')) {
+  if (
+    filePath.startsWith('http://') ||
+    filePath.startsWith('https://') ||
+    filePath.startsWith('content://') ||
+    filePath.startsWith('auramedia://') ||
+    filePath.startsWith('blob:') ||
+    filePath.startsWith('data:')
+  ) {
     return filePath;
+  }
+  if (typeof window !== 'undefined' && window.AuraWinNative?.isWindowsExe) {
+    return `auramedia://local/?p=${encodeURIComponent(filePath)}`;
   }
   if (window.Capacitor?.convertFileSrc) {
     return window.Capacitor.convertFileSrc(filePath);
@@ -242,6 +311,10 @@ export const NativeBridge = {
     return typeof window !== 'undefined' && !!window.AuraSubNative;
   },
 
+  isWindowsExe(): boolean {
+    return typeof window !== 'undefined' && !!window.AuraWinNative?.isWindowsExe;
+  },
+
   getPermissionStatus(): NativePermissionStatus {
     if (typeof window !== 'undefined' && window.AuraSubNative) {
       try {
@@ -257,14 +330,16 @@ export const NativeBridge = {
       } catch {}
     }
 
+    const isWin = typeof window !== 'undefined' && !!window.AuraWinNative?.isWindowsExe;
     const notifSupported = typeof window !== 'undefined' && 'Notification' in window;
-    const notifGranted = notifSupported && Notification.permission === 'granted';
+    const notifGranted = isWin ? true : notifSupported && Notification.permission === 'granted';
     return {
       isNativeApk: false,
+      isWindowsExe: isWin,
       notificationsGranted: notifGranted,
-      storageGranted: true, // Browser uses explicit File/Folder picker
+      storageGranted: true, // Browser uses explicit File/Folder picker; Windows EXE has full local dialog access
       bluetoothGranted: true,
-      notificationApiSupported: notifSupported,
+      notificationApiSupported: notifSupported || isWin,
     };
   },
 
@@ -358,6 +433,18 @@ export const NativeBridge = {
       } catch (e) {
         console.warn('Native notification failed:', e);
       }
+    }
+
+    if (window.AuraWinNative?.isWindowsExe) {
+      try {
+        window.AuraWinNative.updatePlaybackState({
+          title: title || 'AURA Hi RES Müzik Çalar',
+          artist: artist || 'Hi-Res Audio',
+          audioSpec: audioSpec || 'WASAPI · 32-Bit Float',
+          isPlaying,
+        });
+      } catch {}
+      return;
     }
 
     // Web Notification fallback when granted
@@ -463,12 +550,20 @@ export const NativeBridge = {
       }
     } catch {}
 
+    const isWinExe = typeof window !== 'undefined' && !!window.AuraWinNative?.isWindowsExe;
+    let winSys: Awaited<ReturnType<AuraWinNativeInterface['getSystemInfo']>> | null = null;
+    if (isWinExe && window.AuraWinNative?.getSystemInfo) {
+      try {
+        winSys = await window.AuraWinNative.getSystemInfo();
+      } catch {}
+    }
+
     if (outputDevices.length === 0) {
       outputDevices.push({
         id: 'default',
-        name: 'Dahili Web Audio Donanım Çıkışı',
-        type: 'Sistem Hoparlörü / Kulaklık',
-        sampleRates: [44100, ctxSampleRate || 48000],
+        name: isWinExe ? 'Windows WASAPI Varsayılan Çıkışı' : 'Dahili Web Audio Donanım Çıkışı',
+        type: isWinExe ? 'Windows WASAPI Ses Aygıtı' : 'Sistem Hoparlörü / Kulaklık',
+        sampleRates: [44100, ctxSampleRate || 48000, 96000, 192000],
         encodings: ['32-Bit Float DSP'],
         channels: [2],
         isActive: true,
@@ -482,9 +577,22 @@ export const NativeBridge = {
 
     return {
       isNativeApk: false,
-      deviceManufacturer: isAndroid ? 'Android Tarayıcı' : 'Web Platformu',
-      deviceModel: isAndroid ? 'Mobil Cihaz' : 'Masaüstü / Mobil',
-      osVersion: typeof navigator !== 'undefined' ? navigator.platform || 'Web' : 'Web',
+      isWindowsExe: isWinExe,
+      deviceManufacturer: isWinExe
+        ? 'Windows PC'
+        : isAndroid
+          ? 'Android Tarayıcı'
+          : 'Web Platformu',
+      deviceModel: isWinExe
+        ? `Masaüstü (.EXE · ${winSys?.arch || 'x64'})`
+        : isAndroid
+          ? 'Mobil Cihaz'
+          : 'Masaüstü / Mobil',
+      osVersion: isWinExe
+        ? `Windows ${winSys?.osRelease || '10/11'} · WASAPI`
+        : typeof navigator !== 'undefined'
+          ? navigator.platform || 'Web'
+          : 'Web',
       nativeSampleRateHz: sr,
       framesPerBuffer: Math.round((lat / 1000) * sr) || 256,
       estimatedLatencyMs: lat,
@@ -910,5 +1018,152 @@ export const NativeBridge = {
     } catch {
       return null;
     }
+  },
+
+  async saveDesktopLibraryJson(json: string): Promise<boolean> {
+    if (typeof window === 'undefined' || !window.AuraWinNative?.saveLibraryJson) {
+      return false;
+    }
+    try {
+      return !!(await window.AuraWinNative.saveLibraryJson(json));
+    } catch {
+      return false;
+    }
+  },
+
+  async loadDesktopLibraryJson(): Promise<string | null> {
+    if (typeof window === 'undefined' || !window.AuraWinNative?.loadLibraryJson) {
+      return null;
+    }
+    try {
+      const res = await window.AuraWinNative.loadLibraryJson();
+      return typeof res === 'string' && res.trim().length > 0 ? res : null;
+    } catch {
+      return null;
+    }
+  },
+
+  convertWindowsScanPayload(res: WindowsScanResult): {
+    canceled: boolean;
+    folderPaths: string[];
+    tracks: AudioTrack[];
+    matchedLyricsCount: number;
+  } {
+    const audioItems = Array.isArray(res?.audio) ? res.audio : [];
+    const lrcItems = Array.isArray(res?.lyrics) ? res.lyrics : [];
+
+    const lrcMap = new Map<string, WindowsScanLyricItem>();
+    for (const lrc of lrcItems) {
+      const key = lrc.key || normalizeSongKey(lrc.name);
+      if (key) lrcMap.set(key, lrc);
+    }
+
+    const tracks: AudioTrack[] = [];
+    let matchedLyricsCount = 0;
+
+    for (const item of audioItems) {
+      const fileName = item.path.split(/[\\/]/).pop() || item.title || 'Bilinmeyen Parça';
+      const format = detectFormatFromPathOrMime(item.path, item.mimeType || '');
+      const durationSec = item.durationMs > 0 ? Math.max(1, Math.round(item.durationMs / 1000)) : 0;
+      const bitrateKbps =
+        durationSec > 0 && item.sizeBytes > 0
+          ? Math.round((item.sizeBytes * 8) / durationSec / 1000)
+          : format === 'FLAC' || format === 'WAV' || format === 'ALAC'
+          ? 1050
+          : 320;
+      const bitsNum = item.bitsPerSample || (format === 'FLAC' || format === 'WAV' || format === 'ALAC' ? 24 : 16);
+      const bitDepth: BitDepth = bitsNum >= 32 ? '32' : bitsNum >= 24 ? '24' : '16';
+      const sampleRate =
+        item.sampleRate && item.sampleRate > 0
+          ? item.sampleRate
+          : format === 'FLAC' || format === 'WAV' || format === 'ALAC'
+          ? 96000
+          : 48000;
+
+      const fileKey = normalizeSongKey(fileName);
+      const titleKey = normalizeSongKey(item.title);
+      const artistTitleKey = normalizeSongKey(`${item.artist} ${item.title}`);
+
+      let matchedLrc = lrcMap.get(fileKey) || lrcMap.get(titleKey) || lrcMap.get(artistTitleKey);
+      if (!matchedLrc && titleKey.length >= 3) {
+        for (const [k, candidate] of lrcMap.entries()) {
+          if (k.includes(titleKey) || titleKey.includes(k)) {
+            matchedLrc = candidate;
+            break;
+          }
+        }
+      }
+
+      let lyricsText: string | undefined;
+      let syncedLyrics = undefined;
+      let lrcFileName: string | undefined;
+
+      if (matchedLrc?.text && matchedLrc.text.trim().length > 0) {
+        lyricsText = matchedLrc.text;
+        syncedLyrics = parseLrcLyrics(matchedLrc.text);
+        lrcFileName = matchedLrc.name;
+        matchedLyricsCount++;
+      }
+
+      tracks.push({
+        id: `win-${item.id}-${fileName}`,
+        title: item.title || fileName.replace(/\.[^/.]+$/, ''),
+        artist: item.artist && item.artist !== '<unknown>' ? item.artist : 'Bilinmeyen Sanatçı',
+        album: item.album && item.album !== '<unknown>' ? item.album : 'Bilgisayar Klasörü',
+        duration: durationSec || 180,
+        format,
+        sampleRate,
+        bitDepth,
+        bitrateKbps,
+        sourceType: 'file',
+        objectUrl: convertNativeFilePathToUrl(item.path),
+        nativePath: item.path,
+        coverUrl: undefined,
+        lyrics: lyricsText,
+        syncedLyrics,
+        lrcFileName,
+        hasSeparateLrc: !!lrcFileName,
+      });
+    }
+
+    return {
+      canceled: !!res?.canceled,
+      folderPaths: Array.isArray(res?.folderPaths) ? res.folderPaths : [],
+      tracks,
+      matchedLyricsCount,
+    };
+  },
+
+  async pickWindowsMusicFolder(includeSubfolders = true) {
+    if (typeof window === 'undefined' || !window.AuraWinNative?.pickMusicFolder) {
+      return { canceled: true, folderPaths: [] as string[], tracks: [] as AudioTrack[], matchedLyricsCount: 0 };
+    }
+    const raw = await window.AuraWinNative.pickMusicFolder(includeSubfolders);
+    return this.convertWindowsScanPayload(raw);
+  },
+
+  async scanWindowsDefaultMusic(includeSubfolders = true) {
+    if (typeof window === 'undefined' || !window.AuraWinNative?.scanDefaultMusic) {
+      return { canceled: false, folderPaths: [] as string[], tracks: [] as AudioTrack[], matchedLyricsCount: 0 };
+    }
+    const raw = await window.AuraWinNative.scanDefaultMusic(includeSubfolders);
+    return this.convertWindowsScanPayload(raw);
+  },
+
+  async scanWindowsSpecificFolders(folderPaths: string[], includeSubfolders = true) {
+    if (typeof window === 'undefined' || !window.AuraWinNative?.scanSpecificFolders) {
+      return { canceled: false, folderPaths: [] as string[], tracks: [] as AudioTrack[], matchedLyricsCount: 0 };
+    }
+    const raw = await window.AuraWinNative.scanSpecificFolders(folderPaths, includeSubfolders);
+    return this.convertWindowsScanPayload(raw);
+  },
+
+  async toggleWindowFullscreen(): Promise<boolean | null> {
+    if (typeof window !== 'undefined' && window.AuraWinNative?.toggleFullscreen) {
+      try {
+        return await window.AuraWinNative.toggleFullscreen();
+      } catch {}
+    }
+    return null;
   },
 };

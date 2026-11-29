@@ -91,6 +91,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
   const [browseState, setBrowseState] = useState<DirectoryBrowseResult | null>(null);
 
   const isNativeApk = NativeBridge.isNativeApk();
+  const isWindowsExe = NativeBridge.isWindowsExe();
 
   const folderInputRef = useRef<HTMLInputElement>(null);
   const multiFileInputRef = useRef<HTMLInputElement>(null);
@@ -227,8 +228,49 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     }
   };
 
-  // 0. Direct Android Internal Storage Full Scan (MediaStore Audio + .LRC Lyrics)
+  // 0. Direct Android Internal Storage OR Windows Music Scan
   const handleInternalStorageScan = async () => {
+    if (isWindowsExe) {
+      setIsScanning(true);
+      setScanComplete(false);
+      setScanError(null);
+      setFoundCount(0);
+      setMatchedLyricsCount(0);
+      setScanMessage(null);
+      setCurrentStatusText('Windows Müzik & İndirilenler klasörleri taranıyor...');
+
+      try {
+        let result = await NativeBridge.scanWindowsDefaultMusic(includeSubfolders);
+        if (!result.tracks.length) {
+          setCurrentStatusText('Varsayılan klasörlerde parça bulunamadı, Windows klasör seçici açılıyor...');
+          result = await NativeBridge.pickWindowsMusicFolder(includeSubfolders);
+        }
+        setIsScanning(false);
+        if (result.canceled) return;
+
+        setScanComplete(true);
+        setFoundCount(result.tracks.length);
+        setMatchedLyricsCount(result.matchedLyricsCount);
+
+        if (result.tracks.length > 0) {
+          onTracksAdded(result.tracks, {
+            replaceExisting: false,
+            selectedFolders: result.folderPaths,
+          });
+          setScanMessage(
+            `Bilgisayardan ${result.tracks.length} müzik ve ${result.matchedLyricsCount} adet .LRC şarkı sözü taranıp eklendi!`
+          );
+        } else {
+          setScanMessage('Seçilen Windows klasöründe desteklenen müzik dosyası bulunamadı.');
+        }
+      } catch (err) {
+        console.warn('Windows default scan failed:', err);
+        setIsScanning(false);
+        setScanError('Windows müzik klasörü taranırken hata oluştu.');
+      }
+      return;
+    }
+
     if (!NativeBridge.isNativeApk()) {
       await handleNativeDirScan();
       return;
@@ -274,8 +316,71 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     }
   };
 
-  // 1. Open Folder Picker: Native Folder Picker on APK OR Web File System Access API
+  const handleWindowsRescanFolders = async (targets: string[]) => {
+    setIsScanning(true);
+    setScanComplete(false);
+    setScanError(null);
+    setFoundCount(0);
+    setMatchedLyricsCount(0);
+    setScanMessage(null);
+    setCurrentStatusText('Windows seçili klasörler yeniden taranıyor...');
+
+    try {
+      const result = await NativeBridge.scanWindowsSpecificFolders(targets, includeSubfolders);
+      setIsScanning(false);
+      setScanComplete(true);
+      setFoundCount(result.tracks.length);
+      setMatchedLyricsCount(result.matchedLyricsCount);
+      if (result.tracks.length > 0) {
+        onTracksAdded(result.tracks, {
+          replaceExisting: replaceExistingOnFolderScan,
+          selectedFolders: targets,
+        });
+        setScanMessage(
+          `Seçili klasörlerden ${result.tracks.length} müzik ve ${result.matchedLyricsCount} adet .LRC söz yenilendi!`
+        );
+      } else {
+        setScanMessage('Seçili Windows klasöründe müzik dosyası bulunamadı.');
+      }
+    } catch {
+      setIsScanning(false);
+      setScanError('Windows klasörü yeniden taranırken hata oluştu.');
+    }
+  };
+
+  // 1. Open Folder Picker: Native Folder Picker on APK / Windows Explorer on EXE / Web File System Access API
   const handleOpenFolderSelection = async () => {
+    if (isWindowsExe) {
+      setIsScanning(true);
+      setScanComplete(false);
+      setScanError(null);
+      setCurrentStatusText('Windows klasör seçim penceresi açılıyor...');
+      try {
+        const result = await NativeBridge.pickWindowsMusicFolder(includeSubfolders);
+        setIsScanning(false);
+        if (result.canceled) return;
+        setScanComplete(true);
+        setFoundCount(result.tracks.length);
+        setMatchedLyricsCount(result.matchedLyricsCount);
+        if (result.tracks.length > 0) {
+          onTracksAdded(result.tracks, {
+            replaceExisting: replaceExistingOnFolderScan,
+            selectedFolders: result.folderPaths,
+          });
+          const folderLabel = result.folderPaths.map((p) => p.split(/[\\/]/).pop() || p).join(', ');
+          setScanMessage(
+            `"${folderLabel}" klasöründen ${result.tracks.length} müzik ve ${result.matchedLyricsCount} adet .LRC söz yüklendi!`
+          );
+        } else {
+          setScanMessage('Seçilen Windows klasöründe desteklenen müzik dosyası bulunamadı.');
+        }
+      } catch {
+        setIsScanning(false);
+        setScanError('Windows klasörü taranırken hata oluştu.');
+      }
+      return;
+    }
+
     if (isNativeApk) {
       setShowNativeFolderPicker(true);
       await loadNativeFolders();
@@ -333,7 +438,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
       await handleOpenFolderSelection();
       return;
     }
-    if (isNativeApk) {
+    if (isNativeApk || isWindowsExe) {
       await handleInternalStorageScan();
       return;
     }
@@ -864,15 +969,19 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                       {t.selectedFolderActiveLabel} ({selectedFolders.length})
                     </span>
                     <span className="text-[11px] font-mono text-neutral-300 truncate">
-                      {selectedFolders.map((p) => p.split('/').pop() || p).join(', ')}
+                      {selectedFolders.map((p) => p.split(/[\\/]/).pop() || p).join(', ')}
                     </span>
                   </div>
                 </div>
-                {isNativeApk && (
+                {(isNativeApk || isWindowsExe) && (
                   <button
                     type="button"
                     disabled={isScanning}
-                    onClick={() => handleScanPickedNativeFolders(selectedFolders)}
+                    onClick={() =>
+                      isWindowsExe
+                        ? handleWindowsRescanFolders(selectedFolders)
+                        : handleScanPickedNativeFolders(selectedFolders)
+                    }
                     className="px-3 py-1.5 rounded-xl bg-amber-400 text-neutral-950 font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     <RefreshCw className="w-3 h-3" />
@@ -924,6 +1033,8 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                       ? 'Sadece seçeceğiniz klasör taranır'
                       : isNativeApk
                       ? 'Telefonun tüm müzik ve .LRC dosyaları taranır'
+                      : isWindowsExe
+                      ? 'Windows Müzik ve İndirilenler klasörü taranır'
                       : 'Cihazdan çoklu müzik ve .LRC dosyası seçilir'}
                   </span>
                 </div>
@@ -979,9 +1090,13 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                     </span>
                     <span className="text-[10px] font-semibold opacity-75">
                       {selectiveFolderOnly
-                        ? t.pickFolderBtn
+                        ? isWindowsExe
+                          ? 'Windows Klasöründen Seç (.FLAC / .MP3 / .LRC)'
+                          : t.pickFolderBtn
                         : isNativeApk
                         ? 'Dahili Depolama (Tüm Müzikler + .LRC)'
+                        : isWindowsExe
+                        ? 'Windows Müzik Klasörlerini Tara (C:\\Users\\...\\Music)'
                         : 'Müzik & .LRC Dosyalarını Seç'}
                     </span>
                   </div>
