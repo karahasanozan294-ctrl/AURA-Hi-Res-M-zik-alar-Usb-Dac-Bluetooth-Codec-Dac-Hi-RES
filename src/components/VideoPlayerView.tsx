@@ -96,6 +96,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const subtitleInputRef = useRef<HTMLInputElement | null>(null);
   const hudTimerRef = useRef<number | null>(null);
+  const hudRevealedByTapRef = useRef(false);
+  const lastPointerTypeRef = useRef<string>('mouse');
   const videoAudioCtxRef = useRef<AudioContext | null>(null);
   const videoSourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const videoSourceElRef = useRef<HTMLVideoElement | null>(null);
@@ -874,16 +876,57 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handleTogglePlayPause]);
 
-  // Auto-hide HUD on pointer inactivity during fullscreen
-  const bumpHudVisibility = () => {
-    setShowControlsHud(true);
-    if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
-    if (isStageFullscreen && isPlaying) {
-      hudTimerRef.current = window.setTimeout(() => {
-        setShowControlsHud(false);
-      }, 2800);
+  // Auto-hide HUD overlays during video playback (both inline & fullscreen); reveal only on interaction
+  const clearHudTimer = useCallback(() => {
+    if (hudTimerRef.current) {
+      window.clearTimeout(hudTimerRef.current);
+      hudTimerRef.current = null;
     }
-  };
+  }, []);
+
+  const revealHudTemporarily = useCallback(
+    (playingOverride?: boolean) => {
+      setShowControlsHud(true);
+      clearHudTimer();
+      const currentlyPlaying = playingOverride ?? isPlaying;
+      if (currentlyPlaying) {
+        hudTimerRef.current = window.setTimeout(() => {
+          setShowControlsHud(false);
+        }, 2500);
+      }
+    },
+    [clearHudTimer, isPlaying]
+  );
+
+  useEffect(() => {
+    if (!activeVideo) {
+      clearHudTimer();
+      setShowControlsHud(true);
+      return;
+    }
+    if (isPlaying) {
+      revealHudTemporarily(true);
+    } else {
+      clearHudTimer();
+      setShowControlsHud(true);
+    }
+    return () => clearHudTimer();
+  }, [isPlaying, activeVideo?.id, isStageFullscreen, revealHudTemporarily, clearHudTimer]);
+
+  // Reveal HUD briefly if the user touches anywhere else in the app while a video is playing
+  useEffect(() => {
+    if (!activeVideo || !isPlaying) return;
+    const onAppTouch = (ev: PointerEvent) => {
+      if (stageRef.current && stageRef.current.contains(ev.target as Node)) return;
+      if (ev.pointerType !== 'mouse') {
+        revealHudTemporarily(true);
+      }
+    };
+    window.addEventListener('pointerdown', onAppTouch, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onAppTouch);
+    };
+  }, [activeVideo, isPlaying, revealHudTemporarily]);
 
   // Filter playlist
   const filteredVideos = useMemo(() => {
@@ -1073,10 +1116,32 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           <div
             ref={stageRef}
             data-oled-dark="true"
-            onMouseMove={bumpHudVisibility}
+            onPointerMove={(e) => {
+              if (e.pointerType === 'mouse') {
+                revealHudTemporarily();
+              }
+            }}
+            onPointerDownCapture={(e) => {
+              lastPointerTypeRef.current = e.pointerType || 'touch';
+              if (isPlaying && !showControlsHud) {
+                hudRevealedByTapRef.current = true;
+              }
+              revealHudTemporarily();
+            }}
             onClick={() => {
-              bumpHudVisibility();
-              if (activeVideo && !playbackError) handleTogglePlayPause();
+              if (!activeVideo || playbackError) return;
+              if (hudRevealedByTapRef.current) {
+                hudRevealedByTapRef.current = false;
+                revealHudTemporarily();
+                return;
+              }
+              if (lastPointerTypeRef.current === 'touch' && isPlaying && showControlsHud) {
+                clearHudTimer();
+                setShowControlsHud(false);
+                return;
+              }
+              revealHudTemporarily();
+              handleTogglePlayPause();
             }}
             onDragOver={(e) => {
               e.preventDefault();
@@ -1092,7 +1157,9 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             }}
             className={`relative w-full bg-black text-white rounded-2xl overflow-hidden border transition-colors shadow-2xl ${
               isStageFullscreen ? 'h-screen rounded-none border-none' : 'aspect-video min-h-[240px]'
-            } ${isDraggingOver ? 'border-amber-400 ring-2 ring-amber-400/50' : 'border-white/10'}`}
+            } ${isStageFullscreen && isPlaying && !showControlsHud ? 'cursor-none' : ''} ${
+              isDraggingOver ? 'border-amber-400 ring-2 ring-amber-400/50' : 'border-white/10'
+            }`}
           >
             {activeVideo ? (
               <>
@@ -1255,7 +1322,10 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                       max={Math.max(duration, 1)}
                       step={0.1}
                       value={Math.min(currentTime, Math.max(duration, 1))}
-                      onChange={(e) => handleSeek(Number(e.target.value))}
+                      onChange={(e) => {
+                        revealHudTemporarily();
+                        handleSeek(Number(e.target.value));
+                      }}
                       aria-label="Video zaman çubuğu"
                       className="flex-1 h-2 accent-amber-400 cursor-pointer"
                     />
