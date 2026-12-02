@@ -27,13 +27,7 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Restore Persistent APK Signing Keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: aura-android-debug-keystore-v1
-
-      - name: Ensure Consistent Signing Keystore (In-Place APK Update)
+      - name: Ensure Permanent Signing Keystore (In-Place APK Update)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -48,7 +42,24 @@ jobs:
             echo "AURA_KEY_ALIAS=${KEY_ALIAS:-androiddebugkey}" >> $GITHUB_ENV
             echo "AURA_KEY_PASS=${KEY_PASS:-android}" >> $GITHUB_ENV
             echo "Using persistent repository secret keystore."
-          elif [ ! -f ~/.android/debug.keystore ]; then
+          elif [ -f ".github/keystore/aura-debug.p12" ]; then
+            rm -f ~/.android/aura-signing.keystore ~/.android/debug.keystore
+            keytool -importkeystore \
+              -srckeystore .github/keystore/aura-debug.p12 \
+              -srcstoretype PKCS12 \
+              -srcstorepass android \
+              -destkeystore ~/.android/aura-signing.keystore \
+              -deststoretype PKCS12 \
+              -deststorepass android \
+              -noprompt
+            cp ~/.android/aura-signing.keystore ~/.android/debug.keystore
+            echo "AURA_KEYSTORE_PATH=$HOME/.android/aura-signing.keystore" >> $GITHUB_ENV
+            echo "AURA_KEYSTORE_PASS=android" >> $GITHUB_ENV
+            echo "AURA_KEY_ALIAS=androiddebugkey" >> $GITHUB_ENV
+            echo "AURA_KEY_PASS=android" >> $GITHUB_ENV
+            echo "Using permanent repository keystore (.github/keystore/aura-debug.p12) for in-place APK updates:"
+            keytool -list -v -keystore ~/.android/aura-signing.keystore -storepass android | grep -E "Alias name:|SHA256:" || true
+          else
             keytool -genkeypair -v \
               -keystore ~/.android/debug.keystore \
               -storepass android \
@@ -58,9 +69,12 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=AURA Hi RES, O=AURA Audio, C=TR"
-            echo "Generated persistent debug.keystore for seamless in-place APK updates."
-          else
-            echo "Restored existing persistent debug.keystore from cache (in-place APK update ready)."
+            cp ~/.android/debug.keystore ~/.android/aura-signing.keystore
+            echo "AURA_KEYSTORE_PATH=$HOME/.android/aura-signing.keystore" >> $GITHUB_ENV
+            echo "AURA_KEYSTORE_PASS=android" >> $GITHUB_ENV
+            echo "AURA_KEY_ALIAS=androiddebugkey" >> $GITHUB_ENV
+            echo "AURA_KEY_PASS=android" >> $GITHUB_ENV
+            echo "Generated fallback debug.keystore."
           fi
 
       - name: Install dependencies & build web bundle

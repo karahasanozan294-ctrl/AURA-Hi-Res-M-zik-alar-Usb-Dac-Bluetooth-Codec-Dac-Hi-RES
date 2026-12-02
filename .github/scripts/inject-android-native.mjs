@@ -600,45 +600,65 @@ fs.writeFileSync(path.join(cppDir, 'CMakeLists.txt'), cmakeListsTxt, 'utf8');
 fs.writeFileSync(path.join(cppDir, 'auranativeaudio.cpp'), auraNativeAudioCpp, 'utf8');
 console.log('Generated C++17 NDK audio engine (AAudio + OpenSL ES) at:', cppDir);
 
-const appGradlePath = path.join('android', 'app', 'build.gradle');
+const appGradleKtsPath = path.join('android', 'app', 'build.gradle.kts');
+const appGradlePath = fs.existsSync(path.join('android', 'app', 'build.gradle'))
+  ? path.join('android', 'app', 'build.gradle')
+  : appGradleKtsPath;
+const isGradleKts = appGradlePath.endsWith('.kts');
+
 if (fs.existsSync(appGradlePath)) {
   let gradle = fs.readFileSync(appGradlePath, 'utf8');
   let gradleDirty = false;
 
-  // Monotonically increment versionCode & versionName so Android PackageInstaller updates in-place over previous builds
+  // Monotonically increment versionCode across ALL builds & fresh repos so Android PackageInstaller never rejects updates as downgrades
   const runNum = Math.max(1, parseInt(process.env.GITHUB_RUN_NUMBER || '1', 10) || 1);
-  const appVersionCode = 100 + runNum;
+  const appVersionCode = Math.max(
+    100 + runNum,
+    200000 + Math.floor((Date.now() - 1700000000000) / 10000)
+  );
   const appVersionName = `1.0.${runNum}`;
-  if (/\bversionCode\s+\d+/.test(gradle)) {
-    gradle = gradle.replace(/\bversionCode\s+\d+/, `versionCode ${appVersionCode}`);
+  if (/\bversionCode\s*=?\s*\d+/.test(gradle)) {
+    gradle = gradle.replace(
+      /\bversionCode\s*=?\s*\d+/,
+      isGradleKts ? `versionCode = ${appVersionCode}` : `versionCode ${appVersionCode}`
+    );
     gradleDirty = true;
   }
-  if (/\bversionName\s+["'][^"']*["']/.test(gradle)) {
-    gradle = gradle.replace(/\bversionName\s+["'][^"']*["']/, `versionName "${appVersionName}"`);
+  if (/\bversionName\s*=?\s*["'][^"']*["']/.test(gradle)) {
+    gradle = gradle.replace(
+      /\bversionName\s*=?\s*["'][^"']*["']/,
+      isGradleKts ? `versionName = "${appVersionName}"` : `versionName "${appVersionName}"`
+    );
     gradleDirty = true;
   }
   console.log(`Configured Android versionCode=${appVersionCode}, versionName="${appVersionName}" for in-place APK updates.`);
 
-  // Optional custom persistent keystore from CI secrets (when absent, cached ~/.android/debug.keystore is used)
+  // Persistent signing keystore (from secret or repo .github/keystore/aura-debug.p12)
   const customKeystore = process.env.AURA_KEYSTORE_PATH;
   if (customKeystore && fs.existsSync(customKeystore) && !gradle.includes('auraPersistent')) {
-    const signingBlock = [
-      '    signingConfigs {',
-      '        auraPersistent {',
-      '            storeFile file(System.getenv("AURA_KEYSTORE_PATH"))',
-      '            storePassword(System.getenv("AURA_KEYSTORE_PASS") ?: "android")',
-      '            keyAlias(System.getenv("AURA_KEY_ALIAS") ?: "androiddebugkey")',
-      '            keyPassword(System.getenv("AURA_KEY_PASS") ?: "android")',
-      '        }',
-      '    }',
-    ].join('\n');
-    gradle = gradle.replace(/\bandroid\s*\{/, (m) => `${m}\n${signingBlock}`);
-    if (/\bbuildTypes\s*\{/.test(gradle)) {
-      gradle = gradle.replace(/\bbuildTypes\s*\{/, (m) => `${m}\n        debug {\n            signingConfig signingConfigs.auraPersistent\n        }`);
-      gradle = gradle.replace(/(\brelease\s*\{)/, '$1\n            signingConfig signingConfigs.auraPersistent');
+    if (!isGradleKts) {
+      const signingBlock = [
+        '    signingConfigs {',
+        '        auraPersistent {',
+        '            storeFile file(System.getenv("AURA_KEYSTORE_PATH"))',
+        '            storePassword(System.getenv("AURA_KEYSTORE_PASS") ?: "android")',
+        '            keyAlias(System.getenv("AURA_KEY_ALIAS") ?: "androiddebugkey")',
+        '            keyPassword(System.getenv("AURA_KEY_PASS") ?: "android")',
+        '        }',
+        '    }',
+      ].join('\n');
+      gradle = gradle.replace(/\bandroid\s*\{/, (m) => `${m}\n${signingBlock}`);
+      if (/\bbuildTypes\s*\{/.test(gradle)) {
+        if (/\bdebug\s*\{/.test(gradle)) {
+          gradle = gradle.replace(/(\bdebug\s*\{)/, '$1\n            signingConfig signingConfigs.auraPersistent');
+        } else {
+          gradle = gradle.replace(/\bbuildTypes\s*\{/, (m) => `${m}\n        debug {\n            signingConfig signingConfigs.auraPersistent\n        }`);
+        }
+        gradle = gradle.replace(/(\brelease\s*\{)/, '$1\n            signingConfig signingConfigs.auraPersistent');
+      }
+      gradleDirty = true;
+      console.log('Configured persistent signingConfig (auraPersistent) for debug & release in android/app/build.gradle.');
     }
-    gradleDirty = true;
-    console.log('Configured persistent custom signingConfig (auraPersistent) in android/app/build.gradle.');
   }
 
   if (!gradle.includes('CMakeLists.txt')) {

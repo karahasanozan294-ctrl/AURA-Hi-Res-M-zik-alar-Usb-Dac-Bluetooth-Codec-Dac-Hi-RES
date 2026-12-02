@@ -55,15 +55,20 @@ jobs:
 
           node -e "
             const fs = require('fs');
+            const runNum = Math.max(1, parseInt('${{ github.run_number }}', 10) || 1);
+            const hoursSince2026 = Math.max(1, Math.floor((Date.now() - 1767225600000) / 3600000));
+            const patchNum = (new Date().getUTCMinutes() * 100) + (runNum % 100);
+            const winVersion = '1.' + Math.min(65000, hoursSince2026) + '.' + Math.min(65535, patchNum);
             const pkg = {
               name: 'aura-hires-music-player',
               productName: 'AURA Hi RES Muzik Calar',
-              version: '1.0.${{ github.run_number }}',
+              version: winVersion,
               description: 'AURA Hi RES Muzik Calar - 64-Bit DSP & Subwoofer Ses Motoru',
               author: 'AURA Audio',
               main: 'electron/main.cjs',
               dependencies: {}
             };
+            console.log('Windows Setup Version:', winVersion);
             fs.writeFileSync('electron-stage/package.json', JSON.stringify(pkg, null, 2));
           "
 
