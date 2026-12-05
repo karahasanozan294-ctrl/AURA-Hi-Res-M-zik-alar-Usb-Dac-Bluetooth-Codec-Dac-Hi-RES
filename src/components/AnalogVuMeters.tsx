@@ -129,7 +129,7 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
           <text x="168" y="74" fontSize="8" fill="#ef4444" fontFamily="monospace">+3</text>
 
           {/* VU text */}
-          <text x="100" y="80" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#f59e0b" fontFamily="Syne, sans-serif">
+          <text x="100" y="80" textAnchor="middle" fontSize="10" fontWeight="bold" fill="var(--accent-color, #f59e0b)" fontFamily="Syne, sans-serif">
             VU METER
           </text>
 
@@ -142,7 +142,7 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
             y1="105"
             x2="100"
             y2="18"
-            stroke="#f59e0b"
+            stroke="var(--accent-color, #f59e0b)"
             strokeWidth="1.5"
             strokeLinecap="round"
             style={{

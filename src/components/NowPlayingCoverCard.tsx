@@ -23,7 +23,7 @@ import {
   ThumbsUp,
   Usb,
 } from 'lucide-react';
-import { AudioTrack, LyricLine } from '../types/audio';
+import { AudioTrack, DesignSkinId, LyricLine } from '../types/audio';
 import { extract24BitRgbFromImage, RgbColorInfo } from '../utils/rgbExtractor';
 import { RealAudioQualitySnapshot } from '../utils/audioQuality';
 import { AnalogVuMeters } from './AnalogVuMeters';
@@ -56,6 +56,8 @@ export interface NowPlayingCoverCardProps {
   dacBitDepth?: string;
   nativePcmBits?: number;
   realQuality?: RealAudioQualitySnapshot;
+  designSkin?: DesignSkinId;
+  coverAuraSync?: boolean;
 }
 
 export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
@@ -83,6 +85,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   dacBitDepth = '24',
   nativePcmBits,
   realQuality,
+  designSkin = 'obsidian_studio',
+  coverAuraSync = true,
 }) => {
   const { t } = useLanguage();
   const [viewMode, setViewMode] = useState<'cover' | 'lyrics' | 'analyzer'>('cover');
@@ -211,12 +215,16 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   return (
     <div className="relative w-full max-w-md lg:max-w-lg h-full mx-auto flex flex-col items-center justify-evenly px-3 sm:px-5 py-1 sm:py-3 text-white select-none">
       {/* Ambient Dynamic Color Aura Backdrop */}
-      <div
-        className="absolute inset-x-0 top-0 h-[360px] -z-10 pointer-events-none transition-all duration-1000 blur-3xl opacity-35"
-        style={{
-          background: `radial-gradient(circle at 50% 35%, ${rgbInfo.hex} 0%, transparent 72%)`,
-        }}
-      />
+      {coverAuraSync && designSkin !== 'pure_oled' && (
+        <div
+          className={`absolute inset-x-0 top-0 -z-10 pointer-events-none transition-all duration-1000 blur-3xl ${
+            designSkin === 'liquid_glass' ? 'h-[420px] opacity-50' : 'h-[360px] opacity-35'
+          }`}
+          style={{
+            background: `radial-gradient(circle at 50% 35%, ${rgbInfo.hex} 0%, transparent 72%)`,
+          }}
+        />
+      )}
 
       {/* ================================================================= */}
       {/* 1. PROPORTIONAL SQUARE ARTWORK / LYRICS / LIVE ANALYZER STAGE     */}
@@ -224,15 +232,35 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
       {/* ================================================================= */}
       <div className="w-full flex flex-col items-center justify-center relative shrink-0">
         {viewMode === 'cover' ? (
-          <div
-            data-album-overlay="true"
-            className="relative group w-[min(74vw,36dvh,310px)] lg:w-[min(330px,42dvh)] aspect-square mx-auto rounded-[26px] overflow-hidden border border-white/15 bg-black/80 shadow-2xl transition-all duration-500"
-            style={{
-              boxShadow: isPlaying
-                ? rgbInfo.ambientGlow
-                : '0 20px 50px rgba(0,0,0,0.45)',
-            }}
-          >
+          <div className="relative flex items-center justify-center">
+            {designSkin === 'vinyl_hi_fi' && (
+              <div
+                aria-hidden="true"
+                className={`hidden sm:flex items-center justify-center w-[min(64vw,32dvh,270px)] lg:w-[min(290px,38dvh)] aspect-square rounded-full bg-gradient-to-br from-neutral-900 via-neutral-950 to-black border border-amber-400/25 shadow-2xl absolute -right-12 lg:-right-14 z-0 transition-transform ${
+                  isPlaying ? 'animate-spin [animation-duration:10s]' : ''
+                }`}
+                style={{
+                  backgroundImage:
+                    'repeating-radial-gradient(circle at center, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px, transparent 2px, transparent 5px)',
+                }}
+              >
+                <div
+                  className="w-16 h-16 rounded-full flex items-center justify-center border-2 border-white/20 shadow-inner"
+                  style={{ backgroundColor: 'var(--accent-color, #f59e0b)' }}
+                >
+                  <div className="w-3.5 h-3.5 rounded-full bg-[#111113] border border-white/30" />
+                </div>
+              </div>
+            )}
+            <div
+              data-album-overlay="true"
+              className="aura-cover-frame relative z-10 group w-[min(74vw,36dvh,310px)] lg:w-[min(330px,42dvh)] aspect-square mx-auto overflow-hidden border border-white/15 bg-black/80 shadow-2xl transition-all duration-500"
+              style={{
+                boxShadow: isPlaying && coverAuraSync
+                  ? rgbInfo.ambientGlow
+                  : '0 20px 50px rgba(0,0,0,0.45)',
+              }}
+            >
             {hasRenderableCover ? (
               <img
                 src={currentTrack!.coverUrl}
@@ -394,6 +422,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 <span className="text-[9px] text-white/55">{rgbInfo.colorGamut}</span>
               </div>
             )}
+          </div>
           </div>
         ) : viewMode === 'lyrics' ? (
           /* Lyrics Flip View */

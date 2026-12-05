@@ -128,7 +128,36 @@ export interface PlaybackTransitionConfig {
 
 export type ColorMode = 'dark' | 'light';
 
-export type ThemeId = 'amber' | 'emerald' | 'cyan' | 'purple' | 'crimson' | 'oled';
+export type ThemeId =
+  | 'amber'
+  | 'emerald'
+  | 'cyan'
+  | 'purple'
+  | 'crimson'
+  | 'sapphire'
+  | 'rosegold'
+  | 'oled';
+
+export type DesignSkinId =
+  | 'obsidian_studio'
+  | 'liquid_glass'
+  | 'vinyl_hi_fi'
+  | 'pure_oled'
+  | 'cyber_prism';
+
+export interface AppDesignPreset {
+  id: DesignSkinId;
+  name: string;
+  subtitle: string;
+  badge: string;
+  recommendedTheme: ThemeId;
+  previewDarkBg: string;
+  previewDarkCard: string;
+  previewLightBg: string;
+  previewLightCard: string;
+  previewAccent: string;
+  cardRadiusClass: string;
+}
 
 export interface AppTheme {
   id: ThemeId;

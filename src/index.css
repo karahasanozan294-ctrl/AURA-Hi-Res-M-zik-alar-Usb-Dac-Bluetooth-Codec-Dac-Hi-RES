@@ -40,6 +40,9 @@
   }
 }
 
+/* ========================================================================= */
+/* CORE DARK & LIGHT TOKENS                                                  */
+/* ========================================================================= */
 :root,
 :root[data-color-mode="dark"] {
   --bg: #111113;
@@ -49,9 +52,21 @@
   --ink-faint: rgba(242, 239, 235, 0.1);
   --ink-muted: rgba(242, 239, 235, 0.55);
   --border-color: rgba(242, 239, 235, 0.12);
+
   --accent-color: #f59e0b;
+  --accent-light-text: #fbbf24;
+  --accent-soft: rgba(245, 158, 11, 0.14);
+  --accent-border: rgba(245, 158, 11, 0.36);
   --accent-glow: rgba(245, 158, 11, 0.4);
   --accent-hover: rgba(245, 158, 11, 0.7);
+  --accent-on: #111113;
+
+  --skin-chrome-bg: rgba(17, 17, 19, 0.94);
+  --skin-panel-bg: rgba(23, 23, 26, 0.92);
+  --skin-border: rgba(255, 255, 255, 0.11);
+  --skin-blur: 14px;
+  --skin-cover-radius: 26px;
+  --skin-backdrop-mesh: none;
   color-scheme: dark;
 }
 
@@ -63,7 +78,174 @@
   --ink-faint: rgba(17, 24, 39, 0.1);
   --ink-muted: rgba(17, 24, 39, 0.62);
   --border-color: rgba(17, 24, 39, 0.14);
+
+  --skin-chrome-bg: rgba(255, 255, 255, 0.9);
+  --skin-panel-bg: rgba(255, 255, 255, 0.94);
+  --skin-border: rgba(17, 24, 39, 0.12);
   color-scheme: light;
+}
+
+/* ========================================================================= */
+/* 5 DESIGN SKINS (APP ARCHITECTURE & MATERIAL PRESETS)                      */
+/* ========================================================================= */
+
+/* 1. Obsidian Studio (Default) */
+:root[data-design="obsidian_studio"][data-color-mode="dark"] {
+  --bg: #111113;
+  --skin-chrome-bg: rgba(17, 17, 19, 0.95);
+  --skin-panel-bg: rgba(23, 23, 26, 0.92);
+  --skin-border: rgba(255, 255, 255, 0.11);
+  --skin-cover-radius: 26px;
+}
+
+/* 2. Liquid Glass — Translucent Specular Frosted Glass */
+:root[data-design="liquid_glass"][data-color-mode="dark"] {
+  --bg: #0b101b;
+  --surface: rgba(22, 30, 48, 0.62);
+  --skin-chrome-bg: rgba(14, 20, 34, 0.68);
+  --skin-panel-bg: rgba(24, 34, 56, 0.58);
+  --skin-border: rgba(255, 255, 255, 0.18);
+  --skin-blur: 24px;
+  --skin-cover-radius: 32px;
+  --skin-backdrop-mesh:
+    radial-gradient(circle at 18% 15%, var(--accent-soft) 0%, transparent 48%),
+    radial-gradient(circle at 82% 80%, rgba(56, 189, 248, 0.12) 0%, transparent 52%);
+}
+:root[data-design="liquid_glass"][data-color-mode="light"] {
+  --bg: #eaf0f8;
+  --surface: rgba(255, 255, 255, 0.72);
+  --skin-chrome-bg: rgba(246, 249, 255, 0.76);
+  --skin-panel-bg: rgba(255, 255, 255, 0.72);
+  --skin-border: rgba(15, 23, 42, 0.12);
+  --skin-blur: 24px;
+  --skin-cover-radius: 32px;
+  --skin-backdrop-mesh:
+    radial-gradient(circle at 20% 18%, var(--accent-soft) 0%, transparent 50%),
+    radial-gradient(circle at 80% 82%, rgba(59, 130, 246, 0.11) 0%, transparent 52%);
+}
+
+/* 3. Vinyl & Analog Hi-Fi — Warm Smoked Walnut & Turntable */
+:root[data-design="vinyl_hi_fi"][data-color-mode="dark"] {
+  --bg: #15120f;
+  --surface: #1e1915;
+  --skin-chrome-bg: rgba(21, 18, 15, 0.94);
+  --skin-panel-bg: rgba(31, 26, 22, 0.9);
+  --skin-border: rgba(245, 210, 150, 0.16);
+  --skin-blur: 14px;
+  --skin-cover-radius: 20px;
+  --skin-backdrop-mesh:
+    radial-gradient(circle at 50% 24%, rgba(217, 119, 6, 0.11) 0%, transparent 55%);
+}
+:root[data-design="vinyl_hi_fi"][data-color-mode="light"] {
+  --bg: #f6f2ea;
+  --surface: #fffdf8;
+  --skin-chrome-bg: rgba(246, 242, 234, 0.92);
+  --skin-panel-bg: rgba(255, 253, 248, 0.94);
+  --skin-border: rgba(120, 83, 42, 0.18);
+  --skin-cover-radius: 20px;
+  --skin-backdrop-mesh:
+    radial-gradient(circle at 50% 20%, rgba(217, 119, 6, 0.08) 0%, transparent 55%);
+}
+
+/* 4. Pure OLED Minimal — True Black & Crisp Gallery White */
+:root[data-design="pure_oled"][data-color-mode="dark"] {
+  --bg: #000000;
+  --surface: #070708;
+  --skin-chrome-bg: rgba(0, 0, 0, 0.96);
+  --skin-panel-bg: #060607;
+  --skin-border: rgba(255, 255, 255, 0.1);
+  --skin-blur: 8px;
+  --skin-cover-radius: 16px;
+}
+:root[data-design="pure_oled"][data-color-mode="light"] {
+  --bg: #ffffff;
+  --surface: #f8fafc;
+  --skin-chrome-bg: rgba(255, 255, 255, 0.96);
+  --skin-panel-bg: #ffffff;
+  --skin-border: rgba(15, 23, 42, 0.12);
+  --skin-cover-radius: 16px;
+}
+
+/* 5. Cyber Prism — Deep Sapphire Carbon Architecture */
+:root[data-design="cyber_prism"][data-color-mode="dark"] {
+  --bg: #090d16;
+  --surface: #0f1626;
+  --skin-chrome-bg: rgba(9, 13, 22, 0.92);
+  --skin-panel-bg: rgba(15, 22, 38, 0.88);
+  --skin-border: rgba(148, 163, 184, 0.18);
+  --skin-blur: 18px;
+  --skin-cover-radius: 18px;
+  --skin-backdrop-mesh:
+    radial-gradient(circle at 80% 12%, var(--accent-soft) 0%, transparent 45%),
+    radial-gradient(circle at 12% 85%, rgba(99, 102, 241, 0.12) 0%, transparent 45%);
+}
+:root[data-design="cyber_prism"][data-color-mode="light"] {
+  --bg: #edf2fb;
+  --surface: #ffffff;
+  --skin-chrome-bg: rgba(237, 242, 251, 0.92);
+  --skin-panel-bg: rgba(255, 255, 255, 0.92);
+  --skin-border: rgba(30, 58, 138, 0.14);
+  --skin-cover-radius: 18px;
+  --skin-backdrop-mesh:
+    radial-gradient(circle at 80% 12%, var(--accent-soft) 0%, transparent 45%);
+}
+
+/* Shell & Chrome Skin Bindings */
+.aura-shell {
+  background-color: var(--bg);
+  background-image:
+    var(--skin-backdrop-mesh, none),
+    radial-gradient(rgba(242, 239, 235, 0.075) 1px, transparent 1px);
+  background-size: 100% 100%, 16px 16px;
+}
+
+:root[data-color-mode="light"] .aura-shell {
+  background-image:
+    var(--skin-backdrop-mesh, none),
+    radial-gradient(rgba(17, 24, 39, 0.09) 1px, transparent 1px);
+}
+
+:root[data-design="pure_oled"] .aura-shell {
+  background-image: none;
+}
+
+:root[data-design="liquid_glass"] .aura-shell {
+  background-image: var(--skin-backdrop-mesh, none);
+}
+
+:root[data-design="cyber_prism"] .aura-shell {
+  background-image:
+    var(--skin-backdrop-mesh, none),
+    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
+}
+
+.aura-chrome {
+  background-color: var(--skin-chrome-bg);
+  border-color: var(--skin-border);
+  backdrop-filter: blur(var(--skin-blur, 14px));
+  -webkit-backdrop-filter: blur(var(--skin-blur, 14px));
+}
+
+.aura-panel {
+  background-color: var(--skin-panel-bg);
+  border-color: var(--skin-border);
+  backdrop-filter: blur(var(--skin-blur, 14px));
+  -webkit-backdrop-filter: blur(var(--skin-blur, 14px));
+}
+
+.aura-cover-frame {
+  border-radius: var(--skin-cover-radius, 26px);
+  border-color: var(--skin-border);
+}
+
+:root[data-design="liquid_glass"] .aura-cover-frame {
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+:root[data-design="cyber_prism"] .aura-cover-frame {
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--accent-border);
 }
 
 .dot-grid {
@@ -76,19 +258,19 @@
 }
 
 .industrial-card {
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid rgba(242, 239, 235, 0.1);
-  backdrop-filter: blur(8px);
+  background: var(--skin-panel-bg, rgba(255, 255, 255, 0.025));
+  border: 1px solid var(--skin-border, rgba(242, 239, 235, 0.1));
+  backdrop-filter: blur(var(--skin-blur, 8px));
 }
 
 :root[data-color-mode="light"] .industrial-card {
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(17, 24, 39, 0.12);
+  background: var(--skin-panel-bg, rgba(255, 255, 255, 0.92));
+  border: 1px solid var(--skin-border, rgba(17, 24, 39, 0.12));
   box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
 }
 
 .industrial-card-accent {
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--skin-panel-bg, rgba(255, 255, 255, 0.03));
   border: 1.5px solid var(--accent-color, #f59e0b);
 }
 
@@ -141,40 +323,154 @@
   background: rgba(17, 24, 39, 0.07);
 }
 
+/* ========================================================================= */
+/* 8 CURATED ACCENT PALETTES (FULL APP VARIABLE MAPPING)                     */
+/* ========================================================================= */
 [data-theme="amber"] {
   --accent-color: #f59e0b;
+  --accent-light-text: #fbbf24;
+  --accent-soft: rgba(245, 158, 11, 0.14);
+  --accent-border: rgba(245, 158, 11, 0.38);
   --accent-glow: rgba(245, 158, 11, 0.4);
   --accent-hover: rgba(245, 158, 11, 0.7);
+  --accent-on: #111113;
 }
 [data-theme="cyan"] {
   --accent-color: #06b6d4;
+  --accent-light-text: #22d3ee;
+  --accent-soft: rgba(6, 182, 212, 0.14);
+  --accent-border: rgba(6, 182, 212, 0.38);
   --accent-glow: rgba(6, 182, 212, 0.4);
   --accent-hover: rgba(6, 182, 212, 0.7);
+  --accent-on: #042f2e;
 }
 [data-theme="emerald"] {
   --accent-color: #10b981;
+  --accent-light-text: #34d399;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-border: rgba(16, 185, 129, 0.38);
   --accent-glow: rgba(16, 185, 129, 0.4);
   --accent-hover: rgba(16, 185, 129, 0.7);
+  --accent-on: #022c22;
+}
+[data-theme="sapphire"] {
+  --accent-color: #3b82f6;
+  --accent-light-text: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.15);
+  --accent-border: rgba(59, 130, 246, 0.4);
+  --accent-glow: rgba(59, 130, 246, 0.42);
+  --accent-hover: rgba(59, 130, 246, 0.72);
+  --accent-on: #ffffff;
 }
 [data-theme="purple"] {
   --accent-color: #a855f7;
+  --accent-light-text: #c084fc;
+  --accent-soft: rgba(168, 85, 247, 0.14);
+  --accent-border: rgba(168, 85, 247, 0.38);
   --accent-glow: rgba(168, 85, 247, 0.4);
   --accent-hover: rgba(168, 85, 247, 0.7);
+  --accent-on: #ffffff;
+}
+[data-theme="rosegold"] {
+  --accent-color: #f472b6;
+  --accent-light-text: #f9a8d4;
+  --accent-soft: rgba(244, 114, 182, 0.14);
+  --accent-border: rgba(244, 114, 182, 0.38);
+  --accent-glow: rgba(244, 114, 182, 0.4);
+  --accent-hover: rgba(244, 114, 182, 0.7);
+  --accent-on: #1f0a14;
 }
 [data-theme="crimson"] {
   --accent-color: #ef4444;
+  --accent-light-text: #f87171;
+  --accent-soft: rgba(239, 68, 68, 0.14);
+  --accent-border: rgba(239, 68, 68, 0.38);
   --accent-glow: rgba(239, 68, 68, 0.4);
   --accent-hover: rgba(239, 68, 68, 0.7);
+  --accent-on: #ffffff;
 }
 [data-theme="oled"] {
-  --accent-color: #ffffff;
-  --accent-glow: rgba(255, 255, 255, 0.4);
-  --accent-hover: rgba(255, 255, 255, 0.7);
+  --accent-color: #f4f4f5;
+  --accent-light-text: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.12);
+  --accent-border: rgba(255, 255, 255, 0.34);
+  --accent-glow: rgba(255, 255, 255, 0.35);
+  --accent-hover: rgba(255, 255, 255, 0.65);
+  --accent-on: #09090b;
+}
+
+/* Light mode AA/AAA accessible accent tuning */
+:root[data-color-mode="light"][data-theme="amber"] {
+  --accent-light-text: #b45309;
+}
+:root[data-color-mode="light"][data-theme="cyan"] {
+  --accent-light-text: #0e7490;
+}
+:root[data-color-mode="light"][data-theme="emerald"] {
+  --accent-light-text: #047857;
+}
+:root[data-color-mode="light"][data-theme="sapphire"] {
+  --accent-light-text: #1d4ed8;
+}
+:root[data-color-mode="light"][data-theme="purple"] {
+  --accent-light-text: #7e22ce;
+}
+:root[data-color-mode="light"][data-theme="rosegold"] {
+  --accent-light-text: #be185d;
+}
+:root[data-color-mode="light"][data-theme="crimson"] {
+  --accent-light-text: #dc2626;
 }
 :root[data-color-mode="light"][data-theme="oled"] {
   --accent-color: #18181b;
+  --accent-light-text: #18181b;
+  --accent-soft: rgba(24, 24, 27, 0.08);
+  --accent-border: rgba(24, 24, 27, 0.25);
   --accent-glow: rgba(24, 24, 27, 0.25);
   --accent-hover: rgba(24, 24, 27, 0.5);
+  --accent-on: #ffffff;
+}
+
+/* Global accent synchronization across amber utility tokens when theme changes */
+:root[data-theme]:not([data-theme="amber"]) .text-amber-400,
+:root[data-theme]:not([data-theme="amber"]) .text-amber-300,
+:root[data-theme]:not([data-theme="amber"]) .text-amber-400\/90,
+:root[data-theme]:not([data-theme="amber"]) .hover\:text-amber-400:hover,
+:root[data-theme]:not([data-theme="amber"]) .hover\:text-amber-300:hover {
+  color: var(--accent-light-text);
+}
+
+:root[data-theme]:not([data-theme="amber"]) .bg-amber-400,
+:root[data-theme]:not([data-theme="amber"]) .bg-amber-500 {
+  background-color: var(--accent-color);
+  color: var(--accent-on);
+}
+
+:root[data-theme]:not([data-theme="amber"]) .bg-amber-400\/10,
+:root[data-theme]:not([data-theme="amber"]) .bg-amber-400\/15,
+:root[data-theme]:not([data-theme="amber"]) .bg-amber-400\/20,
+:root[data-theme]:not([data-theme="amber"]) .bg-amber-500\/10,
+:root[data-theme]:not([data-theme="amber"]) .bg-amber-500\/15,
+:root[data-theme]:not([data-theme="amber"]) .bg-amber-500\/20,
+:root[data-theme]:not([data-theme="amber"]) .hover\:bg-amber-400\/20:hover,
+:root[data-theme]:not([data-theme="amber"]) .hover\:bg-amber-500\/20:hover {
+  background-color: var(--accent-soft);
+}
+
+:root[data-theme]:not([data-theme="amber"]) .border-amber-400,
+:root[data-theme]:not([data-theme="amber"]) .border-amber-400\/30,
+:root[data-theme]:not([data-theme="amber"]) .border-amber-400\/40,
+:root[data-theme]:not([data-theme="amber"]) .border-amber-400\/50,
+:root[data-theme]:not([data-theme="amber"]) .border-amber-500\/20,
+:root[data-theme]:not([data-theme="amber"]) .border-amber-500\/30,
+:root[data-theme]:not([data-theme="amber"]) .border-amber-500\/40,
+:root[data-theme]:not([data-theme="amber"]) .hover\:border-amber-400\/40:hover,
+:root[data-theme]:not([data-theme="amber"]) .focus\:border-amber-400\/60:focus {
+  border-color: var(--accent-border);
+}
+
+:root[data-theme]:not([data-theme="amber"]) .ring-amber-400\/40 {
+  --tw-ring-color: var(--accent-border);
 }
 
 /* Custom Audiophile Hardware Range Sliders */
@@ -240,6 +536,10 @@ input[type="range"].vertical-slider::-webkit-slider-thumb {
   background-color: #ffffff;
   box-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
 }
+:root[data-theme]:not([data-theme="amber"]):not([data-theme="oled"]) .waveform-bar-played {
+  background-color: var(--accent-light-text);
+  box-shadow: 0 0 8px var(--accent-glow);
+}
 .waveform-bar-unplayed {
   background-color: rgba(255, 255, 255, 0.25);
 }
@@ -250,6 +550,10 @@ input[type="range"].vertical-slider::-webkit-slider-thumb {
 :root[data-color-mode="light"] .waveform-bar-played {
   background-color: #18181b;
   box-shadow: 0 0 6px rgba(24, 24, 27, 0.25);
+}
+:root[data-color-mode="light"][data-theme]:not([data-theme="amber"]):not([data-theme="oled"]) .waveform-bar-played {
+  background-color: var(--accent-light-text);
+  box-shadow: 0 0 6px var(--accent-glow);
 }
 :root[data-color-mode="light"] .waveform-bar-unplayed {
   background-color: rgba(17, 24, 39, 0.18);
@@ -287,32 +591,32 @@ input[type="range"].vertical-slider::-webkit-slider-thumb {
 /* ========================================================================= */
 /* LIGHT MODE SEMANTIC SURFACE, TEXT, BORDER & GRADIENT ENGINE               */
 /* Preserves [data-oled-dark="true"] (sleep/hardware black screens) and      */
-/* [data-album-overlay="true"] (frosted pills over album art & instrument UI)*/
+/* [data-album-overlay="true"] (frosted overlays over album art & instrument UI)*/
 /* ========================================================================= */
 :root[data-color-mode="light"] .bg-\[\#111113\]:not([data-oled-dark="true"]):not([data-oled-dark="true"] *),
 :root[data-color-mode="light"] .bg-\[\#0e0e10\]:not([data-oled-dark="true"]):not([data-oled-dark="true"] *) {
-  background-color: #f3f4f6;
+  background-color: var(--bg, #f3f4f6);
 }
 :root[data-color-mode="light"] .bg-\[\#111113\]\/95 {
-  background-color: rgba(255, 255, 255, 0.92);
+  background-color: var(--skin-chrome-bg, rgba(255, 255, 255, 0.92));
 }
 :root[data-color-mode="light"] .bg-\[\#111113\]\/98 {
   background-color: rgba(255, 255, 255, 0.97);
 }
 :root[data-color-mode="light"] .bg-\[\#17171a\]:not([data-oled-dark="true"]):not([data-oled-dark="true"] *):not([data-album-overlay="true"]):not([data-album-overlay="true"] *),
 :root[data-color-mode="light"] .bg-neutral-900:not([data-oled-dark="true"]):not([data-oled-dark="true"] *):not([data-album-overlay="true"]):not([data-album-overlay="true"] *) {
-  background-color: #ffffff;
+  background-color: var(--surface, #ffffff);
 }
 :root[data-color-mode="light"] .bg-\[\#17171a\]\/95:not([data-oled-dark="true"]):not([data-album-overlay="true"]),
 :root[data-color-mode="light"] .bg-\[\#17171a\]\/90:not([data-oled-dark="true"]):not([data-album-overlay="true"]) {
-  background-color: rgba(255, 255, 255, 0.94);
+  background-color: var(--skin-panel-bg, rgba(255, 255, 255, 0.94));
 }
 :root[data-color-mode="light"] .bg-neutral-900\/90,
 :root[data-color-mode="light"] .bg-neutral-900\/80,
 :root[data-color-mode="light"] .bg-neutral-900\/70,
 :root[data-color-mode="light"] .bg-neutral-900\/60,
 :root[data-color-mode="light"] .bg-neutral-900\/40 {
-  background-color: rgba(255, 255, 255, 0.92);
+  background-color: var(--skin-panel-bg, rgba(255, 255, 255, 0.92));
 }
 :root[data-color-mode="light"] .bg-neutral-950:not([data-oled-dark="true"]):not([data-oled-dark="true"] *):not([data-album-overlay="true"]):not([data-album-overlay="true"] *) {
   background-color: #eef0f4;
@@ -345,6 +649,7 @@ input[type="range"].vertical-slider::-webkit-slider-thumb {
   background-color: rgba(255, 255, 255, 0.94);
 }
 :root[data-color-mode="light"] .bg-black\/75:not([data-oled-dark="true"]):not([data-album-overlay="true"]):not([data-album-overlay="true"] *),
+:root[data-color-mode="light"] .bg-black\/65:not([data-oled-dark="true"]):not([data-album-overlay="true"]):not([data-album-overlay="true"] *),
 :root[data-color-mode="light"] .bg-black\/60:not([data-oled-dark="true"]):not([data-album-overlay="true"]):not([data-album-overlay="true"] *),
 :root[data-color-mode="light"] .bg-black\/50:not([data-oled-dark="true"]):not([data-album-overlay="true"]):not([data-album-overlay="true"] *),
 :root[data-color-mode="light"] .bg-black\/40:not([data-oled-dark="true"]):not([data-album-overlay="true"]):not([data-album-overlay="true"] *) {
@@ -360,13 +665,29 @@ input[type="range"].vertical-slider::-webkit-slider-thumb {
   background-color: rgba(17, 24, 39, 0.08);
 }
 
-/* Primary Master Play Button in Light Mode */
+/* Primary Master Play Button */
+[data-play-btn="true"] {
+  background-color: #ffffff;
+  color: #111113;
+}
+:root[data-theme]:not([data-theme="amber"]):not([data-theme="oled"]) [data-play-btn="true"] {
+  background-color: var(--accent-color);
+  color: var(--accent-on);
+  box-shadow: 0 12px 34px var(--accent-glow);
+}
 :root[data-color-mode="light"] [data-play-btn="true"] {
   background-color: #18181b;
   color: #ffffff;
 }
 :root[data-color-mode="light"] [data-play-btn="true"] svg {
   color: #ffffff;
+}
+:root[data-color-mode="light"][data-theme]:not([data-theme="amber"]):not([data-theme="oled"]) [data-play-btn="true"] {
+  background-color: var(--accent-color);
+  color: var(--accent-on);
+}
+:root[data-color-mode="light"][data-theme]:not([data-theme="amber"]):not([data-theme="oled"]) [data-play-btn="true"] svg {
+  color: var(--accent-on);
 }
 
 /* Gradient Stops in Light Mode */
@@ -427,8 +748,8 @@ input[type="range"].vertical-slider::-webkit-slider-thumb {
 }
 
 /* Deepen bright pastel accents in Light Mode for AA/AAA legibility on white */
-:root[data-color-mode="light"] .text-amber-400:not([data-oled-dark="true"]):not([data-album-overlay="true"]):not([data-album-overlay="true"] *),
-:root[data-color-mode="light"] .text-amber-300:not([data-oled-dark="true"]):not([data-album-overlay="true"]):not([data-album-overlay="true"] *) {
+:root[data-color-mode="light"][data-theme="amber"] .text-amber-400:not([data-oled-dark="true"]):not([data-album-overlay="true"]):not([data-album-overlay="true"] *),
+:root[data-color-mode="light"][data-theme="amber"] .text-amber-300:not([data-oled-dark="true"]):not([data-album-overlay="true"]):not([data-album-overlay="true"] *) {
   color: #b45309;
 }
 :root[data-color-mode="light"] .text-emerald-400:not([data-oled-dark="true"]):not([data-album-overlay="true"]):not([data-album-overlay="true"] *),
@@ -489,6 +810,7 @@ input[type="range"].vertical-slider::-webkit-slider-thumb {
   background-color: rgba(17, 24, 39, 0.1);
 }
 :root[data-color-mode="light"] .hover\:bg-black\/95:hover:not([data-album-overlay="true"] *),
+:root[data-color-mode="light"] .hover\:bg-black\/85:hover:not([data-album-overlay="true"] *),
 :root[data-color-mode="light"] .hover\:bg-black\/80:hover:not([data-album-overlay="true"] *) {
   background-color: rgba(17, 24, 39, 0.12);
 }
@@ -498,3 +820,8 @@ input[type="range"].vertical-slider::-webkit-slider-thumb {
   color: #111827;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin {
+    animation: none !important;
+  }
+}

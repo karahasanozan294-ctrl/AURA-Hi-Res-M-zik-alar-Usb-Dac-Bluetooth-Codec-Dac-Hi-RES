@@ -44,13 +44,13 @@ import {
 import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES } from '../i18n/translations';
 import {
-  AppTheme,
   AudioOutputDriver,
   AudioTrack,
   BluetoothCodec,
   BluetoothCodecConfig,
   ColorMode,
   DacConfig,
+  DesignSkinId,
   EqualizerBand,
   Pipeline64Mode,
   PlaybackTransitionConfig,
@@ -62,6 +62,7 @@ import {
   ThemeId,
   UsbDacDevice,
 } from '../types/audio';
+import { APP_DESIGN_PRESETS, APP_THEMES } from '../utils/appDesigns';
 import { audioEngine, EQ_PRESETS } from '../audio/audioEngine';
 import {
   AudioHardwareInfo,
@@ -70,68 +71,7 @@ import {
 } from '../utils/nativeBridge';
 import { MusicDatabase } from '../utils/musicDatabase';
 
-export const APP_THEMES: AppTheme[] = [
-  {
-    id: 'amber',
-    name: 'Altın Kehribar (Klasik Odyofil)',
-    primaryColor: '#f59e0b',
-    primaryClass: 'text-amber-400',
-    bgClass: 'bg-amber-400',
-    borderClass: 'border-amber-500/40',
-    glowClass: 'shadow-amber-500/20',
-    accentHex: '#f59e0b',
-  },
-  {
-    id: 'cyan',
-    name: 'Siber Cyan (Hi-Res Master)',
-    primaryColor: '#06b6d4',
-    primaryClass: 'text-cyan-400',
-    bgClass: 'bg-cyan-400',
-    borderClass: 'border-cyan-500/40',
-    glowClass: 'shadow-cyan-500/20',
-    accentHex: '#06b6d4',
-  },
-  {
-    id: 'emerald',
-    name: 'Zümrüt Yeşil (Analog Tube)',
-    primaryColor: '#10b981',
-    primaryClass: 'text-emerald-400',
-    bgClass: 'bg-emerald-400',
-    borderClass: 'border-emerald-500/40',
-    glowClass: 'shadow-emerald-500/20',
-    accentHex: '#10b981',
-  },
-  {
-    id: 'purple',
-    name: 'Derin Mor (Sismik Bas)',
-    primaryColor: '#a855f7',
-    primaryClass: 'text-purple-400',
-    bgClass: 'bg-purple-400',
-    borderClass: 'border-purple-500/40',
-    glowClass: 'shadow-purple-500/20',
-    accentHex: '#a855f7',
-  },
-  {
-    id: 'crimson',
-    name: 'Kızıl Kor (Ultra Dinamik)',
-    primaryColor: '#ef4444',
-    primaryClass: 'text-red-400',
-    bgClass: 'bg-red-400',
-    borderClass: 'border-red-500/40',
-    glowClass: 'shadow-red-500/20',
-    accentHex: '#ef4444',
-  },
-  {
-    id: 'oled',
-    name: 'Saf Titanyum (Monokrom)',
-    primaryColor: '#e5e5e5',
-    primaryClass: 'text-neutral-100',
-    bgClass: 'bg-neutral-100',
-    borderClass: 'border-neutral-500/40',
-    glowClass: 'shadow-neutral-500/20',
-    accentHex: '#e5e5e5',
-  },
-];
+export { APP_THEMES };
 
 export type SettingsTabId =
   | 'subwoofer'
@@ -151,6 +91,10 @@ interface SettingsModalProps {
   onChangeColorMode: (mode: ColorMode) => void;
   currentTheme: ThemeId;
   onSelectTheme: (themeId: ThemeId) => void;
+  designSkin?: DesignSkinId;
+  onSelectDesignSkin?: (skinId: DesignSkinId, applyRecommendedTheme?: boolean) => void;
+  coverAuraSync?: boolean;
+  onToggleCoverAuraSync?: (enabled: boolean) => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   subConfig: SubwooferConfig;
@@ -194,6 +138,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onChangeColorMode,
   currentTheme,
   onSelectTheme,
+  designSkin = 'obsidian_studio',
+  onSelectDesignSkin,
+  coverAuraSync = true,
+  onToggleCoverAuraSync,
   isFullscreen,
   onToggleFullscreen,
   subConfig,
@@ -2749,6 +2697,93 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   })}
                 </div>
               </div>
+
+              {/* Uygulama Tasarımı Stili (5 Özel Görünüm Paketi) */}
+              {onSelectDesignSkin && (
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                      Uygulama Tasarım Stili (Arayüz Kalitesi)
+                    </span>
+                    <span className="text-xs font-mono text-amber-400 font-semibold">
+                      {APP_DESIGN_PRESETS.find((d) => d.id === designSkin)?.name || 'Obsidian Stüdyo'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {APP_DESIGN_PRESETS.map((preset) => {
+                      const isSelected = designSkin === preset.id;
+                      const previewBg = colorMode === 'dark' ? preset.previewDarkBg : preset.previewLightBg;
+                      const previewCard = colorMode === 'dark' ? preset.previewDarkCard : preset.previewLightCard;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => onSelectDesignSkin(preset.id, true)}
+                          className={`p-3 rounded-2xl border text-left transition-all flex items-center gap-3 cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#17171a] border-amber-400 ring-1 ring-amber-400/40 shadow-lg'
+                              : 'bg-neutral-950 border-neutral-800 hover:border-neutral-700'
+                          }`}
+                        >
+                          <div
+                            className="w-12 h-14 rounded-xl border border-white/15 p-1 flex flex-col justify-between shrink-0 relative overflow-hidden"
+                            style={{ background: previewBg }}
+                          >
+                            <div
+                              className="w-6 h-6 mx-auto my-auto rounded-md border border-white/15 flex items-center justify-center"
+                              style={{ background: previewCard }}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full"
+                                style={{ backgroundColor: preset.previewAccent }}
+                              />
+                            </div>
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-xs font-bold text-neutral-100 truncate">
+                                {preset.name}
+                              </span>
+                              {isSelected && (
+                                <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
+                              )}
+                            </div>
+                            <p className="text-[10px] text-neutral-400 line-clamp-2 mt-0.5">
+                              {preset.subtitle}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {onToggleCoverAuraSync && (
+                    <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-neutral-950 border border-neutral-800">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-neutral-100">
+                          Albüm Kapağı Atmosfer Işığı
+                        </div>
+                        <div className="text-[11px] text-neutral-400">
+                          Çalan parçanın kapak renklerine göre arka plan ışık halesini senkronize eder
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onToggleCoverAuraSync(!coverAuraSync)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                          coverAuraSync
+                            ? 'bg-amber-400 text-neutral-950'
+                            : 'bg-neutral-800 text-neutral-300'
+                        }`}
+                      >
+                        {coverAuraSync ? 'Aktif' : 'Kapalı'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Görünüm Modu: Karanlık / Aydınlık Tema Seçici */}
               <div className="flex flex-col gap-3">

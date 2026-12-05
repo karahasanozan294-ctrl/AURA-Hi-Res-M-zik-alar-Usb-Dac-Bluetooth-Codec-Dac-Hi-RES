@@ -21,7 +21,7 @@ export const PowerampBottomDock: React.FC<PowerampBottomDockProps> = ({
   return (
     <nav
       aria-label="Navigation"
-      className="fixed bottom-0 inset-x-0 z-40 bg-[#111113]/95 backdrop-blur-xl border-t border-white/10 px-2 pt-0.5 pb-[calc(0.25rem+env(safe-area-inset-bottom))]"
+      className="fixed bottom-0 inset-x-0 z-40 aura-chrome border-t border-white/10 px-2 pt-0.5 pb-[calc(0.25rem+env(safe-area-inset-bottom))] transition-colors"
     >
       <div className="max-w-lg mx-auto grid grid-cols-5 items-center">
         {/* 1. Library */}

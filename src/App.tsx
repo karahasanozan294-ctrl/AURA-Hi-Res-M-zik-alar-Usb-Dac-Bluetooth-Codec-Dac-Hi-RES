@@ -14,6 +14,7 @@ import { MobileTestModal } from './components/MobileTestModal';
 import { MusicLibrary } from './components/MusicLibrary';
 import { MusicScannerModal } from './components/MusicScannerModal';
 import { NowPlayingCoverCard } from './components/NowPlayingCoverCard';
+import { DesignStudioModal } from './components/DesignStudioModal';
 import { PowerampBottomDock } from './components/PowerampBottomDock';
 import { PowerSavingOverlay } from './components/PowerSavingOverlay';
 import { SettingsModal, SettingsTabId } from './components/SettingsModal';
@@ -25,12 +26,14 @@ import {
   BluetoothCodecConfig,
   ColorMode,
   DacConfig,
+  DesignSkinId,
   PlaybackTransitionConfig,
   SleepTimerConfig,
   SubwooferConfig,
   ThemeId,
   UsbDacDevice,
 } from './types/audio';
+import { getDesignPreset } from './utils/appDesigns';
 import { MusicDatabase } from './utils/musicDatabase';
 import { parseLrcLyrics } from './utils/lyricsParser';
 import { AudioHardwareInfo, NativeBridge, NativePlaybackState } from './utils/nativeBridge';
@@ -141,7 +144,7 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('subwoofer');
   const [savedCount, setSavedCount] = useState(0);
 
-  // App Theme, Color Mode (Dark/Light) & Fullscreen
+  // App Theme, Design Skin, Color Mode (Dark/Light) & Fullscreen
   const [colorMode, setColorMode] = useState<ColorMode>(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('aurasub_color_mode') === 'light' ? 'light' : 'dark';
@@ -154,18 +157,36 @@ export default function App() {
     }
     return 'amber';
   });
+  const [designSkin, setDesignSkin] = useState<DesignSkinId>(() => {
+    if (typeof window !== 'undefined') {
+      return (localStorage.getItem('aurasub_design_skin') as DesignSkinId) || 'obsidian_studio';
+    }
+    return 'obsidian_studio';
+  });
+  const [coverAuraSync, setCoverAuraSync] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('aurasub_cover_aura_sync') !== 'false';
+    }
+    return true;
+  });
+  const [isDesignStudioOpen, setIsDesignStudioOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Sync colorMode and theme attributes on <html>, Android native bars, and browser theme-color meta tag
+  // Sync colorMode, designSkin, and theme attributes on <html>, Android native bars, and browser theme-color meta tag
   useEffect(() => {
     document.documentElement.setAttribute('data-color-mode', colorMode);
     document.documentElement.setAttribute('data-theme', currentTheme);
+    document.documentElement.setAttribute('data-design', designSkin);
     NativeBridge.setSystemBarTheme(colorMode === 'light');
     const metaThemeColor = document.querySelector('meta[name="theme-color"]');
     if (metaThemeColor) {
-      metaThemeColor.setAttribute('content', colorMode === 'light' ? '#f3f4f6' : '#111113');
+      const preset = getDesignPreset(designSkin);
+      metaThemeColor.setAttribute(
+        'content',
+        colorMode === 'light' ? preset.previewLightBg : preset.previewDarkBg
+      );
     }
-  }, [colorMode, currentTheme]);
+  }, [colorMode, currentTheme, designSkin]);
 
   // Sync fullscreen state with browser events
   useEffect(() => {
@@ -192,6 +213,24 @@ export default function App() {
     setCurrentTheme(themeId);
     try {
       localStorage.setItem('aurasub_theme', themeId);
+    } catch {}
+  };
+
+  const handleSelectDesignSkin = (skinId: DesignSkinId, applyRecommendedTheme = false) => {
+    setDesignSkin(skinId);
+    try {
+      localStorage.setItem('aurasub_design_skin', skinId);
+    } catch {}
+    if (applyRecommendedTheme) {
+      const preset = getDesignPreset(skinId);
+      handleSelectTheme(preset.recommendedTheme);
+    }
+  };
+
+  const handleToggleCoverAuraSync = (enabled: boolean) => {
+    setCoverAuraSync(enabled);
+    try {
+      localStorage.setItem('aurasub_cover_aura_sync', String(enabled));
     } catch {}
   };
 
@@ -996,17 +1035,19 @@ export default function App() {
     <div
       data-theme={currentTheme}
       data-color-mode={colorMode}
-      className={`bg-[#111113] text-[#f2efeb] dot-grid flex flex-col w-full max-w-full overflow-x-hidden transition-colors duration-300 relative ${
+      data-design={designSkin}
+      className={`aura-shell text-[#f2efeb] flex flex-col w-full max-w-full overflow-x-hidden transition-colors duration-300 relative ${
         activeView === 'player'
           ? 'h-[100dvh] overflow-hidden pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:h-auto lg:min-h-screen lg:overflow-visible lg:pb-24'
           : 'min-h-screen pb-36'
       }`}
     >
-      {/* Clean Header (Brand + Language & Theme Only on mobile; desktop nav includes Settings) */}
+      {/* Clean Header (Brand + Language, Design Studio & Dark/Light Mode) */}
       <Header
         activeView={activeView}
         onSelectView={handleSelectView}
         onOpenSettings={() => handleOpenSettingsWithTab('subwoofer')}
+        onOpenDesignStudio={() => setIsDesignStudioOpen(true)}
         colorMode={colorMode}
         onToggleColorMode={handleToggleColorMode}
       />
@@ -1088,6 +1129,8 @@ export default function App() {
                     nativeDirectState?.active ? nativeDirectState.pcmBits : undefined
                   }
                   realQuality={realAudioQuality}
+                  designSkin={designSkin}
+                  coverAuraSync={coverAuraSync}
                 />
               </section>
 
@@ -1171,6 +1214,21 @@ export default function App() {
         }}
       />
 
+      {/* Quick Design & Theme Switcher Studio */}
+      <DesignStudioModal
+        isOpen={isDesignStudioOpen}
+        onClose={() => setIsDesignStudioOpen(false)}
+        designSkin={designSkin}
+        onSelectDesignSkin={handleSelectDesignSkin}
+        currentTheme={currentTheme}
+        onSelectTheme={handleSelectTheme}
+        colorMode={colorMode}
+        onChangeColorMode={handleChangeColorMode}
+        coverAuraSync={coverAuraSync}
+        onToggleCoverAuraSync={handleToggleCoverAuraSync}
+        onOpenFullThemeSettings={() => handleOpenSettingsWithTab('theme_rgb')}
+      />
+
       {/* Unified Settings Modal */}
       <SettingsModal
         isOpen={isSettingsOpen}
@@ -1179,6 +1237,10 @@ export default function App() {
         onChangeColorMode={handleChangeColorMode}
         currentTheme={currentTheme}
         onSelectTheme={handleSelectTheme}
+        designSkin={designSkin}
+        onSelectDesignSkin={handleSelectDesignSkin}
+        coverAuraSync={coverAuraSync}
+        onToggleCoverAuraSync={handleToggleCoverAuraSync}
         isFullscreen={isFullscreen}
         onToggleFullscreen={handleToggleFullscreen}
         subConfig={subConfig}

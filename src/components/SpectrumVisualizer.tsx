@@ -63,6 +63,11 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
       }
       ctx.stroke();
 
+      const activeAccent =
+        getComputedStyle(document.documentElement)
+          .getPropertyValue('--accent-color')
+          .trim() || '#f59e0b';
+
       if (mode === 'spectrum') {
         audioEngine.getFrequencyData(freqData);
 
@@ -79,11 +84,11 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
 
         // Subwoofer zone background shading
         if (subwooferEnabled) {
-          ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
+          ctx.fillStyle = `${activeAccent}16`;
           ctx.fillRect(0, 0, cutoffX, height);
 
           // Cutoff vertical divider
-          ctx.strokeStyle = '#f59e0b';
+          ctx.strokeStyle = activeAccent;
           ctx.setLineDash([4, 4]);
           ctx.lineWidth = 1.5;
           ctx.beginPath();
@@ -93,7 +98,7 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
           ctx.setLineDash([]);
 
           // Cutoff label
-          ctx.fillStyle = '#f59e0b';
+          ctx.fillStyle = activeAccent;
           ctx.font = '10px "JetBrains Mono", monospace';
           ctx.fillText(`SUB ${cutoffHz}Hz`, Math.max(8, cutoffX - 35), 14);
         }
@@ -119,9 +124,9 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
           // Gradient color
           const gradient = ctx.createLinearGradient(0, height, 0, y);
           if (isSub) {
-            gradient.addColorStop(0, '#78350f');
-            gradient.addColorStop(0.5, '#d97706');
-            gradient.addColorStop(1, '#fbbf24');
+            gradient.addColorStop(0, `${activeAccent}55`);
+            gradient.addColorStop(0.55, `${activeAccent}cc`);
+            gradient.addColorStop(1, activeAccent);
           } else {
             gradient.addColorStop(0, '#0e7490');
             gradient.addColorStop(0.5, '#06b6d4');
@@ -133,7 +138,7 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
 
           // Peak cap line
           const peakY = height - (peakHold[i] / 255) * (height - 20);
-          ctx.fillStyle = isSub ? '#fef08a' : '#e0f2fe';
+          ctx.fillStyle = isSub ? activeAccent : '#e0f2fe';
           ctx.fillRect(x, Math.max(2, peakY - 1.5), barWidth, 2);
         }
       } else {
@@ -141,7 +146,7 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
         audioEngine.getTimeDomainData(timeData);
 
         ctx.lineWidth = 2;
-        ctx.strokeStyle = '#06b6d4';
+        ctx.strokeStyle = activeAccent;
         ctx.beginPath();
 
         const sliceWidth = width / timeData.length;

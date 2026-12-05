@@ -47,7 +47,7 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = ({
             onOpenPlayer();
           }
         }}
-        className="pointer-events-auto max-w-3xl mx-auto rounded-2xl bg-[#17171a]/95 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden cursor-pointer hover:border-amber-400/40 transition-colors"
+        className="pointer-events-auto max-w-3xl mx-auto rounded-2xl aura-panel border border-white/15 shadow-2xl overflow-hidden cursor-pointer hover:border-amber-400/40 transition-colors"
         title={t.backToPlayer}
       >
         {/* Linear Scrub Progress Strip */}

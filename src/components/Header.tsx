@@ -3,6 +3,7 @@ import {
   Check,
   Globe,
   Moon,
+  Palette,
   Search,
   Sun,
   X,
@@ -14,6 +15,7 @@ interface HeaderProps {
   activeView: 'player' | 'library' | 'video';
   onSelectView: (view: 'player' | 'library' | 'video') => void;
   onOpenSettings: () => void;
+  onOpenDesignStudio: () => void;
   colorMode: ColorMode;
   onToggleColorMode: () => void;
 }
@@ -22,6 +24,7 @@ export const Header: React.FC<HeaderProps> = ({
   activeView,
   onSelectView,
   onOpenSettings,
+  onOpenDesignStudio,
   colorMode,
   onToggleColorMode,
 }) => {
@@ -41,7 +44,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 h-12 sm:h-14 border-b border-white/10 bg-[#111113]/95 sticky top-0 z-40 backdrop-blur-md w-full max-w-full overflow-hidden shrink-0">
+      <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 h-12 sm:h-14 border-b border-white/10 aura-chrome sticky top-0 z-40 w-full max-w-full overflow-hidden shrink-0 transition-colors">
         {/* Zone 1: Clean Brand Wordmark + Melody App Icon */}
         <button
           type="button"
@@ -106,8 +109,19 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </nav>
 
-        {/* Zone 3: ONLY Language & Theme Toggle Buttons */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Zone 3: Language, Design Studio & Theme Toggle Buttons */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenDesignStudio}
+            className="min-w-[38px] min-h-[36px] px-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 flex items-center justify-center gap-1.5 text-[11px] font-bold text-neutral-200 transition-colors cursor-pointer whitespace-nowrap"
+            title="Uygulama Tasarımı ve Tema Değiştir"
+            aria-label="Uygulama Tasarımı Değiştir"
+          >
+            <Palette className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="hidden sm:inline">Tasarım</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
