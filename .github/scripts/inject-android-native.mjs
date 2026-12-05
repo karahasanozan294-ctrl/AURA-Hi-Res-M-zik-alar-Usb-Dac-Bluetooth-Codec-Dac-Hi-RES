@@ -52,6 +52,20 @@ if (fs.existsSync(stringsXmlPath)) {
   console.log('Updated Android strings.xml app_name to AURA Hi RES Müzik Çalar.');
 }
 
+const valuesDir = path.join('android', 'app', 'src', 'main', 'res', 'values');
+fs.mkdirSync(valuesDir, { recursive: true });
+fs.writeFileSync(
+  path.join(valuesDir, 'ic_launcher_background.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#111113</color>\n</resources>\n`,
+  'utf8'
+);
+const anydpiDir = path.join('android', 'app', 'src', 'main', 'res', 'mipmap-anydpi-v26');
+if (fs.existsSync(anydpiDir)) {
+  const adaptiveXml = `<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_background"/>\n    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n`;
+  fs.writeFileSync(path.join(anydpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
+  fs.writeFileSync(path.join(anydpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
+}
+
 const cppDir = path.join('android', 'app', 'src', 'main', 'cpp');
 fs.mkdirSync(cppDir, { recursive: true });
 

@@ -243,6 +243,23 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                   isPlaying ? 'scale-[1.015]' : 'scale-100'
                 }`}
               />
+            ) : !currentTrack ? (
+              <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#111113]">
+                <img
+                  src="/pwa-512x512.png"
+                  alt="AURA Hi RES Müzik Çalar"
+                  referrerPolicy="no-referrer"
+                  className="w-40 h-40 sm:w-44 sm:h-44 object-contain drop-shadow-[0_12px_28px_rgba(245,158,11,0.28)]"
+                />
+                <div className="flex flex-col items-center gap-0.5 max-w-full px-5 -mt-1 text-center">
+                  <span className="font-bold text-sm text-white/95 line-clamp-1">
+                    AURA Hi RES Müzik Çalar
+                  </span>
+                  <span className="text-[11px] font-mono tracking-wider uppercase text-amber-300/85">
+                    HI-RES AUDIO · 32-BIT DSP
+                  </span>
+                </div>
+              </div>
             ) : (
               <div
                 className="w-full h-full flex flex-col items-center justify-center gap-2.5 px-5 text-center"

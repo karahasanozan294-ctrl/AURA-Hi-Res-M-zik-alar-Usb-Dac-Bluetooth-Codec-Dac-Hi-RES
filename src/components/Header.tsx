@@ -42,15 +42,23 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <>
       <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 h-12 sm:h-14 border-b border-white/10 bg-[#111113]/95 sticky top-0 z-40 backdrop-blur-md w-full max-w-full overflow-hidden shrink-0">
-        {/* Zone 1: Clean Brand Wordmark */}
+        {/* Zone 1: Clean Brand Wordmark + Melody App Icon */}
         <button
           type="button"
           onClick={() => onSelectView('player')}
-          className="font-syne text-sm sm:text-base font-extrabold tracking-tight text-[#f2efeb] hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="flex items-center gap-2 font-syne text-sm sm:text-base font-extrabold tracking-tight text-[#f2efeb] hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          {t.brandShort}{' '}
-          <span className="hidden md:inline text-amber-400/90 font-bold">
-            {t.brandSuffix}
+          <img
+            src="/pwa-192x192.png"
+            alt="AURA Hi RES"
+            referrerPolicy="no-referrer"
+            className="w-7 h-7 rounded-lg object-cover shadow-md shadow-amber-500/15 shrink-0"
+          />
+          <span>
+            {t.brandShort}{' '}
+            <span className="hidden md:inline text-amber-400/90 font-bold">
+              {t.brandSuffix}
+            </span>
           </span>
         </button>
 

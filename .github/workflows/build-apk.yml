@@ -131,7 +131,7 @@ jobs:
             if [ -d "$dir" ]; then
               cp public/pwa-512x512.png "$dir/ic_launcher.png"
               cp public/pwa-maskable-512x512.png "$dir/ic_launcher_round.png"
-              cp public/pwa-512x512.png "$dir/ic_launcher_foreground.png"
+              cp public/pwa-maskable-512x512.png "$dir/ic_launcher_foreground.png"
             fi
           done
           node .github/scripts/inject-android-native.mjs
