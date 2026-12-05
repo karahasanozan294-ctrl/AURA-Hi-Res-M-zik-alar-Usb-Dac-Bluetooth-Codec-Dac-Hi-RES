@@ -142,6 +142,24 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk ../AURA-Hi-RES-Muzik-Calar.apk
+          KEYSTORE_SHA256=$(keytool -list -v -keystore "$AURA_KEYSTORE_PATH" -storepass "$AURA_KEYSTORE_PASS" | grep "SHA256:" | head -n 1 | sed 's/.*SHA256: //')
+          APK_SHA256=$(keytool -printcert -jarfile ../AURA-Hi-RES-Muzik-Calar.apk | grep "SHA256:" | head -n 1 | sed 's/.*SHA256: //')
+          echo "Expected Keystore SHA256: $KEYSTORE_SHA256"
+          echo "Built APK SHA256:       $APK_SHA256"
+          if [ -n "$KEYSTORE_SHA256" ] && [ "$KEYSTORE_SHA256" != "$APK_SHA256" ]; then
+            echo "Re-signing APK with apksigner to enforce persistent signing certificate..."
+            SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" sign \
+                --ks "$AURA_KEYSTORE_PATH" \
+                --ks-pass "pass:$AURA_KEYSTORE_PASS" \
+                --ks-key-alias "$AURA_KEY_ALIAS" \
+                --key-pass "pass:$AURA_KEY_PASS" \
+                ../AURA-Hi-RES-Muzik-Calar.apk
+              "$APKSIGNER" verify --print-certs ../AURA-Hi-RES-Muzik-Calar.apk
+            fi
+          fi
           ./gradlew bundleRelease --no-daemon || true
           AAB_FILE=$(find app/build/outputs/bundle -name "*.aab" | head -n 1 || true)
           if [ -n "$AAB_FILE" ]; then

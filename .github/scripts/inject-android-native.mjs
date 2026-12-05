@@ -670,9 +670,35 @@ if (fs.existsSync(appGradlePath)) {
         }
         gradle = gradle.replace(/(\brelease\s*\{)/, '$1\n            signingConfig signingConfigs.auraPersistent');
       }
-      gradleDirty = true;
-      console.log('Configured persistent signingConfig (auraPersistent) for debug & release in android/app/build.gradle.');
+    } else {
+      const signingBlockKts = [
+        '    signingConfigs {',
+        '        create("auraPersistent") {',
+        '            storeFile = file(System.getenv("AURA_KEYSTORE_PATH"))',
+        '            storePassword = System.getenv("AURA_KEYSTORE_PASS") ?: "android"',
+        '            keyAlias = System.getenv("AURA_KEY_ALIAS") ?: "androiddebugkey"',
+        '            keyPassword = System.getenv("AURA_KEY_PASS") ?: "android"',
+        '        }',
+        '    }',
+      ].join('\n');
+      gradle = gradle.replace(/\bandroid\s*\{/, (m) => `${m}\n${signingBlockKts}`);
+      if (/\bbuildTypes\s*\{/.test(gradle)) {
+        if (/\bdebug\s*\{/.test(gradle)) {
+          gradle = gradle.replace(/(\bdebug\s*\{)/, '$1\n            signingConfig = signingConfigs.getByName("auraPersistent")');
+        } else if (/\bgetByName\("debug"\)\s*\{/.test(gradle)) {
+          gradle = gradle.replace(/(\bgetByName\("debug"\)\s*\{)/, '$1\n            signingConfig = signingConfigs.getByName("auraPersistent")');
+        } else {
+          gradle = gradle.replace(/\bbuildTypes\s*\{/, (m) => `${m}\n        getByName("debug") {\n            signingConfig = signingConfigs.getByName("auraPersistent")\n        }`);
+        }
+        if (/\bgetByName\("release"\)\s*\{/.test(gradle)) {
+          gradle = gradle.replace(/(\bgetByName\("release"\)\s*\{)/, '$1\n            signingConfig = signingConfigs.getByName("auraPersistent")');
+        } else {
+          gradle = gradle.replace(/(\brelease\s*\{)/, '$1\n            signingConfig = signingConfigs.getByName("auraPersistent")');
+        }
+      }
     }
+    gradleDirty = true;
+    console.log(`Configured persistent signingConfig (auraPersistent) for debug & release in ${appGradlePath}.`);
   }
 
   if (!gradle.includes('CMakeLists.txt')) {
