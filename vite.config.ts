@@ -29,6 +29,7 @@ export default defineConfig(() => {
         },
         includeAssets: ['apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/\.well-known\//, /^\/privacy\.html$/, /^\/privacy$/],

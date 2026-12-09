@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface MobileTestModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export const MobileTestModal: React.FC<MobileTestModalProps> = ({
   isOpen,
   onClose,
 }) => {
+  const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<'playstore_apk' | 'webapk' | 'native_cli'>('playstore_apk');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -88,7 +90,7 @@ ELECTRON_BUILD=true npm run build
 npm install --no-save electron electron-builder
 npx electron-builder --win --x64 --config electron-builder.yml`;
 
-  const cleanFingerprint = sha256Input.trim() || 'PLAY_CONSOLE_SHA256_PARMAK_IZINI_BURAYA_YAPISTIRIN';
+  const cleanFingerprint = sha256Input.trim() || 'PLAY_CONSOLE_SHA256_FINGERPRINT';
 
   const assetLinksJson = JSON.stringify(
     [
@@ -121,7 +123,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
     const manifestObj = {
       packageId: 'app.aurasub.hiresplayer',
       host: 'ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app',
-      name: 'AURA Hi RES Müzik Çalar',
+      name: `${t.brandShort} ${t.brandSuffix}`,
       launcherName: 'AURA Hi RES',
       display: 'standalone',
       themeColor: '#111113',
@@ -146,7 +148,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
         <button
           onClick={onClose}
           className="absolute right-5 top-5 p-2 rounded-xl text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors"
-          aria-label="Kapat"
+          aria-label={t.close}
         >
           <X className="w-5 h-5" />
         </button>
@@ -158,10 +160,10 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
           </div>
           <div>
             <h2 className="text-base font-bold text-neutral-100">
-              Google Play Store & Android APK Oluşturucu
+              {t.mobileModalTitle}
             </h2>
             <p className="text-xs text-neutral-400">
-              Play Console için imzalı .AAB / .APK paketi üretin, Asset Links ve Gizlilik Politikası bilgilerini alın
+              {t.mobileModalSubtitle}
             </p>
           </div>
         </div>
@@ -177,7 +179,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
             }`}
           >
             <PlaySquare className="w-3.5 h-3.5" />
-            <span>1. Play Store (.AAB & .APK)</span>
+            <span>{t.mobileTabPlayStore}</span>
           </button>
           <button
             onClick={() => setActiveTab('webapk')}
@@ -188,7 +190,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
             }`}
           >
             <Smartphone className="w-3.5 h-3.5" />
-            <span>2. Telefona Anında Kur (QR)</span>
+            <span>{t.mobileTabWebApk}</span>
           </button>
           <button
             onClick={() => setActiveTab('native_cli')}
@@ -199,7 +201,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
             }`}
           >
             <Terminal className="w-3.5 h-3.5" />
-            <span>3. APK &amp; Windows .EXE Derle</span>
+            <span>{t.mobileTabNativeCli}</span>
           </button>
         </div>
 
@@ -214,10 +216,10 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                 <ShieldCheck className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
                 <div>
                   <h3 className="text-sm font-bold text-neutral-100">
-                    Play Store'dan İnceleme Beklemeden Doğrudan Telefonda Test Edin
+                    {t.mobileHeroTitle}
                   </h3>
                   <p className="text-neutral-300 text-[11px] leading-relaxed mt-1">
-                    <strong>PWABuilder</strong> ile 1 dakikada hem Play Console için <strong>.AAB</strong> hem de telefonunuza doğrudan kurabileceğiniz imzalı <strong>.APK</strong> üretin. Google Play Console'un <strong>Dahili Uygulama Paylaşımı (Internal App Sharing)</strong> veya <strong>Dahili Test</strong> özelliğiyle hiçbir Google onay süresi beklemeden Play Store üzerinden APK'nızı telefonunuza indirebilirsiniz.
+                    {t.mobileHeroDesc}
                   </p>
                 </div>
               </div>
@@ -230,7 +232,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                   className="py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-amber-500/20"
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>1. .AAB & .APK Üret</span>
+                  <span>{t.mobileBtnBuildAab}</span>
                   <ExternalLink className="w-3 h-3 shrink-0" />
                 </a>
 
@@ -241,7 +243,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                   className="py-2.5 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-bold text-[11px] flex items-center justify-center gap-1.5 border border-emerald-500/40 transition-colors"
                 >
                   <PlaySquare className="w-3.5 h-3.5 shrink-0" />
-                  <span>2. Anında Test Paylaşımı</span>
+                  <span>{t.mobileBtnInstantShare}</span>
                   <ExternalLink className="w-3 h-3 shrink-0" />
                 </a>
 
@@ -252,7 +254,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                   className="py-2.5 px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-semibold text-[11px] flex items-center justify-center gap-1.5 border border-neutral-700 transition-colors"
                 >
                   <PlaySquare className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>3. Play Console</span>
+                  <span>{t.mobileBtnPlayConsole}</span>
                   <ExternalLink className="w-3 h-3 shrink-0" />
                 </a>
               </div>
@@ -261,19 +263,19 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
             {/* Play Console Mandatory URLs & Metadata */}
             <div className="bg-neutral-950/80 border border-neutral-800 p-4 rounded-2xl flex flex-col gap-3">
               <span className="font-bold text-neutral-200 text-xs uppercase tracking-wider">
-                Play Console & Test Bilgileri (Tek Tıkla Kopyala):
+                {t.mobilePlayInfoTitle}
               </span>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
                 <div className="bg-neutral-900/90 p-2.5 rounded-xl border border-neutral-800 flex items-center justify-between gap-2">
                   <div className="overflow-hidden">
-                    <span className="text-neutral-500 block text-[10px]">Paket Kimliği (Package ID)</span>
+                    <span className="text-neutral-500 block text-[10px]">{t.mobilePackageIdLabel}</span>
                     <code className="text-amber-300 font-mono truncate block">app.aurasub.hiresplayer</code>
                   </div>
                   <button
                     onClick={() => handleCopy('app.aurasub.hiresplayer', 'pkg')}
                     className="p-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 shrink-0"
-                    title="Kopyala"
+                    title={t.copyLinkBtn}
                   >
                     {copiedKey === 'pkg' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
@@ -281,13 +283,13 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
 
                 <div className="bg-neutral-900/90 p-2.5 rounded-xl border border-neutral-800 flex items-center justify-between gap-2">
                   <div className="overflow-hidden">
-                    <span className="text-neutral-500 block text-[10px]">Test Kullanıcı E-postası</span>
+                    <span className="text-neutral-500 block text-[10px]">{t.mobileTesterEmailLabel}</span>
                     <code className="text-cyan-300 font-mono truncate block">{testerEmail}</code>
                   </div>
                   <button
                     onClick={() => handleCopy(testerEmail, 'email')}
                     className="p-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 shrink-0"
-                    title="E-postayı Kopyala"
+                    title={t.copyLinkBtn}
                   >
                     {copiedKey === 'email' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
@@ -295,13 +297,13 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
 
                 <div className="bg-neutral-900/90 p-2.5 rounded-xl border border-neutral-800 flex items-center justify-between gap-2">
                   <div className="overflow-hidden">
-                    <span className="text-neutral-500 block text-[10px]">Gizlilik Politikası URL</span>
+                    <span className="text-neutral-500 block text-[10px]">{t.mobilePrivacyUrlLabel}</span>
                     <code className="text-emerald-300 font-mono truncate block">{privacyPolicyUrl}</code>
                   </div>
                   <button
                     onClick={() => handleCopy(privacyPolicyUrl, 'privacy')}
                     className="p-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 shrink-0"
-                    title="Gizlilik Politikası Linkini Kopyala"
+                    title={t.copyLinkBtn}
                   >
                     {copiedKey === 'privacy' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
@@ -312,21 +314,13 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
             {/* Step-by-Step Direct Phone Testing via Play Store */}
             <div className="bg-neutral-950/80 border border-neutral-800 p-4 rounded-2xl flex flex-col gap-3">
               <span className="font-bold text-neutral-200 text-xs uppercase tracking-wider">
-                Adım Adım Play Store Üzerinden Telefonunuzda Anında Test:
+                {t.mobileStepByStepTitle}
               </span>
               <ol className="list-decimal list-inside space-y-2 text-[11px] text-neutral-300 leading-relaxed">
-                <li>
-                  <strong>Paket Oluşturma:</strong> Yukarıdaki <strong>"1. .AAB & .APK Üret"</strong> butonuna tıklayın &rarr; <strong>Package for stores &rarr; Android &rarr; Generate</strong> deyin ve zip'i indirin.
-                </li>
-                <li>
-                  <strong>En Hızlı Yol (Dahili Uygulama Paylaşımı — Form Gerektirmez):</strong> <strong>"2. Anında Test Paylaşımı"</strong> linkine girin, zip içinden çıkan <code>.aab</code> dosyasını sürükleyip bırakın ve test kullanıcısı olarak <code>{testerEmail}</code> adresini ekleyin. Play Store size anında telefonda açılabilir bir indirme linki verir!
-                </li>
-                <li>
-                  <strong>Telefonunuzda Play Store Geliştirici Modunu Açın:</strong> Telefonunuzda Google Play Store uygulamasını açın &rarr; Sağ üst profil simgesi &rarr; <strong>Ayarlar &gt; Hakkında</strong> &rarr; <em>"Play Store sürümü"</em> yazısına 7 kez dokunun &rarr; <strong>Dahili uygulama paylaşımı</strong> seçeneğini aktif edin, ardından Play Console'un verdiği linke tıklayıp doğrudan Play Store'dan kurun.
-                </li>
-                <li>
-                  <strong>Alternatif (Dahili Test / Internal Testing):</strong> Play Console'da uygulamanızı oluşturup <strong>Test Etme &gt; Dahili Test</strong> kanalına <code>.aab</code> dosyasını yükleyip kendi Gmail'inizi eklerseniz yine Google onayı beklemeden 1–2 dakikada Play Store üzerinden test edebilirsiniz.
-                </li>
+                <li>{t.mobileStep1}</li>
+                <li>{t.mobileStep2} ({testerEmail})</li>
+                <li>{t.mobileStep3}</li>
+                <li>{t.mobileStep4}</li>
               </ol>
             </div>
 
@@ -335,7 +329,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-neutral-100 text-xs flex items-center gap-1.5">
                   <KeyRound className="w-4 h-4 text-amber-400" />
-                  <span>Play Store Tarayıcı Çubuğunu Kaldırma (assetlinks.json)</span>
+                  <span>{t.mobileAssetLinksTitle}</span>
                 </span>
                 <button
                   onClick={handleDownloadTwaManifest}
@@ -346,13 +340,13 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                 </button>
               </div>
               <p className="text-[11px] text-neutral-400 leading-relaxed">
-                Play Console &rarr; <strong>Kurulum &gt; Uygulama İmzalama (App Integrity)</strong> sayfasındaki <strong>SHA-256 sertifika parmak izini</strong> aşağıya girerek tam ekran doğrulama (<code>/.well-known/assetlinks.json</code>) dosyasını oluşturabilirsiniz:
+                {t.mobileAssetLinksDesc}
               </p>
               <input
                 type="text"
                 value={sha256Input}
                 onChange={(e) => setSha256Input(e.target.value)}
-                placeholder="Örn: 14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64..."
+                placeholder={t.mobileShaPlaceholder}
                 className="w-full bg-neutral-900 border border-neutral-700 rounded-xl px-3 py-2 text-[11px] font-mono text-amber-300 placeholder:text-neutral-600 focus:outline-none focus:border-amber-400"
               />
               <div className="flex flex-wrap gap-2">
@@ -361,14 +355,14 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                   className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-[11px] font-semibold flex items-center gap-1.5"
                 >
                   {copiedKey === 'assetlinks' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-amber-400" />}
-                  <span>{copiedKey === 'assetlinks' ? 'assetlinks.json Kopyalandı' : 'assetlinks.json Kopyala'}</span>
+                  <span>{copiedKey === 'assetlinks' ? t.mobileCopiedAssetLinks : t.mobileCopyAssetLinks}</span>
                 </button>
                 <button
                   onClick={() => handleDownloadJson('assetlinks.json', assetLinksJson)}
                   className="px-3 py-1.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 border border-amber-400/30 text-[11px] font-semibold flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>assetlinks.json İndir</span>
+                  <span>{t.mobileDownloadAssetLinks}</span>
                 </button>
               </div>
             </div>
@@ -385,10 +379,10 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                 <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
                 <div>
                   <div className="font-bold text-emerald-300 text-sm">
-                    AURA Hi RES Müzik Çalar Zaten Uygulama Olarak Kurulu!
+                    {t.mobileInstalledTitle}
                   </div>
                   <p className="text-[11px] text-emerald-200/80 mt-0.5">
-                    Şu anda bağımsız tam ekran (Standalone) modunda çalışıyorsunuz.
+                    {t.mobileInstalledDesc}
                   </p>
                 </div>
               </div>
@@ -398,10 +392,10 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                   <Sparkles className="w-5 h-5 text-amber-400 shrink-0" />
                   <div>
                     <div className="text-xs font-bold text-neutral-100">
-                      Cihazınız Anında WebAPK Kurulumuna Hazır
+                      {t.mobileReadyInstallTitle}
                     </div>
                     <div className="text-[11px] text-neutral-400">
-                      Zip indirmeden tek dokunuşla Android sistemine APK olarak yükleyin.
+                      {t.mobileReadyInstallDesc}
                     </div>
                   </div>
                 </div>
@@ -409,17 +403,16 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                   onClick={install}
                   className="px-4 py-2.5 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-neutral-950 rounded-xl shrink-0 transition-colors shadow-md shadow-amber-500/20"
                 >
-                  📲 Şimdi Telefona Yükle
+                  📲 {t.mobileInstallPhoneBtn}
                 </button>
               </div>
             ) : isIOS ? (
               <div className="bg-neutral-950 border border-amber-500/30 p-4 rounded-2xl flex flex-col gap-2">
                 <span className="font-bold text-amber-400 text-xs">
-                  iPhone / iPad (iOS Safari) Kurulumu:
+                  {t.mobileIosTitle}
                 </span>
-                <p className="text-[11px] text-neutral-300 leading-relaxed">
-                  1. Safari alt çubuğundaki <strong>Paylaş (Share)</strong> simgesine dokunun.<br />
-                  2. Aşağı kaydırıp <strong>"Ana Ekrana Ekle" (Add to Home Screen)</strong> seçeneğine dokunun.
+                <p className="text-[11px] text-neutral-300 leading-relaxed whitespace-pre-line">
+                  {t.mobileIosSteps}
                 </p>
               </div>
             ) : null}
@@ -429,15 +422,15 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
               <div className="sm:col-span-5 flex flex-col items-center gap-2">
                 <div className="bg-white p-2.5 rounded-xl shadow-lg">
                   {qrDataUrl ? (
-                    <img src={qrDataUrl} alt="AURA Hi RES Müzik Çalar QR Kod" className="w-36 h-36 block rounded-lg" />
+                    <img src={qrDataUrl} alt={`${t.brandShort} QR`} className="w-36 h-36 block rounded-lg" />
                   ) : (
                     <div className="w-36 h-36 flex items-center justify-center text-neutral-800 text-xs font-mono">
-                      Hazırlanıyor...
+                      {t.mobilePreparingQr}
                     </div>
                   )}
                 </div>
                 <span className="text-[10px] text-neutral-400 text-center">
-                  Kamera ile okutun ve Chrome'da açın
+                  {t.mobileQrCaption}
                 </span>
               </div>
 
@@ -447,7 +440,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                     1
                   </span>
                   <p className="text-[11px] text-neutral-300">
-                    QR kodu telefonunuzda okutun veya linki <strong>Google Chrome</strong> ile açın.
+                    {t.mobileQrStep1}
                   </p>
                 </div>
                 <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-neutral-900 border border-neutral-800">
@@ -455,7 +448,8 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                     2
                   </span>
                   <p className="text-[11px] text-neutral-300">
-                    Sağ üstteki <MoreVertical className="w-3 h-3 inline text-amber-400" /> menüden <strong>"Uygulamayı Yükle"</strong> seçeneğine basın. Android otomatik WebAPK oluşturup kurar.
+                    <MoreVertical className="w-3 h-3 inline text-amber-400 mr-1" />
+                    {t.mobileQrStep2}
                   </p>
                 </div>
 
@@ -470,7 +464,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                     onClick={() => handleCopy(publicSharedUrl, 'link2')}
                     className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-[11px] shrink-0"
                   >
-                    {copiedKey === 'link2' ? 'Kopyalandı' : 'Kopyala'}
+                    {copiedKey === 'link2' ? t.linkCopiedBtn : t.copyLinkBtn}
                   </button>
                 </div>
               </div>
@@ -489,20 +483,20 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
                 <Globe className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                 <div className="leading-relaxed">
                   <span className="font-bold text-emerald-300 block text-sm">
-                    GitHub ile Bilgisayarsız Doğrudan .APK &amp; Windows .EXE Üretimi Hazır!
+                    {t.mobileGithubTitle}
                   </span>
                   <p className="text-emerald-200/80 text-[11px] mt-1">
-                    Projenizde hem Android için <code>.github/workflows/build-apk.yml</code> hem de Windows PC (10/11 64-Bit) için <code>.github/workflows/build-windows-exe.yml</code> tanımlıdır. GitHub'a aktardığınızda bulut sunucular hem <strong><code>AURA-Hi-RES-Muzik-Calar.apk</code></strong> hem de Windows için <strong><code>AURA-Hi-RES-Muzik-Calar-Setup.exe</code></strong> ve <strong><code>AURA-Hi-RES-Muzik-Calar-Portable.exe</code></strong> dosyalarını otomatik derler.
+                    {t.mobileGithubDesc}
                   </p>
                 </div>
               </div>
 
               <div className="bg-neutral-950/70 border border-emerald-500/20 rounded-xl p-3 text-[11px] text-neutral-300 space-y-1.5">
-                <div className="font-bold text-neutral-100">GitHub Releases'dan İndirme Adımları:</div>
+                <div className="font-bold text-neutral-100">{t.mobileGithubStepsTitle}</div>
                 <ol className="list-decimal list-inside space-y-1">
-                  <li>AI Studio sağ üst menüden projeyi <strong>GitHub'a Aktar (Push to GitHub)</strong> veya ZIP olarak yükleyin.</li>
-                  <li>GitHub'da <strong>Actions</strong> sekmesinde Android APK (~2 dk) ve Windows EXE (~3 dk) işlerinin tamamlanmasını bekleyin.</li>
-                  <li><strong>Releases</strong> sayfasından Android için <code>.apk</code>, Windows bilgisayarınız için <code>AURA-Hi-RES-Muzik-Calar-Setup.exe</code> (kurulumlu) veya <code>Portable.exe</code> (kurulumsuz) dosyasını indirip çalıştırın. Sonraki tüm yeni sürümler veri kaybı olmadan doğrudan üzerine güncellenir.</li>
+                  <li>{t.mobileGithubStep1}</li>
+                  <li>{t.mobileGithubStep2}</li>
+                  <li>{t.mobileGithubStep3}</li>
                 </ol>
               </div>
             </div>
@@ -512,14 +506,14 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
               <div className="flex items-center justify-between">
                 <span className="font-bold text-neutral-100 text-xs uppercase tracking-wider flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  Windows PC (.EXE Setup &amp; Portable) Yerel Derleme
+                  {t.mobileWinCliTitle}
                 </span>
                 <button
                   onClick={() => handleCopy(windowsExeCommands, 'winexe')}
                   className="flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded border border-emerald-500/30 hover:bg-emerald-500/20"
                 >
                   {copiedKey === 'winexe' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedKey === 'winexe' ? 'Kopyalandı' : 'Komutları Kopyala'}</span>
+                  <span>{copiedKey === 'winexe' ? t.mobileCmdsCopied : t.mobileCopyCmds}</span>
                 </button>
               </div>
               <pre className="bg-neutral-900 p-3 rounded-xl font-mono text-[10px] text-neutral-300 overflow-x-auto border border-neutral-800 leading-relaxed">
@@ -532,14 +526,14 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
               <div className="flex items-center justify-between">
                 <span className="font-bold text-neutral-100 text-xs uppercase tracking-wider flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-cyan-400" />
-                  Capacitor ile Native Offline .APK & Play Store .AAB Derleme
+                  {t.mobileCapCliTitle}
                 </span>
                 <button
                   onClick={() => handleCopy(capacitorCommands, 'cap')}
                   className="flex items-center gap-1 text-[10px] text-cyan-400 bg-cyan-500/10 px-2.5 py-1 rounded border border-cyan-500/30 hover:bg-cyan-500/20"
                 >
                   {copiedKey === 'cap' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedKey === 'cap' ? 'Kopyalandı' : 'Komutları Kopyala'}</span>
+                  <span>{copiedKey === 'cap' ? t.mobileCmdsCopied : t.mobileCopyCmds}</span>
                 </button>
               </div>
               <pre className="bg-neutral-900 p-3 rounded-xl font-mono text-[10px] text-neutral-300 overflow-x-auto border border-neutral-800 leading-relaxed">
@@ -552,14 +546,14 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
               <div className="flex items-center justify-between">
                 <span className="font-bold text-neutral-100 text-xs uppercase tracking-wider flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-amber-400" />
-                  Google Resmi Bubblewrap CLI (.AAB / .APK)
+                  {t.mobileBwCliTitle}
                 </span>
                 <button
                   onClick={() => handleCopy(bubblewrapCommands, 'bw')}
                   className="flex items-center gap-1 text-[10px] text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded border border-amber-500/30 hover:bg-amber-500/20"
                 >
                   {copiedKey === 'bw' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedKey === 'bw' ? 'Kopyalandı' : 'Komutları Kopyala'}</span>
+                  <span>{copiedKey === 'bw' ? t.mobileCmdsCopied : t.mobileCopyCmds}</span>
                 </button>
               </div>
               <pre className="bg-neutral-900 p-3 rounded-xl font-mono text-[10px] text-neutral-300 overflow-x-auto border border-neutral-800 leading-relaxed">
@@ -573,7 +567,7 @@ npx electron-builder --win --x64 --config electron-builder.yml`;
           onClick={onClose}
           className="w-full py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold transition-colors"
         >
-          Kapat
+          {t.close}
         </button>
       </div>
     </div>

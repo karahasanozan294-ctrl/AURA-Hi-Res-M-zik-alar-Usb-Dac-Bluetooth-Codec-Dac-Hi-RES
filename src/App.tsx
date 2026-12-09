@@ -84,7 +84,7 @@ export default function App() {
     };
   });
   const [isPowerSavingMode, setIsPowerSavingMode] = useState(false);
-  const [powerSaveReason, setPowerSaveReason] = useState('Uyku Zamanlayıcısı Tamamlandı');
+  const [powerSaveReason, setPowerSaveReason] = useState(t.sleepCompletedReason);
 
   const [subConfig, setSubConfig] = useState<SubwooferConfig>(audioEngine.subConfig);
   const [dacConfig, setDacConfig] = useState<DacConfig>(audioEngine.dacConfig);
@@ -447,8 +447,9 @@ export default function App() {
         hardwareInfo,
         hardwareSampleRate,
         isPlaying,
+        t,
       }),
-    [currentTrack, dacConfig, bluetoothConfig, nativeDirectState, hardwareInfo, hardwareSampleRate, isPlaying]
+    [currentTrack, dacConfig, bluetoothConfig, nativeDirectState, hardwareInfo, hardwareSampleRate, isPlaying, t]
   );
 
   // Keyboard controls
@@ -681,7 +682,7 @@ export default function App() {
 
   const handleTriggerPowerSavingNow = () => {
     audioEngine.pause();
-    setPowerSaveReason('OLED Güç Tasarrufu Modu (Manuel)');
+    setPowerSaveReason(t.powerSaveManualReason);
     setIsPowerSavingMode(true);
   };
 
@@ -707,7 +708,7 @@ export default function App() {
             audioEngine.setVolume(volume);
           }
           if (sleepTimer.powerSaveOnComplete) {
-            setPowerSaveReason('Uyku Zamanlayıcısı: Parça Sonu Tamamlandı');
+            setPowerSaveReason(t.sleepTrackEndReason);
             setIsPowerSavingMode(true);
           }
           setSleepTimer((prev) => ({
@@ -732,7 +733,7 @@ export default function App() {
             audioEngine.setVolume(volume);
           }
           if (sleepTimer.powerSaveOnComplete) {
-            setPowerSaveReason('Uyku Zamanlayıcısı: Parça Sonu Tamamlandı');
+            setPowerSaveReason(t.sleepTrackEndReason);
             setIsPowerSavingMode(true);
           }
           setSleepTimer((prev) => ({
@@ -790,6 +791,7 @@ export default function App() {
         resolvedArtist &&
         (!track.artist ||
           track.artist === 'Bilinmeyen Sanatçı' ||
+          track.artist === t.unknownArtist ||
           track.artist === '<unknown>')
       ) {
         patch.artist = resolvedArtist;
@@ -798,7 +800,9 @@ export default function App() {
         resolvedAlbum &&
         (!track.album ||
           track.album === 'Telefon Hafızası' ||
-          track.album === 'Bilinmeyen Albüm')
+          track.album === 'Bilinmeyen Albüm' ||
+          track.album === t.localFilesFolder ||
+          track.album === t.unknownAlbum)
       ) {
         patch.album = resolvedAlbum;
       }

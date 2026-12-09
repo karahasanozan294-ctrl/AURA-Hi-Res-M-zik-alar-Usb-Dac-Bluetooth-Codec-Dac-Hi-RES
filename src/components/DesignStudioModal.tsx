@@ -1,7 +1,13 @@
 import React from 'react';
 import { Check, Disc3, Moon, Palette, Sparkles, Sun, X } from 'lucide-react';
 import { ColorMode, DesignSkinId, ThemeId } from '../types/audio';
-import { APP_DESIGN_PRESETS, APP_THEMES } from '../utils/appDesigns';
+import {
+  APP_DESIGN_PRESETS,
+  APP_THEMES,
+  getLocalizedDesignPreset,
+  getLocalizedThemeName,
+} from '../utils/appDesigns';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface DesignStudioModalProps {
   isOpen: boolean;
@@ -30,6 +36,8 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
   onToggleCoverAuraSync,
   onOpenFullThemeSettings,
 }) => {
+  const { t } = useLanguage();
+
   if (!isOpen) return null;
 
   const isDark = colorMode === 'dark';
@@ -61,10 +69,10 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm sm:text-base font-extrabold text-[#f2efeb] tracking-tight">
-                Uygulama Tasarımı ve Tema Stüdyosu
+                {t.designStudioTitle}
               </h2>
               <p className="text-[11px] text-neutral-400">
-                Seçtiğiniz tasarım anında canlı olarak uygulanır
+                {t.designStudioSubtitle}
               </p>
             </div>
           </div>
@@ -73,7 +81,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
             type="button"
             onClick={onClose}
             className="min-w-[40px] min-h-[40px] rounded-xl text-neutral-400 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer"
-            aria-label="Kapat"
+            aria-label={t.close}
           >
             <X className="w-4 h-4" />
           </button>
@@ -84,7 +92,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
           {/* 1. Dark / Light Appearance Segmented Control */}
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <span className="text-xs font-bold uppercase tracking-wider text-neutral-300">
-              Görünüm Modu
+              {t.appearanceModeShort}
             </span>
             <div className="flex items-center gap-1 p-1 rounded-xl bg-neutral-950 border border-white/10">
               <button
@@ -97,7 +105,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
                 }`}
               >
                 <Moon className="w-3.5 h-3.5" style={isDark ? { color: 'var(--accent-light-text)' } : undefined} />
-                <span>Karanlık</span>
+                <span>{t.darkShort}</span>
               </button>
               <button
                 type="button"
@@ -109,7 +117,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
                 }`}
               >
                 <Sun className="w-3.5 h-3.5" style={!isDark ? { color: 'var(--accent-light-text)' } : undefined} />
-                <span>Aydınlık</span>
+                <span>{t.lightShort}</span>
               </button>
             </div>
           </div>
@@ -118,10 +126,10 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-neutral-300">
-                Uygulama Tasarım Stili
+                {t.designStyleTitle}
               </span>
               <span className="text-[11px] font-mono text-neutral-400">
-                5 Özel Arayüz
+                {t.fiveCustomSkinsBadge}
               </span>
             </div>
 
@@ -131,6 +139,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
                 const bg = isDark ? preset.previewDarkBg : preset.previewLightBg;
                 const card = isDark ? preset.previewDarkCard : preset.previewLightCard;
                 const accent = preset.previewAccent;
+                const localized = getLocalizedDesignPreset(preset.id, t);
 
                 return (
                   <button
@@ -198,7 +207,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
                     <div className="flex-1 min-w-0 flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-bold text-[#f2efeb] truncate">
-                          {preset.name}
+                          {localized.name}
                         </span>
                         {isSelected ? (
                           <span
@@ -212,12 +221,12 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
                           </span>
                         ) : (
                           <span className="text-[10px] font-mono text-neutral-400 shrink-0">
-                            {preset.badge}
+                            {localized.badge}
                           </span>
                         )}
                       </div>
                       <p className="text-[11px] text-neutral-400 leading-snug line-clamp-2">
-                        {preset.subtitle}
+                        {localized.subtitle}
                       </p>
                     </div>
                   </button>
@@ -230,10 +239,10 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-neutral-300">
-                Vurgu Rengi Paleti
+                {t.accentColorPalette}
               </span>
               <span className="text-[11px] font-mono" style={{ color: 'var(--accent-light-text)' }}>
-                {APP_THEMES.find((x) => x.id === currentTheme)?.name || 'Altın Kehribar'}
+                {getLocalizedThemeName(currentTheme, t)}
               </span>
             </div>
 
@@ -263,7 +272,9 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
                       className="w-4 h-4 rounded-full shrink-0 border border-white/25"
                       style={{ backgroundColor: theme.primaryColor }}
                     />
-                    <span className="text-xs text-[#f2efeb] truncate flex-1">{theme.name}</span>
+                    <span className="text-xs text-[#f2efeb] truncate flex-1">
+                      {getLocalizedThemeName(theme.id, t)}
+                    </span>
                     {isSelected && (
                       <Check className="w-3.5 h-3.5 shrink-0" style={{ color: theme.primaryColor }} />
                     )}
@@ -282,10 +293,10 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
               />
               <div className="min-w-0">
                 <div className="text-xs font-bold text-[#f2efeb] truncate">
-                  Albüm Kapağı Atmosfer Işığı
+                  {t.coverAuraSyncTitle}
                 </div>
                 <div className="text-[11px] text-neutral-400 truncate">
-                  Çalan şarkının kapağına göre arka plan ışık halesini uyarlar
+                  {t.coverAuraSyncDesc}
                 </div>
               </div>
             </div>
@@ -315,7 +326,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
               }}
               className="text-xs font-semibold text-neutral-400 hover:text-[#f2efeb] transition-colors cursor-pointer"
             >
-              Tüm Görünüm & Dil Ayarları
+              {t.allAppearanceLangSettings}
             </button>
           ) : (
             <span />
@@ -330,7 +341,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
               color: 'var(--accent-on)',
             }}
           >
-            Tamam
+            {t.doneBtn}
           </button>
         </div>
       </div>

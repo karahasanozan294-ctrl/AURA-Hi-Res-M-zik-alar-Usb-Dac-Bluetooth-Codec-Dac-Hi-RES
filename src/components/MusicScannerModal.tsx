@@ -102,9 +102,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     try {
       const res = await NativeBridge.listDeviceMusicFolders();
       if (res.permissionDenied) {
-        setScanError(
-          'Depolama izni verilmedi. Klasörleri listeleyebilmek için lütfen Android izin penceresinden "Müzik ve Ses" erişimine izin verin.'
-        );
+        setScanError(t.permStorageWaitMsg);
       } else {
         setDeviceRoots(res.roots);
         setDeviceFolders(res.folders);
@@ -162,7 +160,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     try {
       const res = await NativeBridge.listDirectoryChildren(dirPath);
       if (res.permissionDenied) {
-        setScanError('Depolama izni gerekli. Lütfen "Müzik ve Ses" iznini onaylayın.');
+        setScanError(t.permStorageNeededMsg);
       } else {
         setBrowseState(res);
       }
@@ -175,7 +173,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
   const handleScanPickedNativeFolders = async (overridePaths?: string[]) => {
     const targets = overridePaths && overridePaths.length > 0 ? overridePaths : pickedFolderPaths;
     if (targets.length === 0) {
-      setScanError('Lütfen taramak istediğiniz en az bir klasör seçin.');
+      setScanError(t.selectOneFolderMsg);
       return;
     }
 
@@ -186,9 +184,9 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     setMatchedLyricsCount(0);
     setScanMessage(null);
     setCurrentStatusText(
-      `Sadece seçili ${targets.length} klasör taranıyor (${targets
+      `${t.scanningSelectedFoldersMsg} (${targets.length}: ${targets
         .map((p) => p.split('/').pop() || p)
-        .join(', ')})...`
+        .join(', ')})`
     );
 
     try {
@@ -196,9 +194,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
       setIsScanning(false);
 
       if (result.permissionDenied) {
-        setScanError(
-          'Dahili depolama izni verilmedi. Lütfen Android izin penceresinden "Müzik ve Ses" erişimine izin verin.'
-        );
+        setScanError(t.permStorageWaitMsg);
         return;
       }
 
@@ -214,17 +210,15 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
         setShowNativeFolderPicker(false);
         const folderLabel = targets.map((p) => p.split('/').pop() || p).join(', ');
         setScanMessage(
-          `"${folderLabel}" klasöründen yalnızca ${result.tracks.length} müzik ve ${result.matchedLyricsCount} adet .LRC şarkı sözü taranıp kitaplığa yüklendi!`
+          `${folderLabel}: ${result.tracks.length} + ${result.matchedLyricsCount} LRC — ${t.folderLoadedMsg}`
         );
       } else {
-        setScanMessage(
-          'Seçili klasörde desteklenen müzik dosyası bulunamadı. "Alt klasörleri de dahil et" seçeneğini açabilir veya başka klasör seçebilirsiniz.'
-        );
+        setScanMessage(t.folderNoAudioMsg);
       }
     } catch (err) {
       console.warn('Selective folder scan failed:', err);
       setIsScanning(false);
-      setScanError('Seçili klasör taranırken beklenmeyen bir hata oluştu.');
+      setScanError(t.folderScanErrMsg);
     }
   };
 
@@ -237,12 +231,12 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
       setFoundCount(0);
       setMatchedLyricsCount(0);
       setScanMessage(null);
-      setCurrentStatusText('Windows Müzik & İndirilenler klasörleri taranıyor...');
+      setCurrentStatusText(t.winScanningMsg);
 
       try {
         let result = await NativeBridge.scanWindowsDefaultMusic(includeSubfolders);
         if (!result.tracks.length) {
-          setCurrentStatusText('Varsayılan klasörlerde parça bulunamadı, Windows klasör seçici açılıyor...');
+          setCurrentStatusText(t.winPickerOpeningMsg);
           result = await NativeBridge.pickWindowsMusicFolder(includeSubfolders);
         }
         setIsScanning(false);
@@ -258,15 +252,15 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
             selectedFolders: result.folderPaths,
           });
           setScanMessage(
-            `Bilgisayardan ${result.tracks.length} müzik ve ${result.matchedLyricsCount} adet .LRC şarkı sözü taranıp eklendi!`
+            `${result.tracks.length} + ${result.matchedLyricsCount} LRC — ${t.winLoadedMsg}`
           );
         } else {
-          setScanMessage('Seçilen Windows klasöründe desteklenen müzik dosyası bulunamadı.');
+          setScanMessage(t.winNoAudioMsg);
         }
       } catch (err) {
         console.warn('Windows default scan failed:', err);
         setIsScanning(false);
-        setScanError('Windows müzik klasörü taranırken hata oluştu.');
+        setScanError(t.winScanErrMsg);
       }
       return;
     }
@@ -282,16 +276,14 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     setFoundCount(0);
     setMatchedLyricsCount(0);
     setScanMessage(null);
-    setCurrentStatusText('Telefonun tüm dahili depolaması & müzik klasörleri taranıyor...');
+    setCurrentStatusText(t.phoneScanningMsg);
 
     try {
       const result = await NativeBridge.scanInternalStorageMusic();
       setIsScanning(false);
 
       if (result.permissionDenied) {
-        setScanError(
-          'Dahili depolama izni verilmedi. Lütfen Android izin penceresinden "Müzik ve Ses" erişimine izin verip tekrar deneyin.'
-        );
+        setScanError(t.permStorageWaitMsg);
         return;
       }
 
@@ -302,17 +294,15 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
       if (result.tracks.length > 0) {
         onTracksAdded(result.tracks, { replaceExisting: false, selectedFolders: [] });
         setScanMessage(
-          `Telefon hafızasından ${result.tracks.length} müzik ve ${result.matchedLyricsCount} adet .LRC şarkı sözü otomatik okunup eklendi!`
+          `${result.tracks.length} + ${result.matchedLyricsCount} LRC — ${t.phoneLoadedMsg}`
         );
       } else {
-        setScanMessage(
-          'Telefonun dahili depolamasında yeni ses dosyası bulunamadı. Müzik dosyalarınızın Music veya Download klasöründe olduğundan emin olun.'
-        );
+        setScanMessage(t.phoneNoAudioMsg);
       }
     } catch (err) {
       console.warn('Internal storage scan failed:', err);
       setIsScanning(false);
-      setScanError('Dahili depolama taranırken beklenmeyen bir hata oluştu.');
+      setScanError(t.phoneScanErrMsg);
     }
   };
 
@@ -323,7 +313,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     setFoundCount(0);
     setMatchedLyricsCount(0);
     setScanMessage(null);
-    setCurrentStatusText('Windows seçili klasörler yeniden taranıyor...');
+    setCurrentStatusText(t.winRescanningMsg);
 
     try {
       const result = await NativeBridge.scanWindowsSpecificFolders(targets, includeSubfolders);
@@ -337,14 +327,14 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
           selectedFolders: targets,
         });
         setScanMessage(
-          `Seçili klasörlerden ${result.tracks.length} müzik ve ${result.matchedLyricsCount} adet .LRC söz yenilendi!`
+          `${result.tracks.length} + ${result.matchedLyricsCount} LRC — ${t.winRescanOkMsg}`
         );
       } else {
-        setScanMessage('Seçili Windows klasöründe müzik dosyası bulunamadı.');
+        setScanMessage(t.winRescanEmptyMsg);
       }
     } catch {
       setIsScanning(false);
-      setScanError('Windows klasörü yeniden taranırken hata oluştu.');
+      setScanError(t.winRescanErrMsg);
     }
   };
 
@@ -354,7 +344,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
       setIsScanning(true);
       setScanComplete(false);
       setScanError(null);
-      setCurrentStatusText('Windows klasör seçim penceresi açılıyor...');
+      setCurrentStatusText(t.winPickerOpeningMsg);
       try {
         const result = await NativeBridge.pickWindowsMusicFolder(includeSubfolders);
         setIsScanning(false);
@@ -369,14 +359,14 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
           });
           const folderLabel = result.folderPaths.map((p) => p.split(/[\\/]/).pop() || p).join(', ');
           setScanMessage(
-            `"${folderLabel}" klasöründen ${result.tracks.length} müzik ve ${result.matchedLyricsCount} adet .LRC söz yüklendi!`
+            `${folderLabel}: ${result.tracks.length} + ${result.matchedLyricsCount} LRC — ${t.folderNameLoadedMsg}`
           );
         } else {
-          setScanMessage('Seçilen Windows klasöründe desteklenen müzik dosyası bulunamadı.');
+          setScanMessage(t.winNoAudioMsg);
         }
       } catch {
         setIsScanning(false);
-        setScanError('Windows klasörü taranırken hata oluştu.');
+        setScanError(t.winScanErrMsg);
       }
       return;
     }
@@ -397,13 +387,13 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     setFoundCount(0);
     setMatchedLyricsCount(0);
     setScanMessage(null);
-    setCurrentStatusText('Klasör seçimi bekleniyor...');
+    setCurrentStatusText(t.waitingFolderSelectMsg);
 
     try {
       const result = await scanDirectoryViaApi(
         (count, name) => {
           setFoundCount(count);
-          setCurrentStatusText(`${name} taranıyor...`);
+          setCurrentStatusText(`${t.scanningFolderNameMsg}: ${name}`);
         },
         { includeSubfolders }
       );
@@ -419,10 +409,10 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
           selectedFolders: [result.folderName],
         });
         setScanMessage(
-          `"${result.folderName}" klasöründen ${result.tracks.length} parça ve ${result.matchedLyricsCount} adet .LRC şarkı sözü taranıp yüklendi!`
+          `${result.folderName}: ${result.tracks.length} + ${result.matchedLyricsCount} LRC — ${t.folderNameLoadedMsg}`
         );
       } else {
-        setScanMessage(`"${result.folderName}" klasöründe ses dosyası bulunamadı.`);
+        setScanMessage(`${result.folderName}: ${t.folderNameEmptyMsg}`);
       }
     } catch (err: any) {
       setIsScanning(false);
@@ -496,15 +486,13 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
         });
         setScanMessage(
           result.folderName
-            ? `"${result.folderName}" klasöründen ${result.tracks.length} parça ve ${totalLrc} şarkı sözü (.lrc) yüklendi!`
-            : `${result.tracks.length} müzik ve ${totalLrc} şarkı sözü (.lrc) eşleştirilip eklendi!`
+            ? `${result.folderName}: ${result.tracks.length} + ${totalLrc} LRC — ${t.folderNameLoadedMsg}`
+            : `${result.tracks.length} + ${totalLrc} LRC — ${t.folderLoadedMsg}`
         );
       } else if (extraLrcMatches > 0) {
-        setScanMessage(
-          `${extraLrcMatches} adet .LRC şarkı sözü dosyası mevcut müziklerle eşleştirildi!`
-        );
+        setScanMessage(`${extraLrcMatches} ${t.lrcMatchedMsg}`);
       } else {
-        setScanMessage('Seçilen dosya/klasörde yeni müzik veya eşleşen .LRC bulunamadı.');
+        setScanMessage(t.nothingNewFoundMsg);
       }
     } catch (err) {
       console.warn('Unified file scan error:', err);
@@ -521,7 +509,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
     setIsScanning(true);
     setScanComplete(false);
     setScanMessage(null);
-    setCurrentStatusText('İnternet üzerinden 1000x1000 24-Bit albüm kapakları ve metadata taranıyor...');
+    setCurrentStatusText(t.fetchingCoversMsg);
 
     try {
       const result = await batchEnrichTracksMetadata(
@@ -530,17 +518,15 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
           setFoundCount(processed);
           setCurrentStatusText(
             matched
-              ? `✓ ${title} için 24-bit albüm kapağı bulundu! (${processed}/${total})`
-              : `Aranıyor: ${title} (${processed}/${total})`
+              ? `✓ ${t.coverFoundProgressMsg} ${title} (${processed}/${total})`
+              : `${t.searchingTrackProgressMsg} ${title} (${processed}/${total})`
           );
         }
       );
 
       setIsScanning(false);
       setScanComplete(true);
-      setScanMessage(
-        `${result.updatedCount} parçanın albüm kapağı ve metadata bilgileri internet üzerinden taranıp başarıyla güncellendi!`
-      );
+      setScanMessage(`${result.updatedCount} ${t.coversUpdatedMsg}`);
 
       if (onUpdateTracks) {
         onUpdateTracks(result.enrichedTracks);
@@ -554,12 +540,16 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
   // Single track internet cover fetcher
   const handleFetchSingleTrackCover = async (track: AudioTrack) => {
     try {
-      setCurrentStatusText(`${track.title} için kapak aranıyor...`);
+      setCurrentStatusText(`${t.searchingSingleCoverMsg} ${track.title}...`);
       const meta = await searchOnlineMetadata(track.title, track.artist);
       if (meta && meta.coverUrl) {
         track.coverUrl = meta.coverUrl;
-        if (meta.artist && (!track.artist || track.artist === 'Bilinmeyen')) track.artist = meta.artist;
-        if (meta.album && (!track.album || track.album === 'Bilinmeyen Albüm')) track.album = meta.album;
+        if (meta.artist && (!track.artist || track.artist === 'Bilinmeyen' || track.artist === t.unknownArtist)) {
+          track.artist = meta.artist;
+        }
+        if (meta.album && (!track.album || track.album === 'Bilinmeyen Albüm' || track.album === t.unknownAlbum)) {
+          track.album = meta.album;
+        }
 
         if (track.sourceType === 'file') {
           await MusicDatabase.saveTracks([track]);
@@ -567,10 +557,10 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
         if (onUpdateTracks) {
           onUpdateTracks([...existingTracks]);
         }
-        setScanMessage(`"${track.title}" için 1000x1000 24-bit albüm kapağı bulundu ve eklendi!`);
+        setScanMessage(`${track.title} — ${t.singleCoverFoundMsg}`);
       } else {
         setScanComplete(true);
-        setScanMessage(`"${track.title}" için internette uygun albüm kapağı bulunamadı.`);
+        setScanMessage(`${track.title} — ${t.singleCoverNotFoundMsg}`);
       }
     } catch (e) {
       console.warn('Single cover fetch error:', e);
@@ -612,7 +602,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
             </h2>
             <p className="text-xs text-neutral-400">
               {showNativeFolderPicker
-                ? 'Yalnızca taramak istediğiniz klasörü veya klasörleri seçin'
+                ? t.scannerOnlyFolderHint
                 : t.scannerSubtitle}
             </p>
           </div>
@@ -623,7 +613,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
           <div className="bg-amber-500/10 border border-amber-500/30 p-4 rounded-2xl flex flex-col items-center justify-center gap-2.5 text-center animate-pulse">
             <Loader2 className="w-7 h-7 text-amber-400 animate-spin" />
             <div className="text-xs font-bold text-neutral-100">
-              İşlem Devam Ediyor... {foundCount > 0 ? `(${foundCount})` : ''}
+              {t.scanningInProgress} {foundCount > 0 ? `(${foundCount})` : ''}
             </div>
             <div className="text-[11px] font-mono text-neutral-400 truncate max-w-sm">
               {currentStatusText}
@@ -636,7 +626,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
           <div className="bg-rose-500/10 border border-rose-500/30 p-3.5 rounded-2xl flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
             <div className="flex flex-col gap-1">
-              <div className="text-xs font-bold text-rose-300">İzin veya Tarama Uyarısı</div>
+              <div className="text-xs font-bold text-rose-300">{t.scannerAlertTitle}</div>
               <div className="text-[11px] text-neutral-300 leading-relaxed">{scanError}</div>
             </div>
           </div>
@@ -647,7 +637,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
           <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-2xl flex items-start gap-3">
             <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
             <div className="flex flex-col gap-1">
-              <div className="text-xs font-bold text-emerald-300">İşlem Başarıyla Tamamlandı!</div>
+              <div className="text-xs font-bold text-emerald-300">{t.scannerSuccessTitle}</div>
               <div className="text-[11px] text-neutral-300 leading-relaxed">{scanMessage}</div>
               {matchedDetails.length > 0 && (
                 <div className="mt-1 pt-1 border-t border-emerald-500/20 text-[10px] font-mono text-emerald-400/90 flex flex-col gap-0.5">
@@ -657,7 +647,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                     </div>
                   ))}
                   {matchedDetails.length > 4 && (
-                    <div>...ve {matchedDetails.length - 4} parça daha</div>
+                    <div>...+{matchedDetails.length - 4} {t.andMoreTracks}</div>
                   )}
                 </div>
               )}
@@ -682,7 +672,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                 }`}
               >
                 <FolderSearch className="w-3.5 h-3.5" />
-                <span>Müzik Klasörleri ({deviceFolders.length})</span>
+                <span>{t.musicFoldersTitle} ({deviceFolders.length})</span>
               </button>
               <button
                 type="button"
@@ -694,14 +684,14 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                 }`}
               >
                 <FolderTree className="w-3.5 h-3.5" />
-                <span>Depolamada Gezin</span>
+                <span>{t.browseStorageTab}</span>
               </button>
             </div>
 
             {isLoadingFolders ? (
               <div className="py-10 flex flex-col items-center justify-center gap-2 text-neutral-400 text-xs">
                 <Loader2 className="w-6 h-6 text-amber-400 animate-spin" />
-                <span>Telefondaki klasörler taranıyor...</span>
+                <span>{t.scanningDeviceFolders}</span>
               </div>
             ) : folderPickerTab === 'detected' ? (
               <div className="flex flex-col gap-2.5">
@@ -712,7 +702,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                       type="text"
                       value={folderSearchQuery}
                       onChange={(e) => setFolderSearchQuery(e.target.value)}
-                      placeholder="Klasör adı ara (örn: FLAC, Music, Download)..."
+                      placeholder={t.searchFolderPlaceholder}
                       className="w-full bg-neutral-950 border border-neutral-800 rounded-xl pl-9 pr-3 py-2 text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-amber-400/60"
                     />
                   </div>
@@ -720,7 +710,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                     type="button"
                     onClick={loadNativeFolders}
                     className="p-2 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/50 text-neutral-300 cursor-pointer"
-                    title="Listeyi Yenile"
+                    title={t.rescanFolderBtn}
                   >
                     <RefreshCw className="w-4 h-4" />
                   </button>
@@ -729,9 +719,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                 {filteredDeviceFolders.length === 0 ? (
                   <div className="p-6 rounded-2xl bg-neutral-950 border border-neutral-800 text-center text-xs text-neutral-400 flex flex-col items-center gap-2">
                     <Folder className="w-6 h-6 text-neutral-600" />
-                    <span>
-                      Müzik içeren klasör bulunamadı. &ldquo;Depolamada Gezin&rdquo; sekmesinden manuel klasör seçebilirsiniz.
-                    </span>
+                    <span>{t.noMusicFoldersFound}</span>
                   </div>
                 ) : (
                   <div className="max-h-60 overflow-y-auto flex flex-col gap-1.5 pr-1">
@@ -814,7 +802,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                             type="button"
                             onClick={() => handleBrowseDirectory(browseState.parentPath)}
                             className="p-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 shrink-0 cursor-pointer"
-                            title="Üst Klasör"
+                            title={t.parentFolderTitle}
                           >
                             <CornerLeftUp className="w-3.5 h-3.5" />
                           </button>
@@ -824,7 +812,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                             {browseState.path || '/storage/emulated/0'}
                           </span>
                           <span className="text-[10px] text-neutral-500">
-                            Bu klasörde doğrudan {browseState.currentAudioCount} ses dosyası var
+                            {t.directAudioCountPrefix} {browseState.currentAudioCount} {t.directAudioCountSuffix}
                           </span>
                         </div>
                       </div>
@@ -839,14 +827,14 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                             : 'bg-neutral-900 border border-neutral-700 text-neutral-200 hover:border-amber-400/60'
                         }`}
                       >
-                        {pickedFolderPaths.includes(browseState.path) ? 'Seçildi ✓' : 'Bu Klasörü Seç'}
+                        {pickedFolderPaths.includes(browseState.path) ? t.folderSelectedBtn : t.selectThisFolderBtn}
                       </button>
                     </div>
 
                     <div className="max-h-56 overflow-y-auto flex flex-col gap-1.5 pr-1">
                       {browseState.directories.length === 0 ? (
                         <div className="p-5 rounded-xl bg-neutral-950 border border-neutral-800 text-center text-xs text-neutral-500">
-                          Alt klasör yok
+                          {t.noSubfolders}
                         </div>
                       ) : (
                         browseState.directories.map((dir) => {
@@ -864,7 +852,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                                 type="button"
                                 onClick={() => togglePickedFolder(dir.path)}
                                 className="p-1 rounded-md cursor-pointer shrink-0"
-                                title="Klasörü seç / kaldır"
+                                title={t.toggleFolderTitle}
                               >
                                 <div
                                   className={`w-5 h-5 rounded-md border flex items-center justify-center ${
@@ -937,7 +925,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                   onClick={() => setPickedFolderPaths([])}
                   className="px-3 py-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-400 text-xs font-semibold cursor-pointer"
                 >
-                  Temizle
+                  {t.resetLabel}
                 </button>
               )}
               <button
@@ -995,10 +983,10 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
             <div className="bg-neutral-950/80 p-4 rounded-2xl border border-neutral-800 flex flex-col gap-2 text-xs text-neutral-300">
               <div className="flex items-center gap-2 text-amber-400 font-bold">
                 <Sparkles className="w-4 h-4" />
-                <span>Tek Tuşla Müzik + Şarkı Sözü (.LRC) Taraması</span>
+                <span>{t.oneTapScanTitle}</span>
               </div>
               <p className="text-[11px] text-neutral-400 leading-relaxed">
-                Telefonunuzdaki müzikler ve <span className="text-neutral-200 font-semibold">.LRC</span> şarkı sözü dosyaları tek taramada otomatik eşleştirilip kalıcı hafızaya kaydedilir. Albüm kapaklarını internetten ayrı olarak bulabilirsiniz.
+                {t.oneTapScanDesc}
               </p>
             </div>
 
@@ -1030,12 +1018,12 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                   <span className="text-neutral-100 font-semibold">{t.scanFolderBtn}</span>
                   <span className="text-[10px] text-neutral-500">
                     {selectiveFolderOnly
-                      ? 'Sadece seçeceğiniz klasör taranır'
+                      ? t.modeFolderDesc
                       : isNativeApk
-                      ? 'Telefonun tüm müzik ve .LRC dosyaları taranır'
+                      ? t.modeInternalDesc
                       : isWindowsExe
-                      ? 'Windows Müzik ve İndirilenler klasörü taranır'
-                      : 'Cihazdan çoklu müzik ve .LRC dosyası seçilir'}
+                      ? t.modeWinDesc
+                      : t.modeFilesDesc}
                   </span>
                 </div>
                 <input
@@ -1086,23 +1074,23 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                   )}
                   <div className="flex flex-col">
                     <span className="text-[13px] leading-tight">
-                      Müzikleri &amp; Şarkı Sözlerini (.LRC) Tara
+                      {t.scanInternalBtn}
                     </span>
                     <span className="text-[10px] font-semibold opacity-75">
                       {selectiveFolderOnly
                         ? isWindowsExe
-                          ? 'Windows Klasöründen Seç (.FLAC / .MP3 / .LRC)'
+                          ? t.selectWinFolderBtn
                           : t.pickFolderBtn
                         : isNativeApk
-                        ? 'Dahili Depolama (Tüm Müzikler + .LRC)'
+                        ? t.scanInternalActionBtn
                         : isWindowsExe
-                        ? 'Windows Müzik Klasörlerini Tara (C:\\Users\\...\\Music)'
-                        : 'Müzik & .LRC Dosyalarını Seç'}
+                        ? t.scanWinMusicActionBtn
+                        : t.pickAudioLrcBtn}
                     </span>
                   </div>
                 </div>
                 <span className="text-[10px] font-mono bg-neutral-950/20 px-2.5 py-1 rounded-lg shrink-0 ml-2">
-                  {selectiveFolderOnly ? t.pickFolderBtn : 'TARA'}
+                  {selectiveFolderOnly ? t.pickFolderBtn : t.scanActionBtn}
                 </span>
               </button>
 
@@ -1126,7 +1114,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
             {existingTracks.length > 0 && (
               <div className="flex flex-col gap-2 pt-2 border-t border-neutral-800">
                 <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center justify-between">
-                  <span>Kütüphanedeki Parçalar &amp; Söz / Kapak Durumu ({existingTracks.length})</span>
+                  <span>{t.libraryLyricsCoverStatus} ({existingTracks.length})</span>
                 </span>
 
                 <div className="max-h-44 overflow-y-auto flex flex-col gap-1.5 p-1">
@@ -1158,18 +1146,18 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
                         {track.hasSeparateLrc || track.lyrics ? (
                           <span className="text-[9px] font-mono text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 flex items-center gap-1">
                             <Check className="w-2.5 h-2.5" />
-                            <span>{track.lrcFileName ? track.lrcFileName : 'LRC Gömülü'}</span>
+                            <span>{track.lrcFileName ? track.lrcFileName : t.lrcEmbeddedBadge}</span>
                           </span>
                         ) : (
                           <span className="text-[9px] font-mono text-neutral-500 bg-neutral-900 px-1.5 py-0.5 rounded border border-neutral-800">
-                            Söz Yok
+                            {t.noLyricsBadge}
                           </span>
                         )}
 
                         <button
                           onClick={() => handleFetchSingleTrackCover(track)}
                           className="p-1 text-neutral-400 hover:text-cyan-400 hover:bg-neutral-800 rounded transition-colors cursor-pointer"
-                          title="İnternetten bu parça için kapak ara"
+                          title={t.fetchOnlineCover}
                         >
                           <Globe className="w-3.5 h-3.5" />
                         </button>

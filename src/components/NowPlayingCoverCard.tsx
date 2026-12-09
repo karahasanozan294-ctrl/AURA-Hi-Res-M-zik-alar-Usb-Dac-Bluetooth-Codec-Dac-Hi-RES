@@ -108,7 +108,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
     bpc: 8,
     bpp: 24,
     totalColors: '16.777.216 (24-Bit)',
-    colorGamut: 'Display-P3 (Geniş Renk Gamutu)',
+    colorGamut: 'Display-P3 Wide Gamut',
     luminance: 0.48,
     ambientGlow: '0 20px 60px rgba(194, 102, 42, 0.35), 0 0 85px rgba(194, 102, 42, 0.18)',
   });
@@ -264,7 +264,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             {hasRenderableCover ? (
               <img
                 src={currentTrack!.coverUrl}
-                alt={currentTrack?.title || 'Albüm Kapağı'}
+                alt={currentTrack?.title || t.coverView}
                 referrerPolicy="no-referrer"
                 onError={() => setCoverLoadError(true)}
                 className={`w-full h-full object-cover object-center transition-transform duration-700 ${
@@ -275,13 +275,13 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
               <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#111113]">
                 <img
                   src="/pwa-512x512.png"
-                  alt="AURA Hi RES Müzik Çalar"
+                  alt={`${t.brandShort} ${t.brandSuffix}`}
                   referrerPolicy="no-referrer"
                   className="w-40 h-40 sm:w-44 sm:h-44 object-contain drop-shadow-[0_12px_28px_rgba(245,158,11,0.28)]"
                 />
                 <div className="flex flex-col items-center gap-0.5 max-w-full px-5 -mt-1 text-center">
                   <span className="font-bold text-sm text-white/95 line-clamp-1">
-                    AURA Hi RES Müzik Çalar
+                    {t.brandShort} {t.brandSuffix}
                   </span>
                   <span className="text-[11px] font-mono tracking-wider uppercase text-amber-300/85">
                     HI-RES AUDIO · 32-BIT DSP
@@ -305,7 +305,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 />
                 <div className="flex flex-col items-center gap-0.5 max-w-full">
                   <span className="font-bold text-sm text-white/95 line-clamp-1">
-                    {currentTrack?.title || 'AURA Hi RES Müzik Çalar'}
+                    {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
                   </span>
                   <span className="text-[11px] font-mono tracking-wider uppercase text-amber-300/85">
                     {currentTrack?.format || 'FLAC'} · {formatRateText}
@@ -332,8 +332,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                   className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                     isLiked ? 'text-emerald-400' : 'text-white/75 hover:text-white'
                   }`}
-                  title="Favorilere Ekle"
-                  aria-label="Beğen"
+                  title={isLiked ? t.favoriteRemove : t.favoriteAdd}
+                  aria-label={t.likeLabel}
                 >
                   <ThumbsUp className="w-3.5 h-3.5" />
                 </button>
@@ -350,8 +350,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                   className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                     isDisliked ? 'text-rose-400' : 'text-white/75 hover:text-white'
                   }`}
-                  title="Beğenme"
-                  aria-label="Beğenme"
+                  title={t.dislikeLabel}
+                  aria-label={t.dislikeLabel}
                 >
                   <ThumbsDown className="w-3.5 h-3.5" />
                 </button>
@@ -369,8 +369,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                       ? 'bg-amber-400/25 border-amber-400/60 text-amber-300'
                       : 'bg-black/55 border-white/15 text-white/80 hover:text-white'
                   }`}
-                  title="24-Bit Renk Analizi"
-                  aria-label="24-Bit Renk Analizi"
+                  title={t.rgbAnalysisLabel}
+                  aria-label={t.rgbAnalysisLabel}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                 </button>
@@ -537,8 +537,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 ? 'bg-amber-400 text-black font-bold'
                 : 'bg-white/10 hover:bg-white/20 text-amber-400'
             }`}
-            title="VU Metre ve FFT Spektrumu Göster/Gizle"
-            aria-label="VU Metre ve FFT Spektrumu"
+            title={t.vuSpectrumToggle}
+            aria-label={t.vuSpectrumToggle}
           >
             <Activity className="w-4 h-4" />
           </button>
@@ -643,8 +643,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           type="button"
           onClick={() => onSeek(Math.max(0, currentTime - 10))}
           className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
-          title="10 sn Geri"
-          aria-label="10 saniye geri"
+          title={t.seekBack10}
+          aria-label={t.seekBack10}
         >
           <RotateCcw className="w-4 h-4" />
         </button>
@@ -688,8 +688,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           type="button"
           onClick={() => onSeek(Math.min(duration, currentTime + 10))}
           className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
-          title="10 sn İleri"
-          aria-label="10 saniye ileri"
+          title={t.seekForward10}
+          aria-label={t.seekForward10}
         >
           <RotateCw className="w-4 h-4" />
         </button>
@@ -732,7 +732,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             type="button"
             onClick={() => onOpenSettings && onOpenSettings('output')}
             className="mt-1 w-full max-w-[390px] px-2.5 py-1 rounded-xl border border-white/10 bg-black/40 hover:border-amber-400/40 text-[10.5px] font-mono-numbers tabular-nums text-white/75 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
-            title="Gerçek Çıkış Kalitesi & DAC / Bluetooth Codec Ayarları"
+            title={t.realOutputQualityTitle}
           >
             {/* Row 1: Real Sample Rate · Real Bit Depth · Driver · Track Codec */}
             <div className="w-full flex items-center justify-center gap-1.5 truncate">
@@ -767,11 +767,11 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                   ? `BT ${realQuality?.codecBadge || 'Codec'}`
                   : routeKind === 'usbdac'
                     ? 'USB DAC'
-                    : realQuality?.codecBadge || 'Sistem Çıkışı'}
+                    : realQuality?.codecBadge || t.systemOutput}
               </span>
               <span className="text-white/30" aria-hidden="true">·</span>
               <span className="text-white/75 truncate max-w-[130px] sm:max-w-[165px]">
-                {realQuality?.deviceName || 'Dahili Çıkış'}
+                {realQuality?.deviceName || t.internalOutput}
               </span>
               {realQuality?.codecSpecLine && (
                 <>

@@ -1,5 +1,7 @@
 import { AudioTrack, BluetoothCodecConfig, DacConfig } from '../types/audio';
 import { AudioHardwareInfo, NativeBridge, NativePlaybackState } from './nativeBridge';
+import { TranslationDict } from '../i18n/types';
+import { en as fallbackEn } from '../i18n/packs/packEnTr';
 
 export type ActiveRouteKind = 'usbdac' | 'bluetooth' | 'headphones' | 'speaker';
 
@@ -72,6 +74,7 @@ export function resolveRealAudioQuality(params: {
   hardwareInfo: AudioHardwareInfo | null;
   hardwareSampleRate: number;
   isPlaying?: boolean;
+  t?: TranslationDict;
 }): RealAudioQualitySnapshot {
   const {
     currentTrack,
@@ -79,6 +82,7 @@ export function resolveRealAudioQuality(params: {
     nativeDirect,
     hardwareInfo,
     hardwareSampleRate,
+    t = fallbackEn,
   } = params;
 
   const isNativeEnv = hardwareInfo?.isNativeApk ?? NativeBridge.isNativeApk();
@@ -123,7 +127,7 @@ export function resolveRealAudioQuality(params: {
     const fmtMode = dacConfig.sampleFormatMode || 'auto';
     if (fmtMode === 'float32') {
       actualBitsNumeric = 32;
-      actualBitDepthLabel = 'Float32 (Hazır)';
+      actualBitDepthLabel = `Float32 (${t.readyLabel})`;
       actualBitDepthShort = 'Float32';
     } else if (fmtMode === '32_8_24') {
       actualBitsNumeric = 32;
@@ -213,12 +217,12 @@ export function resolveRealAudioQuality(params: {
   }
 
   let routeLabel = isNativeEnv
-    ? 'Dahili Hoparlör'
+    ? t.internalSpeaker
     : isWinExe
-      ? 'Windows Ses Çıkışı'
-      : 'Sistem Ses Çıkışı';
-  let deviceName = nativeDirect?.activeDeviceName || hardwareInfo?.deviceModel || 'Dahili Çıkış';
-  let codecBadge = isNativeEnv ? 'Dahili DAC' : isWinExe ? 'WASAPI DSP' : 'WebAudio 32f';
+      ? t.winAudioOutput
+      : t.systemOutput;
+  let deviceName = nativeDirect?.activeDeviceName || hardwareInfo?.deviceModel || t.internalOutput;
+  let codecBadge = isNativeEnv ? t.internalDacLabel : isWinExe ? 'WASAPI DSP' : 'WebAudio 32f';
   let codecSpecLine = `${formatSampleRateKhz(actualSampleRateHz)} · ${actualBitDepthShort}`;
   let isCodecVerifiedLive = isNativeEnv || isLiveNative;
 
@@ -229,7 +233,7 @@ export function resolveRealAudioQuality(params: {
       hardwareInfo?.activeUsbDac?.deviceName ||
       webUsbDevice?.name ||
       nativeDirect?.activeDeviceName ||
-      'Harici USB DAC';
+      t.externalUsbDac;
     codecBadge = 'USB DAC';
     const usbMaxSr = hardwareInfo?.activeUsbDac?.maxSampleRateHz;
     const usbMaxBits = hardwareInfo?.activeUsbDac?.maxBits;
@@ -262,7 +266,7 @@ export function resolveRealAudioQuality(params: {
       nativeDirect?.btDeviceName ||
       hardwareInfo?.activeBluetooth?.deviceName ||
       webBtDevice?.name ||
-      'Bluetooth Ses Cihazı';
+      t.btAudioDevice;
 
     const btVerifiedExplicit =
       typeof nativeDirect?.btCodecVerified === 'boolean'
@@ -303,16 +307,16 @@ export function resolveRealAudioQuality(params: {
         }
 
         const cleanDiag = /securityexception|privileged/i.test(rawDiag)
-          ? 'Sistem Korumalı (A2DP)'
-          : rawDiag || 'Sistem Korumalı (A2DP)';
+          ? t.systemProtectedA2dp
+          : rawDiag || t.systemProtectedA2dp;
 
         const bitOrReason =
           btBits >= 24
             ? `${btBits} Bit`
             : permMissing
-              ? 'BT İzni Gerekli'
+              ? t.btPermissionRequired
               : privBlocked
-                ? 'Sistem Korumalı (24/32b Ayar)'
+                ? t.systemProtectedSetting
                 : cleanDiag;
         codecSpecLine = `${rateLabel} · ${bitOrReason}`;
         isCodecVerifiedLive = false;
@@ -333,26 +337,26 @@ export function resolveRealAudioQuality(params: {
     } else {
       // Browser Chromium cannot expose negotiated A2DP codec via Web APIs
       codecBadge = 'BT (Web)';
-      codecSpecLine = `${deviceName} · Tarayıcı BT Akışı`;
+      codecSpecLine = `${deviceName} · ${t.webBtStream}`;
       isCodecVerifiedLive = false;
     }
   } else if (routeKind === 'headphones') {
-    routeLabel = 'Kablolu Hi-Fi';
+    routeLabel = t.wiredHiFi;
     deviceName =
       nativeDirect?.activeDeviceName ||
       hardwareInfo?.activeWinDefaultName ||
       wiredDevice?.name ||
-      '3.5mm / Kablolu Kulaklık';
+      t.wiredHeadphones;
     codecBadge = isWinExe ? 'WASAPI Hi-Fi' : '3.5mm Hi-Fi';
     codecSpecLine = `${isWinExe ? 'WASAPI Hi-Fi' : 'Analog DAC'} · ${formatSampleRateKhz(actualSampleRateHz)} · ${actualBitDepthShort}`;
   } else {
-    routeLabel = isNativeEnv ? 'Dahili Hoparlör' : isWinExe ? 'Windows Ses Çıkışı' : 'Web Çıkışı';
+    routeLabel = isNativeEnv ? t.internalSpeaker : isWinExe ? t.winAudioOutput : t.webOutputLabel;
     const firstActiveWeb = hardwareInfo?.outputDevices?.find((d) => d.isActive) || hardwareInfo?.outputDevices?.[0];
     deviceName = isNativeEnv
-      ? nativeDirect?.activeDeviceName || `${hardwareInfo?.deviceManufacturer || ''} ${hardwareInfo?.deviceModel || 'Hoparlör'}`.trim()
+      ? nativeDirect?.activeDeviceName || `${hardwareInfo?.deviceManufacturer || ''} ${hardwareInfo?.deviceModel || t.internalSpeaker}`.trim()
       : (isWinExe && hardwareInfo?.activeWinDefaultName) ||
         firstActiveWeb?.name ||
-        (isWinExe ? 'Windows WASAPI Hoparlör / DAC' : 'Tarayıcı Ses Çıkışı');
+        (isWinExe ? 'Windows WASAPI DAC' : t.browserAudioOutput);
     codecBadge = isNativeEnv ? driverLabel : isWinExe ? 'WASAPI' : 'WebAudio DSP';
     codecSpecLine = `${formatSampleRateKhz(actualSampleRateHz)} · ${actualBitDepthShort}`;
   }

@@ -76,7 +76,11 @@ interface ArtistGroup {
   tracks: AudioTrack[];
 }
 
-const getTrackFolderPath = (track: AudioTrack): string => {
+const getTrackFolderPath = (
+  track: AudioTrack,
+  studioFolder = '/Studio Samples',
+  localFolder = '/Local Files'
+): string => {
   if (track.nativePath) {
     const normalized = track.nativePath.replace(/\\/g, '/');
     const idx = normalized.lastIndexOf('/');
@@ -85,9 +89,9 @@ const getTrackFolderPath = (track: AudioTrack): string => {
     }
   }
   if (track.sourceType === 'demo') {
-    return '/Stüdyo Örnekleri';
+    return `/${studioFolder}`;
   }
-  return '/Yerel Dosyalar';
+  return `/${localFolder}`;
 };
 
 const getFolderDisplayName = (folderPath: string): string => {
@@ -133,7 +137,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
   const folderGroups = useMemo<FolderGroup[]>(() => {
     const map = new Map<string, AudioTrack[]>();
     for (const track of tracks) {
-      const path = getTrackFolderPath(track);
+      const path = getTrackFolderPath(track, t.studioSamplesFolder, t.localFilesFolder);
       const list = map.get(path) || [];
       list.push(track);
       map.set(path, list);
@@ -144,14 +148,14 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
         name: getFolderDisplayName(path),
         tracks: items,
       }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
-  }, [tracks]);
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [tracks, t.studioSamplesFolder, t.localFilesFolder]);
 
   // Build album groups
   const albumGroups = useMemo<AlbumGroup[]>(() => {
     const map = new Map<string, AlbumGroup>();
     for (const track of tracks) {
-      const albumName = (track.album || 'Bilinmeyen Albüm').trim();
+      const albumName = (track.album || t.unknownAlbum).trim();
       const existing = map.get(albumName);
       const usableCover =
         track.coverUrl &&
@@ -161,7 +165,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
       if (!existing) {
         map.set(albumName, {
           name: albumName,
-          artist: track.artist || 'Bilinmeyen Sanatçı',
+          artist: track.artist || t.unknownArtist,
           coverUrl: usableCover,
           coverColor: track.coverColor,
           tracks: [track],
@@ -171,16 +175,14 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
         if (!existing.coverUrl && usableCover) existing.coverUrl = usableCover;
       }
     }
-    return Array.from(map.values()).sort((a, b) =>
-      a.name.localeCompare(b.name, 'tr')
-    );
-  }, [tracks]);
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [tracks, t.unknownAlbum, t.unknownArtist]);
 
   // Build artist groups
   const artistGroups = useMemo<ArtistGroup[]>(() => {
     const map = new Map<string, { albums: Set<string>; tracks: AudioTrack[]; coverUrl?: string; coverColor?: string }>();
     for (const track of tracks) {
-      const artistName = (track.artist || 'Bilinmeyen Sanatçı').trim();
+      const artistName = (track.artist || t.unknownArtist).trim();
       const usableCover =
         track.coverUrl &&
         !track.coverUrl.startsWith('content://media/external/audio/albumart')
@@ -192,7 +194,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
         coverUrl: usableCover,
         coverColor: track.coverColor,
       };
-      entry.albums.add(track.album || 'Bilinmeyen Albüm');
+      entry.albums.add(track.album || t.unknownAlbum);
       entry.tracks.push(track);
       if (!entry.coverUrl && usableCover) entry.coverUrl = usableCover;
       map.set(artistName, entry);
@@ -205,8 +207,8 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
         albumsCount: val.albums.size,
         tracks: val.tracks,
       }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
-  }, [tracks]);
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [tracks, t.unknownAlbum, t.unknownArtist]);
 
   // Build format groups
   const formatGroups = useMemo(() => {
@@ -229,7 +231,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
     const directTracks: AudioTrack[] = [];
 
     for (const track of tracks) {
-      const folderPath = getTrackFolderPath(track);
+      const folderPath = getTrackFolderPath(track, t.studioSamplesFolder, t.localFilesFolder);
       const segs = folderPath.split('/').filter(Boolean);
 
       const matchesPrefix = currentSegments.every((seg, idx) => segs[idx] === seg);
@@ -249,16 +251,16 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
         fullPath: `/${[...currentSegments, name].join('/')}`,
         count,
       }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+      .sort((a, b) => a.name.localeCompare(b.name));
 
     return { currentSegments, childFolders, directTracks };
-  }, [tracks, hierarchyPath]);
+  }, [tracks, hierarchyPath, t.studioSamplesFolder, t.localFilesFolder]);
 
   const sortTracks = (list: AudioTrack[]): AudioTrack[] => {
     if (sortBy === 'default') return list;
     return [...list].sort((a, b) => {
-      if (sortBy === 'title') return a.title.localeCompare(b.title, 'tr');
-      if (sortBy === 'artist') return a.artist.localeCompare(b.artist, 'tr');
+      if (sortBy === 'title') return a.title.localeCompare(b.title);
+      if (sortBy === 'artist') return a.artist.localeCompare(b.artist);
       if (sortBy === 'format') return a.format.localeCompare(b.format);
       if (sortBy === 'duration') return b.duration - a.duration;
       return 0;
@@ -438,8 +440,8 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                 ? 'text-rose-400 hover:bg-rose-500/10'
                 : 'text-neutral-500 hover:text-neutral-200 hover:bg-white/10'
             }`}
-            title={isLiked ? 'Favorilerden çıkar' : 'Favorilere ekle'}
-            aria-label={isLiked ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+            title={isLiked ? t.favoriteRemove : t.favoriteAdd}
+            aria-label={isLiked ? t.favoriteRemove : t.favoriteAdd}
           >
             <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
           </button>
@@ -452,8 +454,8 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                 onRemoveTrack(track.id);
               }}
               className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
-              title="Kitaplıktan Kaldır"
-              aria-label="Kitaplıktan Kaldır"
+              title={t.removeFromLibrary}
+              aria-label={t.removeFromLibrary}
             >
               <Trash2 className="w-4 h-4" />
             </button>
@@ -566,20 +568,22 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
   } else if (activeCategory === 'favorites') {
     activeTrackList = favoriteTracks;
   } else if (activeCategory === 'folders' && selectedFolderPath) {
-    activeTrackList = tracks.filter((t) => getTrackFolderPath(t) === selectedFolderPath);
+    activeTrackList = tracks.filter(
+      (tr) => getTrackFolderPath(tr, t.studioSamplesFolder, t.localFilesFolder) === selectedFolderPath
+    );
   } else if (activeCategory === 'albums' && selectedAlbumName) {
     activeTrackList = tracks.filter(
-      (t) => (t.album || 'Bilinmeyen Albüm').trim() === selectedAlbumName
+      (tr) => (tr.album || t.unknownAlbum).trim() === selectedAlbumName
     );
   } else if (
     (activeCategory === 'artists' || activeCategory === 'album_artists') &&
     selectedArtistName
   ) {
     activeTrackList = tracks.filter(
-      (t) => (t.artist || 'Bilinmeyen Sanatçı').trim() === selectedArtistName
+      (tr) => (tr.artist || t.unknownArtist).trim() === selectedArtistName
     );
   } else if (activeCategory === 'formats' && selectedFormatFilter) {
-    activeTrackList = tracks.filter((t) => t.format === selectedFormatFilter);
+    activeTrackList = tracks.filter((tr) => tr.format === selectedFormatFilter);
   }
 
   // Global search override when user types inside Kitaplık Home
@@ -885,10 +889,10 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
           >
             <UploadCloud className="w-6 h-6 text-amber-400" />
             <span className="text-xs font-semibold text-neutral-200">
-              Cihazdan Müzik Ekle veya Buraya Sürükle
+              {t.dragDropTitle}
             </span>
             <span className="text-[11px] text-neutral-400">
-              FLAC · ALAC · WAV · MP3 · MP4 · AAC · OGG desteklenir
+              {t.dragDropSubtitle}
             </span>
           </button>
         </div>
@@ -902,7 +906,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
           {/* Sort Control Strip */}
           <div className="flex items-center justify-between gap-2 px-1">
             <span className="text-xs text-neutral-400 font-mono-numbers">
-              {applySearchFilter(activeTrackList).length} parça listeleniyor
+              {applySearchFilter(activeTrackList).length} {t.tracksListed}
             </span>
             <div className="flex items-center gap-1.5">
               <ArrowUpDown className="w-3.5 h-3.5 text-neutral-500" />
@@ -910,13 +914,13 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
                 className="bg-neutral-900 border border-neutral-800 rounded-xl px-2.5 py-1 text-xs text-neutral-200 focus:outline-none focus:border-amber-400/50 cursor-pointer"
-                aria-label="Sıralama ölçütü"
+                aria-label={t.sortLabel}
               >
-                <option value="default">Varsayılan Sıra</option>
-                <option value="title">Ada Göre (A-Z)</option>
-                <option value="artist">Sanatçıya Göre</option>
-                <option value="format">Ses Formatına Göre</option>
-                <option value="duration">Süreye Göre</option>
+                <option value="default">{t.sortDefault}</option>
+                <option value="title">{t.sortTitleAsc}</option>
+                <option value="artist">{t.sortArtist}</option>
+                <option value="format">{t.sortFormat}</option>
+                <option value="duration">{t.sortDuration}</option>
               </select>
             </div>
           </div>
@@ -927,13 +931,13 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
               <div className="flex flex-col gap-1">
                 <span className="text-sm font-bold text-neutral-200">
                   {activeCategory === 'favorites'
-                    ? 'Henüz favori şarkınız yok'
-                    : 'Listede eşleşen şarkı bulunamadı'}
+                    ? t.emptyFavoritesTitle
+                    : t.emptyNoMatches}
                 </span>
                 <span className="text-xs text-neutral-400">
                   {activeCategory === 'favorites'
-                    ? 'Oynatıcıda veya listede kalp simgesine dokunarak favorilere ekleyebilirsiniz.'
-                    : 'Klasör Tara veya Dosya Ekle butonlarıyla müzik ekleyebilirsiniz.'}
+                    ? t.emptyFavoritesHint
+                    : t.emptyNoMatchesHint}
                 </span>
               </div>
               {activeCategory === 'favorites' && (
@@ -942,7 +946,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                   onClick={() => handleOpenCategory('all')}
                   className="px-4 py-2 rounded-xl bg-amber-400/15 border border-amber-400/40 text-amber-300 text-xs font-semibold cursor-pointer"
                 >
-                  Tüm Şarkılara Göz At
+                  {t.browseAllSongs}
                 </button>
               )}
             </div>
@@ -1006,7 +1010,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                   : 'text-neutral-400 hover:text-neutral-100'
               }`}
             >
-              Kök Dizin
+              {t.rootFolder}
             </button>
             {hierarchyNodes.currentSegments.map((seg, idx) => {
               const target = `/${hierarchyNodes.currentSegments.slice(0, idx + 1).join('/')}`;
@@ -1048,7 +1052,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                         {sub.name}
                       </span>
                       <span className="text-[11px] text-neutral-400">
-                        {sub.count} dosya içeriyor
+                        {sub.count} {t.containsFiles}
                       </span>
                     </div>
                   </div>
@@ -1175,8 +1179,8 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                   </span>
                   <span className="text-xs text-neutral-400">
                     {grp.format === 'FLAC' || grp.format === 'ALAC' || grp.format === 'WAV'
-                      ? 'Hi-Res Lossless'
-                      : 'Compressed Audio'}
+                      ? t.hiResLossless
+                      : t.compressedAudio}
                   </span>
                 </div>
               </div>

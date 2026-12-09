@@ -1,4 +1,5 @@
 import { AppDesignPreset, AppTheme, DesignSkinId, ThemeId } from '../types/audio';
+import { TranslationDict } from '../i18n/types';
 
 export const APP_THEMES: AppTheme[] = [
   {
@@ -150,6 +151,41 @@ export const APP_DESIGN_PRESETS: AppDesignPreset[] = [
     cardRadiusClass: 'rounded-2xl',
   },
 ];
+
+
+
+export function getLocalizedThemeName(id: ThemeId, t: TranslationDict): string {
+  switch (id) {
+    case 'amber': return t.themeAmber;
+    case 'cyan': return t.themeCyan;
+    case 'emerald': return t.themeEmerald;
+    case 'sapphire': return t.themeSapphire;
+    case 'purple': return t.themePurple;
+    case 'rosegold': return t.themeRosegold;
+    case 'crimson': return t.themeCrimson;
+    case 'oled': return t.themeOled;
+    default: return t.themeAmber;
+  }
+}
+
+export function getLocalizedDesignPreset(
+  id: DesignSkinId,
+  t: TranslationDict
+): { name: string; subtitle: string; badge: string } {
+  switch (id) {
+    case 'liquid_glass':
+      return { name: t.skinLiquidName, subtitle: t.skinLiquidDesc, badge: t.skinLiquidBadge };
+    case 'vinyl_hi_fi':
+      return { name: t.skinVinylName, subtitle: t.skinVinylDesc, badge: t.skinVinylBadge };
+    case 'pure_oled':
+      return { name: t.skinOledName, subtitle: t.skinOledDesc, badge: t.skinOledBadge };
+    case 'cyber_prism':
+      return { name: t.skinPrismName, subtitle: t.skinPrismDesc, badge: t.skinPrismBadge };
+    case 'obsidian_studio':
+    default:
+      return { name: t.skinObsidianName, subtitle: t.skinObsidianDesc, badge: t.skinObsidianBadge };
+  }
+}
 
 export function getDesignPreset(id?: string | null): AppDesignPreset {
   return APP_DESIGN_PRESETS.find((d) => d.id === id) || APP_DESIGN_PRESETS[0];

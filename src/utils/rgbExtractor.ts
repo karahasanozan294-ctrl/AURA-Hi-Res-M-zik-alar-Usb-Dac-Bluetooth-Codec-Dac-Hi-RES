@@ -128,7 +128,7 @@ function createRgbInfo(r: number, g: number, b: number): RgbColorInfo {
     bpc: 8,
     bpp: 24,
     totalColors: '16.777.216 (24-Bit)',
-    colorGamut: isWideGamut ? 'Display-P3 (Geniş Renk Gamutu)' : 'sRGB TrueColor (24-Bit)',
+    colorGamut: isWideGamut ? 'Display-P3 Wide Gamut' : 'sRGB TrueColor (24-Bit)',
     luminance: Number(luminance.toFixed(3)),
     ambientGlow: `0 0 45px rgba(${r}, ${g}, ${b}, 0.35), 0 0 90px rgba(${r}, ${g}, ${b}, 0.15)`,
   };

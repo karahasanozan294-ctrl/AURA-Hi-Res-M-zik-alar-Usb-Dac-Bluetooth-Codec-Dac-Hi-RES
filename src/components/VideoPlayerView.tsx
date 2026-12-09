@@ -208,13 +208,13 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           .filter((d) => d.kind === 'audiooutput' && d.deviceId)
           .map((d, idx) => ({
             deviceId: d.deviceId,
-            label: d.label || (d.deviceId === 'default' ? 'Varsayılan Sistem Çıkışı' : `Ses Çıkışı #${idx + 1}`),
+            label: d.label || (d.deviceId === 'default' ? t.defaultSystemOutput : `${t.audioOutputPrefix} #${idx + 1}`),
           }));
         setOutputDevices(outs);
       }
     } catch {}
     setSelectedSinkId(audioEngine.selectedSinkId || '');
-  }, []);
+  }, [t.defaultSystemOutput, t.audioOutputPrefix]);
 
   const syncOutputSink = useCallback(async () => {
     const targetSink = audioEngine.selectedSinkId || '';
@@ -476,7 +476,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
 
       if (newVideos.length > 0) {
         mergeVideos(newVideos, true);
-        setStatusMessage(`${newVideos.length} video eklendi (${newVideos[0].format}).`);
+        setStatusMessage(`${newVideos.length} (${newVideos[0].format}) — ${t.videoFolderFoundMsg}`);
       } else if (subOnly.length > 0 && activeVideo) {
         try {
           const text = await subOnly[0].text();
@@ -490,13 +490,13 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             return next;
           });
           setSubtitlesEnabled(true);
-          setStatusMessage(`Altyazı yüklendi: ${subOnly[0].name}`);
+          setStatusMessage(`${t.videoSubLoadedMsg} ${subOnly[0].name}`);
         } catch {}
       } else {
-        setStatusMessage('Seçilen dosyalar arasında tanınan video veya altyazı (.srt/.vtt) bulunamadı.');
+        setStatusMessage(t.videoFilesNotRecognizedMsg);
       }
     },
-    [activeVideo, mergeVideos]
+    [activeVideo, mergeVideos, t]
   );
 
   // Pick individual video files (Windows native dialog or Web file picker)
@@ -508,7 +508,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         const res = await NativeBridge.pickWindowsVideoFiles();
         if (!res.canceled && res.videos.length > 0) {
           mergeVideos(res.videos, true);
-          setStatusMessage(`${res.videos.length} video Windows üzerinden eklendi.`);
+          setStatusMessage(`${res.videos.length} ${t.videoWinAddedMsg}`);
         }
       } finally {
         setIsScanning(false);
@@ -528,9 +528,9 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         if (!res.canceled) {
           if (res.videos.length > 0) {
             mergeVideos(res.videos, true);
-            setStatusMessage(`Klasörden ${res.videos.length} video bulundu.`);
+            setStatusMessage(`${res.videos.length} ${t.videoFolderFoundMsg}`);
           } else {
-            setStatusMessage('Seçilen klasörde desteklenen video bulunamadı.');
+            setStatusMessage(t.videoFolderEmptyMsg);
           }
         }
       } finally {
@@ -554,23 +554,23 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         const res = await NativeBridge.scanWindowsDefaultVideos(true);
         if (res.videos.length > 0) {
           mergeVideos(res.videos, true);
-          setStatusMessage(`Bilgisayardan ${res.videos.length} video tarandı.`);
+          setStatusMessage(`${res.videos.length} ${t.videoPcScannedMsg}`);
         } else {
-          setStatusMessage('Videolar ve İndirilenler klasöründe video bulunamadı.');
+          setStatusMessage(t.videoPcEmptyMsg);
         }
         return;
       }
       if (isAndroidApk) {
         const res = await NativeBridge.scanAndroidInternalVideos();
         if (res.permissionDenied) {
-          setStatusMessage('Android video/medya okuma izni reddedildi. Lütfen Ayarlar > İzinler’den izin verin.');
+          setStatusMessage(t.videoAndroidPermDeniedMsg);
           return;
         }
         if (res.videos.length > 0) {
           mergeVideos(res.videos, true);
-          setStatusMessage(`Telefondan ${res.videos.length} video tarandı.`);
+          setStatusMessage(`${res.videos.length} ${t.videoPhoneScannedMsg}`);
         } else {
-          setStatusMessage('Telefon hafızasında video bulunamadı veya dosya seçiciyle ekleyin.');
+          setStatusMessage(t.videoPhoneEmptyMsg);
         }
         return;
       }
@@ -583,11 +583,11 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   // Generate an instant built-in GPU test video clip (WebM VP9/VP8) if user wants immediate check
   const handleGenerateTestCinemaClip = async () => {
     if (typeof MediaRecorder === 'undefined') {
-      setStatusMessage('Tarayıcı yerleşik test klibi kaydını desteklemiyor; cihazdan video dosyası seçin.');
+      setStatusMessage(t.videoTestClipUnsupportedMsg);
       return;
     }
     setIsScanning(true);
-    setStatusMessage('4K/HD GPU test klibi hazırlanıyor...');
+    setStatusMessage(t.videoTestClipPrepMsg);
     try {
       const canvas = document.createElement('canvas');
       canvas.width = 1920;
@@ -695,7 +695,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       const file = new File([blob], 'AURA_Cinema_GPU_Test_1080p.webm', { type: mime });
       const created = await createVideoItemsFromFiles([file]);
       if (created.length > 0) {
-        created[0].title = 'AURA Cinema GPU Test Klibi';
+        created[0].title = `${t.brandShort} — ${t.gpuTestClipBtn}`;
         created[0].width = 1920;
         created[0].height = 1080;
         created[0].resolutionTag = '1080p FHD';
@@ -706,10 +706,10 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           created[0].audioChannels = 2;
         }
         mergeVideos(created, true);
-        setStatusMessage('Yerleşik GPU test klibi oluşturuldu ve eklendi.');
+        setStatusMessage(t.videoTestClipCreatedMsg);
       }
     } catch {
-      setStatusMessage('Test klibi oluşturulamadı.');
+      setStatusMessage(t.videoTestClipErrMsg);
     } finally {
       setIsScanning(false);
     }
@@ -729,15 +729,13 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         await el.play();
         setPlaybackError(null);
       } catch (err) {
-        setPlaybackError(
-          'Tarayıcı / WebView bu dosya biçimini yerleşik dekoder ile başlatamadı. Alttaki "Harici Oynatıcıda Aç" butonunu kullanabilirsiniz.'
-        );
+        setPlaybackError(t.videoDecodeErrMsg);
         console.warn('Video play failed:', err);
       }
     } else {
       el.pause();
     }
-  }, [activeVideo, onRequestStopMusic, syncOutputSink]);
+  }, [activeVideo, onRequestStopMusic, syncOutputSink, t.videoDecodeErrMsg]);
 
   const handleSeek = (sec: number) => {
     const el = videoRef.current;
@@ -814,7 +812,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     setActiveId(null);
     setIsPlaying(false);
     await VideoDatabase.clearVideos();
-    setStatusMessage('Video listesi temizlendi.');
+    setStatusMessage(`${t.videoListTitle}: 0`);
   };
 
   const handleOpenExternal = async () => {
@@ -826,8 +824,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     if (!ok) {
       setStatusMessage(
         isWinExe || isAndroidApk
-          ? 'Sistem harici oynatıcısı bu dosya yolu için açılamadı.'
-          : 'Harici oynatıcı başlatma yalnızca Windows .exe veya Android APK uygulamasında kullanılabilir.'
+          ? t.videoExtErrDesktop
+          : t.videoExtErrUnsupported
       );
     }
   };
@@ -980,7 +978,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       : 'object-contain';
 
   const aspectLabel =
-    aspectMode === 'contain' ? 'Orijinal' : aspectMode === 'cover' ? 'Doldur' : 'Tam Uzat';
+    aspectMode === 'contain' ? t.aspectOriginal : aspectMode === 'cover' ? t.aspectFill : t.aspectStretch;
 
   const cycleAspectMode = () => {
     setAspectMode((prev) =>
@@ -1038,7 +1036,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 return next;
               });
               setSubtitlesEnabled(true);
-              setStatusMessage(`Altyazı eşlendi: ${f.name}`);
+              setStatusMessage(`${t.videoSubLoadedMsg} ${f.name}`);
             } catch {}
           }
           e.target.value = '';
@@ -1220,15 +1218,13 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                   }}
                   onError={() => {
                     setIsPlaying(false);
-                    setPlaybackError(
-                      `Bu tarayıcı/WebView motoru "${activeVideo.format}" içindeki video veya ses kodeğini doğrudan çözemedi. "Harici Oynatıcıda Aç" ile sisteminizdeki oynatıcıda (VLC / Filmler / MX Player) anında açabilirsiniz.`
-                    );
+                    setPlaybackError(`${activeVideo.format}: ${t.videoDecodeErrMsg}`);
                   }}
                 >
                   {subtitleBlobUrl && subtitlesEnabled && (
                     <track
                       kind="subtitles"
-                      label={activeVideo.subtitleName || 'Altyazı'}
+                      label={activeVideo.subtitleName || t.subtitleLabel}
                       src={subtitleBlobUrl}
                       default
                     />
@@ -1256,7 +1252,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                       {activeAudioSummary ? ` · ${activeAudioSummary}` : ''}
                       {' · '}
                       {formatFileSizeHuman(activeVideo.sizeBytes)}
-                      {activeVideo.subtitleName ? ` · Altyazı: ${activeVideo.subtitleName}` : ''}
+                      {activeVideo.subtitleName ? ` · ${t.subtitleLabel}: ${activeVideo.subtitleName}` : ''}
                     </p>
                   </div>
 
@@ -1326,7 +1322,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                         revealHudTemporarily();
                         handleSeek(Number(e.target.value));
                       }}
-                      aria-label="Video zaman çubuğu"
+                      aria-label={t.videoPlayerTitle}
                       className="flex-1 h-2 accent-amber-400 cursor-pointer"
                     />
                     <span className="text-[11px] font-mono-numbers text-white/70 w-12 shrink-0">
@@ -1350,7 +1346,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                         type="button"
                         onClick={() => handleSeek(currentTime - 10)}
                         className="min-w-[44px] min-h-[44px] rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
-                        title="-10 sn"
+                        title={t.seekBack10}
                       >
                         <RotateCcw className="w-4 h-4" />
                       </button>
@@ -1359,7 +1355,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                         type="button"
                         onClick={() => handleSeek(currentTime + 10)}
                         className="min-w-[44px] min-h-[44px] rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
-                        title="+10 sn"
+                        title={t.seekForward10}
                       >
                         <RotateCw className="w-4 h-4" />
                       </button>
@@ -1370,7 +1366,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                           type="button"
                           onClick={() => setIsMuted((m) => !m)}
                           className="min-w-[40px] min-h-[44px] rounded-xl hover:bg-white/15 text-white flex items-center justify-center cursor-pointer"
-                          title={isMuted ? 'Sesi Aç' : 'Sessize Al'}
+                          title={isMuted ? t.unmuteLabel : t.muteLabel}
                         >
                           {isMuted || volume === 0 ? (
                             <VolumeX className="w-4 h-4 text-rose-400" />
@@ -1389,7 +1385,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                             setVolume(val);
                             if (val > 0 && isMuted) setIsMuted(false);
                           }}
-                          aria-label="Video ses düzeyi"
+                          aria-label={t.audioOutputPrefix}
                           className="w-16 sm:w-24 accent-amber-400 cursor-pointer"
                         />
                       </div>
@@ -1400,7 +1396,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                         type="button"
                         onClick={cyclePlaybackRate}
                         className="min-h-[44px] px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-mono-numbers font-bold cursor-pointer"
-                        title="Oynatma Hızı"
+                        title={t.playbackSpeedLabel}
                       >
                         {playbackRate}x
                       </button>
@@ -1409,7 +1405,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                         type="button"
                         onClick={cycleAspectMode}
                         className="min-h-[44px] px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer hidden sm:flex items-center"
-                        title="En-Boy Oranı"
+                        title={t.aspectRatioLabel}
                       >
                         {aspectLabel}
                       </button>
@@ -1441,7 +1437,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                             ? 'bg-amber-400/25 text-amber-300'
                             : 'bg-white/10 hover:bg-white/20 text-white'
                         }`}
-                        title="Görüntü Kalibrasyonu"
+                        title={t.videoCalibrationLabel}
                       >
                         <SlidersHorizontal className="w-4 h-4" />
                       </button>
@@ -1450,7 +1446,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                         type="button"
                         onClick={handleTogglePiP}
                         className="min-w-[44px] min-h-[44px] rounded-xl bg-white/10 hover:bg-white/20 text-white hidden sm:flex items-center justify-center cursor-pointer"
-                        title="Resim İçinde Resim (PiP)"
+                        title={t.pipLabel}
                       >
                         <PictureInPicture2 className="w-4 h-4" />
                       </button>
@@ -1498,7 +1494,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     <Sparkles className="w-4 h-4 text-amber-400" />
-                    <span>GPU Test Klibi Oluştur</span>
+                    <span>{t.gpuTestClipBtn}</span>
                   </button>
                 </div>
               </div>
@@ -1513,7 +1509,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                   <div className="flex items-center gap-2 min-w-0">
                     <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                     <span className="truncate sm:whitespace-normal">
-                      Bu videodaki özel ses izi (örn. DTS-HD MA / TrueHD / AC-3) tarayıcı dekoderinde sessiz görünüyor — kayıpsız tam ses için harici oynatıcıyı kullanabilirsiniz.
+                      {t.silentCodecAlert}
                     </span>
                   </div>
                   {(isWinExe || isAndroidApk) && (
@@ -1533,18 +1529,18 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   {activeVideo ? (
                     <span className="font-mono-numbers opacity-85">
-                      Donanım GPU Akışı · {activeVideo.resolutionTag} · {activeVideo.format}
+                      {t.hwGpuStreamLabel} · {activeVideo.resolutionTag} · {activeVideo.format}
                       {activeVideo.width > 0 ? ` · ${activeVideo.width}×${activeVideo.height}` : ''}
-                      {liveFps ? ` · Canlı ${liveFps} FPS` : ' · 60 / 120+ FPS Hazır'}
-                      {activeAudioSummary ? ` · Ses Kalitesi: ${activeAudioSummary}` : ''}
+                      {liveFps ? ` · ${liveFps} ${t.liveFpsSuffix}` : ` · ${t.fpsReadySuffix}`}
+                      {activeAudioSummary ? ` · ${t.audioOutputPrefix}: ${activeAudioSummary}` : ''}
                       {audioStreamStatus === 'active'
-                        ? ' · Ses Aktif (Direct)'
+                        ? ` · ${t.activeShort}`
                         : audioStreamStatus === 'muted'
-                        ? ' · Sessiz'
+                        ? ` · ${t.muteLabel}`
                         : ''}
                     </span>
                   ) : (
-                    <span className="opacity-70">Video seçildiğinde çözünürlük, FPS ve ses çıkışı analizi burada görünür.</span>
+                    <span className="opacity-70">{t.selectVideoHint}</span>
                   )}
                 </div>
 
@@ -1558,10 +1554,10 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                           ? 'bg-amber-400 text-neutral-950 font-bold'
                           : 'btn-industrial-outline'
                       }`}
-                      title="Sinema Sub-Bas (+4.5dB) & Pre-Amp Güçlendirici"
+                      title={t.cinemaBassTooltip}
                     >
                       <Volume2 className={`w-3.5 h-3.5 ${cinemaBassBoost ? 'text-neutral-950' : 'text-amber-400'}`} />
-                      <span>Sinema Bas + PreAmp</span>
+                      <span>{t.bassShort} + PreAmp</span>
                     </button>
 
                     <button
@@ -1570,7 +1566,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                       className="min-h-[38px] px-3 rounded-xl btn-industrial-outline text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                     >
                       <Captions className="w-3.5 h-3.5 text-amber-400" />
-                      <span>{activeVideo.subtitleName ? `Altyazı: ${activeVideo.subtitleName}` : t.loadSubtitleBtn}</span>
+                      <span>{activeVideo.subtitleName ? `${t.subtitleLabel}: ${activeVideo.subtitleName}` : t.loadSubtitleBtn}</span>
                     </button>
 
                     {(isWinExe || isAndroidApk) && (
@@ -1591,7 +1587,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
                   <span className="opacity-75 font-semibold flex items-center gap-1.5">
                     <Volume2 className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Video Ses Çıkışı (BT / USB DAC / Hoparlör)</span>
+                    <span>{t.videoOutputLabel}</span>
                   </span>
                   <select
                     value={selectedSinkId || 'default'}
@@ -1616,7 +1612,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-white/10">
                   <label className="flex flex-col gap-1 text-xs">
                     <div className="flex justify-between font-mono-numbers">
-                      <span>Parlaklık</span>
+                      <span>{t.brightnessLabel}</span>
                       <span>{brightnessPct}%</span>
                     </div>
                     <input
@@ -1630,7 +1626,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                   </label>
                   <label className="flex flex-col gap-1 text-xs">
                     <div className="flex justify-between font-mono-numbers">
-                      <span>Kontrast</span>
+                      <span>{t.contrastLabel}</span>
                       <span>{contrastPct}%</span>
                     </div>
                     <input
@@ -1644,7 +1640,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                   </label>
                   <label className="flex flex-col gap-1 text-xs">
                     <div className="flex justify-between font-mono-numbers">
-                      <span>Canlılık</span>
+                      <span>{t.saturationLabel}</span>
                       <span>{saturationPct}%</span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -1665,7 +1661,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                         }}
                         className="text-[11px] font-semibold text-amber-400 hover:underline cursor-pointer shrink-0"
                       >
-                        Sıfırla
+                        {t.resetLabel}
                       </button>
                     </div>
                   </label>
@@ -1679,7 +1675,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         <aside className="lg:col-span-4 industrial-card rounded-2xl p-3 sm:p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-bold uppercase tracking-wider opacity-80">
-              Video Listesi ({videos.length})
+              {t.videoListTitle} ({videos.length})
             </h2>
             {videos.length > 0 && (
               <button
@@ -1688,7 +1684,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 className="text-xs text-rose-400 hover:text-rose-300 font-semibold flex items-center gap-1 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Temizle</span>
+                <span>{t.resetLabel}</span>
               </button>
             )}
           </div>
@@ -1700,7 +1696,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Video, 8K, MKV, MP4 ara..."
+              placeholder={t.searchVideoPlaceholder}
               className="w-full bg-black/20 border border-white/10 rounded-xl pl-8 pr-3 py-2 text-xs focus:outline-none focus:border-amber-400/60"
             />
           </div>
@@ -1709,7 +1705,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           <div className="grid grid-cols-4 gap-1 bg-black/20 p-1 rounded-xl">
             {(
               [
-                ['all', 'Tümü'],
+                ['all', t.allFilterLabel],
                 ['uhd', '8K / 4K'],
                 ['mkv_avi', 'MKV / AVI'],
                 ['mp4_webm', 'MP4 / WEB'],
@@ -1735,8 +1731,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             {filteredVideos.length === 0 ? (
               <div className="py-8 text-center text-xs opacity-60">
                 {videos.length === 0
-                  ? 'Henüz video eklenmedi. Üstten dosya seçin veya videoyu ekrana sürükleyin.'
-                  : 'Arama kriterine uyan video bulunamadı.'}
+                  ? t.noVideosDesc
+                  : t.noMatchingVideos}
               </div>
             ) : (
               filteredVideos.map((vid) => {
@@ -1781,7 +1777,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                       type="button"
                       onClick={(e) => handleRemoveVideo(vid.id, e)}
                       className="min-w-[34px] min-h-[34px] rounded-lg opacity-50 hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-400 flex items-center justify-center cursor-pointer shrink-0"
-                      title="Listeden kaldır"
+                      title={t.removeFromListTitle}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1798,14 +1794,14 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
                 onClick={handlePlayPrevVideo}
                 className="flex-1 min-h-[40px] rounded-xl btn-industrial-outline text-xs font-semibold justify-center cursor-pointer"
               >
-                Önceki Video
+                {t.prevVideoBtn}
               </button>
               <button
                 type="button"
                 onClick={handlePlayNextVideo}
                 className="flex-1 min-h-[40px] rounded-xl btn-industrial-outline text-xs font-semibold justify-center cursor-pointer"
               >
-                Sonraki Video
+                {t.nextVideoBtn}
               </button>
             </div>
           )}

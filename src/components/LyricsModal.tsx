@@ -99,12 +99,12 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
         if (onUpdateCover) {
           onUpdateCover(currentTrack.id, meta.coverUrl);
         }
-        setSearchFeedback('✓ 1000x1000 24-Bit Kapak Bulundu!');
+        setSearchFeedback(`✓ ${t.singleCoverFoundMsg}`);
       } else {
-        setSearchFeedback('Kapak bulunamadı.');
+        setSearchFeedback(t.coverNotFoundMsg);
       }
     } catch {
-      setSearchFeedback('Arama hatası oluştu.');
+      setSearchFeedback(t.coverSearchErrMsg);
     } finally {
       setIsSearchingCover(false);
     }
@@ -222,7 +222,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
               <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[11px] font-medium">
                 <FileText className="w-3.5 h-3.5" />
                 <span className="truncate max-w-[220px]">
-                  LRC: {currentTrack.lrcFileName || 'Ayrı dosya'}
+                  LRC: {currentTrack.lrcFileName || t.separateFileLabel}
                 </span>
               </div>
             )}
@@ -264,11 +264,11 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
               <div className="flex flex-col gap-4 h-full">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                    Şarkı Sözü veya LRC Zaman Kodlarını Yapıştırın
+                    {t.pasteLyricsTitle}
                   </span>
                   <label className="flex items-center gap-1.5 px-3 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded-lg text-xs font-semibold cursor-pointer transition-colors">
                     <Upload className="w-3.5 h-3.5" />
-                    <span>.LRC Dosyası Yükle</span>
+                    <span>{t.uploadLrcBtn}</span>
                     <input
                       type="file"
                       accept=".lrc,.txt"
@@ -281,7 +281,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
                 <textarea
                   value={customLyricsText}
                   onChange={(e) => setCustomLyricsText(e.target.value)}
-                  placeholder={`Örnek standart .LRC formatı:\n[00:04.20] Şarkı sözü satırı\n[00:08.50] İkinci mısra burada\n\nVeya doğrudan düz metin yapıştırabilirsiniz.`}
+                  placeholder={t.lyricsTextareaPlaceholder}
                   className="flex-1 w-full bg-neutral-950 border border-neutral-800 rounded-2xl p-4 text-xs font-mono text-neutral-200 placeholder:text-neutral-600 focus:outline-none focus:border-amber-500/60 resize-none min-h-[300px]"
                 />
 

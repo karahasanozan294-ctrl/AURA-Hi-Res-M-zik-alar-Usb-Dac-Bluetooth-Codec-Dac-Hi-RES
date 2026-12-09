@@ -62,7 +62,12 @@ import {
   ThemeId,
   UsbDacDevice,
 } from '../types/audio';
-import { APP_DESIGN_PRESETS, APP_THEMES } from '../utils/appDesigns';
+import {
+  APP_DESIGN_PRESETS,
+  APP_THEMES,
+  getLocalizedDesignPreset,
+  getLocalizedThemeName,
+} from '../utils/appDesigns';
 import { audioEngine, EQ_PRESETS } from '../audio/audioEngine';
 import {
   AudioHardwareInfo,
@@ -281,16 +286,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setPermissionStatus(updated);
     if (granted) {
       NativeBridge.showPlaybackNotification(
-        'AURA Hi RES Bildirim Testi',
-        'Hi-Res Ses Motoru Hazır',
+        `${t.brandShort} ${t.notifPermTitle}`,
+        'Hi-Res Audio Engine',
         `${hardwareInfo?.nativeSampleRateHz || hardwareSampleRate} Hz · ${dacConfig.bitDepth}-Bit PCM`,
         true
       );
-      setHwStatusMessage('Bildirim izni verildi ve durum çubuğuna test bildirimi gönderildi.');
+      setHwStatusMessage(t.notifTestOk);
     } else {
-      setHwStatusMessage(
-        'Bildirim izni henüz onaylanmadı. Telefon Ayarları > Uygulamalar > AURA Hi RES Müzik Çalar bölümünden de kontrol edebilirsiniz.'
-      );
+      setHwStatusMessage(t.notifTestFail);
     }
   };
 
@@ -298,9 +301,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const granted = await NativeBridge.requestBluetoothPermission();
     await refreshHardwareAndPermissions();
     if (granted) {
-      setHwStatusMessage('Yakındaki Cihazlar (Bluetooth) izni verildi. Canlı LDAC / LHDC / aptX bit derinliği ve örnekleme hızı okunuyor.');
+      setHwStatusMessage(t.btPermOk);
     } else {
-      setHwStatusMessage('Bluetooth codec okumak için Telefon Ayarları > Uygulamalar > AURA Hi RES > İzinler > Yakındaki cihazlar iznini etkinleştirin.');
+      setHwStatusMessage(t.btPermFail);
     }
   };
 
@@ -321,14 +324,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onInternalTracksAdded(result.tracks);
           }
           setHwStatusMessage(
-            `Windows müzik klasöründen ${result.tracks.length} şarkı ve ${result.matchedLyricsCount} adet .LRC söz dosyası kütüphaneye eklendi!`
+            `${result.tracks.length} (${result.matchedLyricsCount} .LRC) — ${t.winScanOk}`
           );
         } else {
-          setHwStatusMessage('Seçilen Windows klasöründe ses dosyası bulunamadı.');
+          setHwStatusMessage(t.winScanEmpty);
         }
       } catch {
         setIsScanningInternalFromSettings(false);
-        setHwStatusMessage('Windows klasörü taranırken hata oluştu.');
+        setHwStatusMessage(t.winScanErr);
       }
       return;
     }
@@ -346,7 +349,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setPermissionStatus(NativeBridge.getPermissionStatus());
 
     if (result.permissionDenied) {
-      setHwStatusMessage('Dahili depolama izni verilmediği için müzik taraması başlatılamadı.');
+      setHwStatusMessage(t.storageDeniedErr);
       return;
     }
 
@@ -356,10 +359,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onInternalTracksAdded(result.tracks);
       }
       setHwStatusMessage(
-        `Telefon dahili depolamasından ${result.tracks.length} şarkı ve ${result.matchedLyricsCount} adet .LRC söz dosyası kütüphaneye eklendi!`
+        `${result.tracks.length} (${result.matchedLyricsCount} .LRC) — ${t.phoneScanOk}`
       );
     } else {
-      setHwStatusMessage('Telefonun dahili depolamasında ses dosyası bulunamadı.');
+      setHwStatusMessage(t.phoneScanEmpty);
     }
   };
 
@@ -373,14 +376,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     sublabel: string;
     badge: string;
   }> = [
-    { rate: 44100, label: '44.1 kHz', sublabel: 'Red Book CD / Kayıpsız', badge: 'CD' },
-    { rate: 48000, label: '48.0 kHz', sublabel: 'Stüdyo Prodüksiyon', badge: 'Standart' },
-    { rate: 88200, label: '88.2 kHz', sublabel: '2x CD Katı Hi-Res', badge: '2x CD' },
-    { rate: 96000, label: '96.0 kHz', sublabel: 'Stüdyo Master Hi-Res', badge: 'Hi-Res' },
-    { rate: 176400, label: '176.4 kHz', sublabel: '4x CD Katı Ultra Master', badge: '4x CD' },
-    { rate: 192000, label: '192.0 kHz', sublabel: 'Odyofil Ultra Master', badge: 'Ultra' },
-    { rate: 384000, label: '384.0 kHz', sublabel: 'DXD Stüdyo Master', badge: 'DXD' },
-    { rate: 748000, label: '748.0 kHz', sublabel: 'Ultra DAC DSD Rekonstrüksiyon', badge: 'DSD' },
+    { rate: 44100, label: '44.1 kHz', sublabel: t.srRedBook, badge: 'CD' },
+    { rate: 48000, label: '48.0 kHz', sublabel: t.srStudio, badge: t.driverStandardBadge },
+    { rate: 88200, label: '88.2 kHz', sublabel: t.sr2xCd, badge: '2x CD' },
+    { rate: 96000, label: '96.0 kHz', sublabel: t.srHiRes, badge: 'Hi-Res' },
+    { rate: 176400, label: '176.4 kHz', sublabel: t.sr4xCd, badge: '4x CD' },
+    { rate: 192000, label: '192.0 kHz', sublabel: t.srUltra, badge: 'Ultra' },
+    { rate: 384000, label: '384.0 kHz', sublabel: t.srDxd, badge: 'DXD' },
+    { rate: 748000, label: '748.0 kHz', sublabel: t.srDsd, badge: 'DSD' },
   ];
 
   const bluetoothCodecs: Array<{
@@ -396,6 +399,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { id: 'APTX_HD', name: 'aptX HD', rate: '48 kHz / 24-bit', bitrate: '576 kbps' },
     { id: 'AAC', name: 'AAC Audio', rate: '48 kHz / 24-bit', bitrate: '320 kbps' },
   ];
+
+  const getEqPresetLabel = (id: string, fallback: string) => {
+    switch (id) {
+      case 'flat': return t.eqPresetFlat;
+      case 'mega-sub': return t.eqPresetMegaSub;
+      case 'deep-bass': return t.eqPresetDeepBass;
+      case 'edm': return t.eqPresetEdm;
+      case 'rock': return t.eqPresetRock;
+      case 'jazz': return t.eqPresetJazz;
+      case 'vocal': return t.eqPresetVocal;
+      case 'night': return t.eqPresetNight;
+      default: return fallback;
+    }
+  };
 
   const currentThemeObj = APP_THEMES.find((t) => t.id === currentTheme) || APP_THEMES[0];
 
@@ -623,10 +640,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div>
                   <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
                     <Waves className="w-4 h-4 text-amber-400" />
-                    Subwoofer Alçak Geçiren Filtre Motoru
+                    {t.subFilterTitle}
                   </h3>
                   <p className="text-xs text-[#f2efeb]/60 mt-0.5">
-                    Linkwitz-Riley 24 dB/Oktav çift kademeli Butterworth kaskad biquad filtreleme.
+                    {t.subFilterDesc}
                   </p>
                 </div>
                 <button
@@ -637,7 +654,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
                   }`}
                 >
-                  {subConfig.enabled ? 'SUBWOOFER: AKTİF' : 'SUBWOOFER: KAPALI'}
+                  {subConfig.enabled ? t.subStatusOn : t.subStatusOff}
                 </button>
               </div>
 
@@ -646,7 +663,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Cutoff Frequency Slider */}
                 <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
                   <div className="flex justify-between text-xs font-mono">
-                    <span className="font-semibold text-neutral-300">Geçiş / Kesim Frekansı (Cutoff)</span>
+                    <span className="font-semibold text-neutral-300">{t.subCutoffLabel}</span>
                     <span className="font-bold text-amber-400 text-sm">{subConfig.cutoffHz} Hz</span>
                   </div>
                   <input
@@ -678,7 +695,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Subwoofer Gain dB Slider */}
                 <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
                   <div className="flex justify-between text-xs font-mono">
-                    <span className="font-semibold text-neutral-300">Subwoofer Güç Kazancı (Gain)</span>
+                    <span className="font-semibold text-neutral-300">{t.subGainLabel}</span>
                     <span className="font-bold text-amber-400 text-sm">+{subConfig.gainDb} dB</span>
                   </div>
                   <input
@@ -691,10 +708,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="w-full accent-amber-400"
                   />
                   <div className="flex justify-between text-[10px] font-mono text-[#f2efeb]/40">
-                    <span>0 dB (Doğal)</span>
-                    <span>+8 dB (Tavsiye)</span>
-                    <span>+16 dB (Güçlü)</span>
-                    <span>+24 dB (Maks)</span>
+                    <span>{t.subGainNatural}</span>
+                    <span>+8 dB</span>
+                    <span>{t.subGainStrong}</span>
+                    <span>+24 dB</span>
                   </div>
                 </div>
               </div>
@@ -704,7 +721,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Resonance Q Slider */}
                 <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
                   <div className="flex justify-between text-xs font-mono">
-                    <span className="font-semibold text-neutral-300">Rezonans (Q-Faktörü / Eğim)</span>
+                    <span className="font-semibold text-neutral-300">{t.subQLabel}</span>
                     <span className="font-bold text-amber-400">{subConfig.resonanceQ.toFixed(2)}</span>
                   </div>
                   <input
@@ -717,18 +734,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="w-full accent-amber-400"
                   />
                   <div className="flex justify-between text-[10px] text-neutral-500 font-mono">
-                    <span>0.71 (Linkwitz-Riley Düz)</span>
-                    <span>1.4 (Sıkı Vuruş)</span>
-                    <span>2.5 (Rezonant)</span>
+                    <span>{t.subQFlat}</span>
+                    <span>{t.subQPunchy}</span>
+                    <span>2.5 Q</span>
                   </div>
                 </div>
 
                 {/* Phase Invert Control */}
                 <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col justify-between">
                   <div>
-                    <span className="text-xs font-semibold text-neutral-300">Akustik Faz Evirme (Phase Invert)</span>
+                    <span className="text-xs font-semibold text-neutral-300">Phase Invert</span>
                     <p className="text-[10px] text-neutral-400 mt-0.5">
-                      Hoparlör yerleşimi ve oda yansımalarındaki bas sönümlemelerini düzeltir.
+                      {t.subAcousticNote}
                     </p>
                   </div>
                   <div className="flex gap-2 mt-3">
@@ -740,7 +757,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'bg-neutral-900 text-neutral-400 border border-neutral-800'
                       }`}
                     >
-                      0° Normal Faz
+                      0° Normal
                     </button>
                     <button
                       onClick={() => onSubConfigChange({ phaseInvert: true })}
@@ -750,7 +767,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'bg-neutral-900 text-neutral-400 border border-neutral-800'
                       }`}
                     >
-                      180° Ters Faz
+                      180° Invert
                     </button>
                   </div>
                 </div>
@@ -759,7 +776,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* ========================================================= */}
-          {/* 2. DİNAMİK BAS AYARLARI */}
+          {/* 2. DYNAMIC BASS */}
           {/* ========================================================= */}
           {activeTab === 'dynamicbass' && (
             <div className="flex flex-col gap-5 animate-in fade-in duration-150">
@@ -768,10 +785,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div>
                   <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-purple-400" />
-                    Dinamik Bas İşlemcisi & Harmonik Tüp Uyarıcı
+                    {t.dynBassTitle}
                   </h3>
                   <p className="text-xs text-[#f2efeb]/60 mt-0.5">
-                    Küçük hoparlör ve kulaklıklarda sub-basın duyulabilirliğini artıran 2. ve 3. harmonik analog saturasyon.
+                    {t.dynBassDesc}
                   </p>
                 </div>
                 <button
@@ -782,7 +799,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
                   }`}
                 >
-                  {subConfig.dynamicBassEnabled ? 'DİNAMİK BAS: AKTİF' : 'DİNAMİK BAS: KAPALI'}
+                  {subConfig.dynamicBassEnabled ? t.dynBassOn : t.dynBassOff}
                 </button>
               </div>
 
@@ -791,7 +808,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Dynamic Boost Level */}
                 <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
                   <div className="flex justify-between text-xs font-mono">
-                    <span className="font-semibold text-neutral-300">Dinamik Bas Güçlendirme</span>
+                    <span className="font-semibold text-neutral-300">{t.dynBassBoostLabel}</span>
                     <span className="font-bold text-purple-400 text-sm">+{subConfig.dynamicBassLevel} dB</span>
                   </div>
                   <input
@@ -804,18 +821,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="w-full accent-purple-500"
                   />
                   <div className="flex justify-between text-[10px] font-mono text-[#f2efeb]/40">
-                    <span>0 dB (Referans)</span>
-                    <span>+6 dB (Vurucu)</span>
-                    <span>+12 dB (Kulüp)</span>
-                    <span>+18 dB (Ekstrem)</span>
+                    <span>0 dB</span>
+                    <span>+6 dB</span>
+                    <span>{t.dynBassClub}</span>
+                    <span>+18 dB</span>
                   </div>
                 </div>
 
                 {/* Dynamic Punch Saturation */}
                 <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
                   <div className="flex justify-between text-xs font-mono">
-                    <span className="font-semibold text-neutral-300">Dinamik Vuruş Şiddeti (Punch & Atak)</span>
-                    <span className="font-bold text-amber-400 text-sm">%{subConfig.dynamicBassPunch}</span>
+                    <span className="font-semibold text-neutral-300">{t.dynBassPunchLabel}</span>
+                    <span className="font-bold text-amber-400 text-sm">{subConfig.dynamicBassPunch}%</span>
                   </div>
                   <input
                     type="range"
@@ -827,7 +844,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="w-full accent-amber-400"
                   />
                   <span className="text-[10px] text-neutral-400">
-                    Transient atak sıkıştırması ve dalga şekillendirici rezonans sağlar.
+                    {t.dynBassTransientNote}
                   </span>
                 </div>
               </div>
@@ -835,7 +852,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* Dynamic Compression Threshold Slider */}
               <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
                 <div className="flex justify-between text-xs font-mono">
-                  <span className="font-semibold text-neutral-300">Dinamik Sıkıştırma Eşiği (Threshold)</span>
+                  <span className="font-semibold text-neutral-300">{t.dynBassThresholdLabel}</span>
                   <span className="font-bold text-cyan-400">{subConfig.dynamicThresholdDb} dB</span>
                 </div>
                 <input
@@ -848,23 +865,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-full accent-cyan-400"
                 />
                 <div className="flex justify-between text-[10px] font-mono text-[#f2efeb]/40">
-                  <span>-30 dB (Sıkı Headroom)</span>
-                  <span>-18 dB (Standart Stüdyo)</span>
-                  <span>-6 dB (Yüksek Dinamik Aralık)</span>
+                  <span>{t.dynBassTight}</span>
+                  <span>{t.dynBassStandard}</span>
+                  <span>{t.dynBassWide}</span>
                 </div>
               </div>
 
               {/* Quick DSP Character Presets */}
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                  Hızlı Dinamik Bas Karakter Önayarları
+                  {t.dynBassPresetsTitle}
                 </span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   {[
-                    { id: 'punch', label: 'PUNCH', gain: 6, punch: 65, cutoff: 80, desc: 'Sıkı Kaset Vuruşu' },
-                    { id: 'subtle', label: 'SUBTLE', gain: 3, punch: 35, cutoff: 70, desc: 'Hafif Sıcaklık' },
-                    { id: 'club', label: 'CLUB', gain: 11, punch: 80, cutoff: 85, desc: 'Ağır Kulüp Tesisatı' },
-                    { id: 'seismic', label: 'SEISMIC', gain: 16, punch: 95, cutoff: 95, desc: 'Sismik Deprem Bası' },
+                    { id: 'punch', label: 'PUNCH', gain: 6, punch: 65, cutoff: 80, desc: t.dynPresetPunchDesc },
+                    { id: 'subtle', label: 'SUBTLE', gain: 3, punch: 35, cutoff: 70, desc: t.dynPresetSubtleDesc },
+                    { id: 'club', label: 'CLUB', gain: 11, punch: 80, cutoff: 85, desc: t.dynPresetClubDesc },
+                    { id: 'seismic', label: 'SEISMIC', gain: 16, punch: 95, cutoff: 95, desc: t.dynPresetSeismicDesc },
                   ].map((preset) => (
                     <button
                       key={preset.id}
@@ -883,7 +900,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <span className="text-purple-400 font-mono text-xs font-bold">+{preset.gain}dB</span>
                       </div>
                       <span className="text-[10px] text-neutral-400 mt-1">{preset.desc}</span>
-                      <span className="text-[9px] font-mono text-amber-400 mt-1">Kesim: {preset.cutoff}Hz</span>
+                      <span className="text-[9px] font-mono text-amber-400 mt-1">{preset.cutoff} Hz</span>
                     </button>
                   ))}
                 </div>
@@ -907,21 +924,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               badge: string;
               desc: string;
             }> = [
-              { id: 'aaudio', label: 'AAudio', badge: 'NDK C++', desc: 'Düşük gecikmeli modern NDK yolu' },
-              { id: 'audiotrack', label: 'AudioTrack', badge: 'Standart', desc: 'Yüksek uyumluluk & kararlılık' },
-              { id: 'hires', label: 'Hi-Res', badge: 'Direct', desc: 'Yüksek çözünürlüklü doğrudan hat' },
-              { id: 'opensles', label: 'OpenSL ES', badge: 'NDK SL', desc: 'Alternatif donanım NDK kuyruğu' },
+              { id: 'aaudio', label: 'AAudio', badge: 'NDK C++', desc: t.driverAaudioDesc },
+              { id: 'audiotrack', label: 'AudioTrack', badge: t.driverStandardBadge, desc: t.driverAudioTrackDesc },
+              { id: 'hires', label: 'Hi-Res', badge: 'Direct', desc: t.driverHiResDesc },
+              { id: 'opensles', label: 'OpenSL ES', badge: 'NDK SL', desc: t.driverOpenSLDesc },
             ];
 
             const rateModeOptions: Array<{ id: SampleRateMode; label: string }> = [
-              { id: 'follow', label: 'Parçayı Takip Et' },
-              { id: 'codec', label: 'Codec' },
-              { id: 'auto', label: 'Otomatik' },
+              { id: 'follow', label: t.followTrackLabel },
+              { id: 'codec', label: t.codecLabel },
+              { id: 'auto', label: t.autoLabel },
             ];
 
             const formatModeOptions: Array<{ id: SampleFormatMode; label: string }> = [
-              { id: 'codec', label: 'Codec' },
-              { id: 'auto', label: 'Otomatik' },
+              { id: 'codec', label: t.codecLabel },
+              { id: 'auto', label: t.autoLabel },
               { id: '16', label: '16 bit' },
               { id: '24', label: '24 bit' },
               { id: '32', label: '32 bit' },
@@ -930,9 +947,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             ];
 
             const pipeline64Options: Array<{ id: Pipeline64Mode; label: string }> = [
-              { id: 'auto', label: 'Otomatik' },
-              { id: 'enabled', label: 'Etkinleştir' },
-              { id: 'disabled', label: 'Devre dışı bırak' },
+              { id: 'auto', label: t.autoLabel },
+              { id: 'enabled', label: t.enableLabel },
+              { id: 'disabled', label: t.disableLabel },
             ];
 
             const bt = hardwareInfo?.activeBluetooth;
@@ -963,7 +980,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               (!!bt?.privilegedBlocked || /securityexception|privileged/i.test(`${bt?.diagnosticNote || ''} ${bt?.bitrateLabel || ''}`));
             const btCleanDiagNote = bt?.diagnosticNote && !/securityexception|privileged/i.test(bt.diagnosticNote)
               ? bt.diagnosticNote
-              : 'Sistem Korumalı (A2DP)';
+              : t.systemProtectedA2dp;
             const deviceDisplayLine = bt?.connected
               ? btVerifiedNow
                 ? `Bluetooth · ${bt.deviceName} · ${bt.codecName} · ${bt.bitsPerSample} Bit · ${btRateKhzLabel}`
@@ -973,9 +990,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       (bt.bitsPerSample || 0) > 0
                         ? `${bt.bitsPerSample} Bit`
                         : permissionStatus.bluetoothGranted === false
-                          ? 'Bit/Codec için Bluetooth İzni Gerekli'
+                          ? t.btPermissionRequired
                           : btPrivBlocked
-                            ? 'A2DP Bit Sistem Korumalı'
+                            ? t.systemProtectedSetting
                             : btCleanDiagNote
                     }`
               : usb?.connected
@@ -984,17 +1001,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   (isWinExe ? hardwareInfo?.activeWinDefaultName : undefined) ||
                   hardwareInfo?.outputDevices?.[0]?.name ||
                   (audioRouting === 'headphones'
-                    ? '3.5mm / Kablolu Kulaklık'
+                    ? t.wiredHeadphones
                     : audioRouting === 'usbdac'
                       ? 'USB OTG DAC'
                       : audioRouting === 'bluetooth'
-                        ? 'Bluetooth Ses Çıkışı'
-                        : 'Dahili Hoparlör');
+                        ? t.btAudioDevice
+                        : t.internalSpeaker);
 
             const selectedFmtLabel =
               nativeDirect?.selectedFormatLabel ||
               formatModeOptions.find((f) => f.id === currentFormatMode)?.label ||
-              'Otomatik';
+              t.autoLabel;
 
             const idleBitsTag =
               currentFormatMode === 'float32'
@@ -1040,16 +1057,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             return (
               <div className="flex flex-col gap-5 animate-in fade-in duration-150">
-                {/* 1. ÇIKIŞ SÜRÜCÜSÜ (AAudio / AudioTrack / Hi-Res / OpenSL ES) */}
+                {/* 1. OUTPUT DRIVER */}
                 <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-blue-500/30 flex flex-col gap-4">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
                         <Cpu className="w-4 h-4 text-blue-400" />
-                        Çıkış Sürücüsü
+                        {t.outputDriverTitle}
                       </h3>
                       <p className="text-[11px] text-neutral-400 mt-0.5">
-                        Android ses motoru sürücü mimarisi (Sorun durumunda otomatik güvenli yedeğe düşer)
+                        {t.outputDriverDesc}
                       </p>
                     </div>
                     <span className="text-[10px] font-mono px-2.5 py-1 rounded-lg bg-blue-500/15 text-blue-300 border border-blue-500/30 font-bold">
@@ -1090,35 +1107,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     })}
                   </div>
 
-                  {/* Live Hardware / Driver Readout (Poweramp-style status rows) */}
+                  {/* Live Hardware / Driver Readout */}
                   <div className="bg-neutral-950/90 rounded-xl border border-neutral-800/90 p-3.5 flex flex-col gap-2 text-xs">
                     <div className="flex items-start gap-2.5">
                       <Bluetooth className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
                       <div className="flex flex-col">
-                        <span className="text-[11px] text-neutral-400">Çıkış Cihazı</span>
+                        <span className="text-[11px] text-neutral-400">{t.outputDeviceLabel}</span>
                         <span className="text-xs font-semibold text-neutral-100">{deviceDisplayLine}</span>
                       </div>
                     </div>
                     <div className="flex items-start gap-2.5 pt-2 border-t border-neutral-800/70">
                       <Radio className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
                       <div className="flex flex-col">
-                        <span className="text-[11px] text-neutral-400">Aktif Sürücü</span>
+                        <span className="text-[11px] text-neutral-400">{t.activeDriverLabel}</span>
                         <span className="text-xs font-semibold text-cyan-300">{driverDisplayName}</span>
                       </div>
                     </div>
                     <div className="flex items-start gap-2.5 pt-2 border-t border-neutral-800/70">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                       <div className="flex flex-col">
-                        <span className="text-[11px] text-neutral-400">Kullanılan PCM Akışı</span>
+                        <span className="text-[11px] text-neutral-400">{t.pcmStreamUsedLabel}</span>
                         <span className="text-xs font-mono font-semibold text-emerald-400">
-                          {nativeDirect?.active ? `Etkin (${outputFmtLabel})` : `Hazır (${outputFmtLabel})`}
+                          {nativeDirect?.active
+                            ? `${t.activeLabel} (${outputFmtLabel})`
+                            : `${t.readyLabel} (${outputFmtLabel})`}
                         </span>
                       </div>
                     </div>
                     {bt?.connected && permissionStatus.bluetoothGranted === false && NativeBridge.isNativeApk() && (
                       <div className="pt-2 border-t border-neutral-800/70 flex flex-col gap-2">
                         <span className="text-[11px] text-amber-300 leading-relaxed">
-                          Android, <strong className="font-semibold">Yakındaki Cihazlar (BLUETOOTH_CONNECT)</strong> izni olmadan Geliştirici Seçenekleri'ndeki gerçek LDAC bit derinliğini (24/32-Bit) gizler ve ses HAL köprüsünü 16-Bit gösterir.
+                          {t.btPermTipLine1}
                         </span>
                         <button
                           type="button"
@@ -1126,23 +1145,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           className="w-full py-2 px-3 rounded-lg bg-blue-500 hover:bg-blue-400 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
                         >
                           <Bluetooth className="w-3.5 h-3.5" />
-                          <span>Bluetooth Codec Okuma İzni Ver</span>
+                          <span>{t.btPermGrantBtn}</span>
                         </button>
                       </div>
                     )}
                     {bt?.connected && btPrivBlocked && (
                       <div className="pt-2 border-t border-neutral-800/70 text-[10px] text-amber-300/90 leading-relaxed">
-                        <strong className="font-semibold">Android Gizlilik Kısıtı:</strong> Android 13 ve üzeri sürümlerde sistem, 3. parti uygulamaların Bluetooth hava yolu bit derinliğini (24/32-Bit) doğrudan okumasını engeller. Kulaklığınız <strong className="text-amber-200">{btRateKhzLabel}</strong> yüksek çözünürlüklü hatta çalışıyor ve Geliştirici Seçenekleri'ndeki 32 Bit / 96 kHz LDAC ayarınız sistem tarafından uygulanır.
+                        {t.androidPrivacyNote} ({btRateKhzLabel})
                       </div>
                     )}
                     {bt?.connected && NativeBridge.isNativeApk() && (
                       <div className="pt-1.5 text-[10px] text-neutral-400 leading-relaxed">
-                        İpucu: Aşağıdaki <strong className="text-neutral-200">Örnekleme Biçimi</strong> bölümünden <strong className="text-neutral-200">Codec</strong> veya <strong className="text-neutral-200">32 bit</strong> seçerseniz uygulama PCM çıkışı da doğrudan 32-Bit gönderilir.
+                        {t.sampleFormatTip}
                       </div>
                     )}
                     {isWinExe && bt?.connected && (
                       <div className="pt-1.5 text-[10px] text-neutral-400 leading-relaxed">
-                        Windows A2DP Stereo çıkışında aktif kodek ({bt.codecName || 'A2DP'}) ve WASAPI örnekleme formatı ({hardwareInfo?.activeWinBitsPerSample || 32}-Bit {hardwareInfo?.activeWinIsFloat ? 'Float' : 'PCM'}) otomatik algılanır.
+                        {t.winWasapiNote} ({bt.codecName || 'A2DP'} · {hardwareInfo?.activeWinBitsPerSample || 32}-Bit {hardwareInfo?.activeWinIsFloat ? 'Float' : 'PCM'})
                       </div>
                     )}
                     {!NativeBridge.isNativeApk() && (
@@ -1150,11 +1169,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {isWinExe && (
                           <div className="flex flex-col gap-1.5">
                             <span className="text-[11px] font-semibold text-neutral-300">
-                              Windows Ses Motoru Modu
+                              {t.winAudioEngineModeLabel}
                             </span>
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                               {[
-                                { id: 'auto' as const, label: 'Otomatik (DSP + Native Yedek)' },
+                                { id: 'auto' as const, label: `${t.autoLabel} (DSP + Native)` },
                                 { id: 'webaudio' as const, label: 'WebAudio 32-Bit DSP' },
                                 { id: 'winnative' as const, label: 'Windows Native (Direct)' },
                               ].map((m) => {
@@ -1165,7 +1184,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     type="button"
                                     onClick={async () => {
                                       await audioEngine.setWindowsAudioMode(m.id);
-                                      setHwStatusMessage(`Windows ses motoru değiştirildi: ${m.label}`);
+                                      setHwStatusMessage(`${t.winEngineChangedMsg} ${m.label}`);
                                     }}
                                     className={`px-2.5 py-2 rounded-lg border text-[10px] font-bold transition-all cursor-pointer ${
                                       selectedMode
@@ -1182,7 +1201,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         )}
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold text-neutral-300">
-                            Windows / Bluetooth Ses Çıkış Aygıtı Seçimi
+                            {t.winBtDeviceSelectTitle}
                           </span>
                           <button
                             type="button"
@@ -1190,12 +1209,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               await audioEngine.syncWindowsAudioOutput(undefined, undefined, true);
                               await audioEngine.refreshWindowsAudioOutput();
                               await refreshHardwareAndPermissions();
-                              setHwStatusMessage('Windows WASAPI / Bluetooth ses motoru yenilendi.');
+                              setHwStatusMessage(t.winAudioRestartedMsg);
                             }}
                             className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <RefreshCw className="w-3 h-3" />
-                            <span>WASAPI / BT Yenile</span>
+                            <span>{t.refreshEngineBtn}</span>
                           </button>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -1215,7 +1234,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     : idStr;
                                   await audioEngine.setOutputSinkId(resolvedSink);
                                   await refreshHardwareAndPermissions();
-                                  setHwStatusMessage(`Ses çıkışı yönlendirildi: ${dev.name}`);
+                                  setHwStatusMessage(`${t.audioRoutedToMsg} ${dev.name}`);
                                 }}
                                 className={`px-2.5 py-2 rounded-lg border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
                                   isSelectedSink
@@ -1225,7 +1244,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               >
                                 <span className="text-[11px] font-semibold truncate">{dev.name}</span>
                                 <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-neutral-950 border border-neutral-800 shrink-0 text-amber-300">
-                                  {isSelectedSink ? 'AKTİF' : dev.type.split(' ')[0]}
+                                  {isSelectedSink ? t.activeShort : dev.type.split(' ')[0]}
                                 </span>
                               </button>
                             );
@@ -1236,14 +1255,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* 2. ÖRNEKLEME HIZI (Parçayı Takip Et / Codec / Otomatik + 44.1 - 748 kHz) */}
+                {/* 2. SAMPLE RATE */}
                 <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-3">
                   <div>
                     <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider">
-                      Örnekleme Hızı
+                      {t.sampleRateTitle}
                     </h3>
                     <p className="text-[11px] text-neutral-400 mt-0.5">
-                      Ses çıkışı için kullanılacak örnekleme hızı modu veya sabit Hz değeri.
+                      {t.sampleRateDesc}
                     </p>
                   </div>
 
@@ -1299,14 +1318,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* 3. ÖRNEKLEME BİÇİMİ (Codec / Otomatik / 16 / 24 / 32 / Float32 / 32 (8.24)) */}
+                {/* 3. SAMPLE FORMAT */}
                 <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-3.5">
                   <div>
                     <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider">
-                      Örnekleme Biçimi
+                      {t.sampleFormatTitle}
                     </h3>
                     <p className="text-[11px] text-neutral-400 mt-0.5">
-                      Çıkış için kullanılan PCM örnekleme biçimi ve bit çözünürlüğü.
+                      {t.sampleFormatDesc}
                     </p>
                   </div>
 
@@ -1329,18 +1348,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     })}
                   </div>
 
-                  {/* Seçilen / Kullanılan / Çıkış summary */}
+                  {/* Selected / Used / Output summary */}
                   <div className="bg-neutral-950/90 rounded-xl border border-neutral-800 p-3 flex flex-col gap-1 text-xs font-mono">
                     <div className="flex justify-between">
-                      <span className="text-neutral-400">Seçilen:</span>
+                      <span className="text-neutral-400">{t.selectedLabel}:</span>
                       <span className="text-neutral-100 font-bold">{selectedFmtLabel}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-neutral-400">Kullanılan:</span>
+                      <span className="text-neutral-400">{t.usedLabel}:</span>
                       <span className="text-cyan-400 font-bold">{usedFmtLabel}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-neutral-400">Çıkış:</span>
+                      <span className="text-neutral-400">{t.outputLabel}:</span>
                       <span className="text-emerald-400 font-bold">{outputFmtLabel}</span>
                     </div>
                   </div>
@@ -1348,21 +1367,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* Dolby Warning */}
                   <div className="flex items-start gap-2.5 bg-amber-500/10 border border-amber-500/25 rounded-xl p-3 text-[11px] text-amber-200/90 leading-relaxed">
                     <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <span>
-                      Dolby Atmos gibi genel sistem ses efektleri, standart tanımlı sesi (48 kHz / 16 bit) zorlayabilir.
-                    </span>
+                    <span>{t.resamplerNote}</span>
                   </div>
                 </div>
 
-                {/* 4. 64 BİT SES İŞLEME HATTI */}
+                {/* 4. 64 BIT AUDIO PROCESSING PIPELINE */}
                 <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-emerald-500/30 flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider">
-                        64 Bit Ses İşleme Hattı
+                        {t.pipeline64Title}
                       </h3>
                       <p className="text-[11px] text-neutral-400 mt-0.5">
-                        Kod çözücüden çıkışa kadar 64 bit kayan noktalı (double) DSP işleme hattını etkinleştirir.
+                        {t.pipeline64Desc}
                       </p>
                     </div>
                     <span
@@ -1372,7 +1389,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'bg-neutral-900 text-neutral-400 border-neutral-800'
                       }`}
                     >
-                      {isPipeline64On ? '64-BIT ETKİN' : '32-BIT FLOAT'}
+                      {isPipeline64On ? '64-BIT' : '32-BIT FLOAT'}
                     </span>
                   </div>
 
@@ -1400,7 +1417,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       64 BIT
                     </span>
                     <span className="font-semibold">
-                      {isPipeline64On ? 'Etkin (IEEE 754 Double Precision DSP)' : 'Devre dışı (32-Bit Float DSP)'}
+                      {isPipeline64On ? t.pipeline64OnLabel : t.pipeline64OffLabel}
                     </span>
                   </div>
                 </div>
@@ -1409,14 +1426,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-3">
                   <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
                     <Radio className="w-4 h-4 text-cyan-400" />
-                    Aktif Ses Çıkışı Yönlendirme
+                    {t.activeRoutingTitle}
                   </span>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     {[
-                      { id: 'speaker', label: 'Dahili Hoparlör', icon: Speaker, desc: 'Stereo Mobil Çıkış' },
-                      { id: 'headphones', label: '3.5mm Kulaklık', icon: Headphones, desc: 'Analog Hi-Fi Jack' },
-                      { id: 'bluetooth', label: 'Bluetooth Hi-Res', icon: Radio, desc: 'LDAC / LHDC / aptX' },
-                      { id: 'usbdac', label: 'USB OTG DAC', icon: Usb, desc: '384k/32-Bit Direct' },
+                      { id: 'speaker', label: t.internalSpeaker, icon: Speaker, desc: t.routeSpeakerDesc },
+                      { id: 'headphones', label: t.wiredHeadphones, icon: Headphones, desc: t.routeHeadphonesDesc },
+                      { id: 'bluetooth', label: 'Bluetooth Hi-Res', icon: Radio, desc: t.routeBtDesc },
+                      { id: 'usbdac', label: 'USB OTG DAC', icon: Usb, desc: t.routeUsbDesc },
                     ].map((route) => {
                       const isSelected = audioRouting === route.id;
                       const Icon = route.icon;
@@ -1454,10 +1471,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div>
                       <h3 className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
                         <ShieldCheck className="w-4 h-4" />
-                        Donanım Bypass (Direct DAC)
+                        {t.hwBypassTitle}
                       </h3>
                       <p className="text-[10px] text-neutral-400 mt-1">
-                        Android ses mikseri kısıtlamalarını mümkün olduğunda atlayarak saf PCM akışı sunar.
+                        {t.hwBypassDesc}
                       </p>
                     </div>
                     <button
@@ -1468,7 +1485,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
                       }`}
                     >
-                      {dacConfig.hardwareBypassEnabled ? 'AKTİF' : 'KAPALI'}
+                      {dacConfig.hardwareBypassEnabled ? t.activeShort : t.offShort}
                     </button>
                   </div>
 
@@ -1476,10 +1493,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div>
                       <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
                         <Usb className="w-4 h-4 text-emerald-400" />
-                        USB OTG DAC Sürücüsü (UAC 2.0)
+                        {t.usbOtgTitle}
                       </span>
                       <p className="text-[10px] text-neutral-400 mt-1">
-                        Harici Type-C kulaklık amfisi veya masaüstü DAC bağlandığında asenkron akış.
+                        {t.usbOtgDesc}
                       </p>
                     </div>
                     <button
@@ -1490,7 +1507,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
                       }`}
                     >
-                      {dacConfig.usbDacMode ? 'AKTİF' : 'KAPALI'}
+                      {dacConfig.usbDacMode ? t.activeShort : t.offShort}
                     </button>
                   </div>
                 </div>
@@ -1498,7 +1515,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Bluetooth Codecs */}
                 <div className="flex flex-col gap-2.5">
                   <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                    Bluetooth Hi-Res Kodek Profili
+                    {t.btProfileTitle}
                   </span>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {bluetoothCodecs.map((codec) => {
@@ -1541,12 +1558,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-neutral-100 flex items-center gap-2">
-                      Telefon Ses Donanımı & Sistem İzinleri
+                      {t.hwHeroTitle}
                     </h3>
                     <p className="text-xs text-neutral-400 mt-0.5">
                       {hardwareInfo
                         ? `${hardwareInfo.deviceManufacturer} ${hardwareInfo.deviceModel} · ${hardwareInfo.osVersion}`
-                        : 'Cihaz ses donanımı okunuyor...'}
+                        : t.hwReadingDesc}
                     </p>
                   </div>
                 </div>
@@ -1571,7 +1588,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold border border-neutral-700 transition-colors disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isLoadingHw ? 'animate-spin' : ''}`} />
-                    <span>Donanımı Tara</span>
+                    <span>{t.scanHardwareBtn}</span>
                   </button>
                 </div>
               </div>
@@ -1598,7 +1615,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="flex items-center gap-2">
                           <Radio className="w-4 h-4 text-blue-400" />
                           <span className="text-xs font-bold text-neutral-100">
-                            Bluetooth Canlı Kodek & Aktarım
+                            {t.btLiveCodecTitle}
                           </span>
                         </div>
                         <span
@@ -1608,30 +1625,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               : 'bg-neutral-900 text-neutral-500 border-neutral-800'
                           }`}
                         >
-                          {bt?.connected ? bt.codecName : 'BAĞLI DEĞİL'}
+                          {bt?.connected ? bt.codecName : t.notConnectedBadge}
                         </span>
                       </div>
 
                       {bt?.connected ? (
                         <div className="text-[11px] font-mono text-neutral-300 bg-neutral-950 p-3 rounded-xl border border-neutral-800 flex flex-col gap-1">
                           <div className="flex justify-between">
-                            <span className="text-neutral-500">Kulaklık:</span>
+                            <span className="text-neutral-500">{t.headphonesLabel}:</span>
                             <span className="text-neutral-100 font-bold truncate max-w-[180px]">{bt.deviceName}</span>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-neutral-500">Aktif Kodek:</span>
+                            <span className="text-neutral-500">{t.activeCodecLabel}:</span>
                             <span className="text-blue-400 font-bold">
                               {isWinExe
                                 ? bt.codecVerified
-                                  ? `${bt.codecName} (Otomatik Algılandı)`
+                                  ? `${bt.codecName} (${t.autoDetectedLabel})`
                                   : `${bt.codecName} (Windows A2DP)`
                                 : bt.codecVerified
                                   ? bt.codecName
-                                  : `${bt.codecName} (Doğrulanmadı)`}
+                                  : `${bt.codecName} (${t.unverifiedLabel})`}
                             </span>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-neutral-500">Çözünürlük:</span>
+                            <span className="text-neutral-500">{t.resolutionLabel}:</span>
                             <span className="text-cyan-400 font-bold">
                               {bt.sampleRateHz > 0 ? `${(bt.sampleRateHz / 1000).toFixed(1)} kHz` : '—'} /{' '}
                               {bt.bitsPerSample > 0
@@ -1639,20 +1656,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 : isWinExe
                                   ? `${hardwareInfo?.activeWinBitsPerSample || 32}-Bit WASAPI`
                                   : permissionStatus.bluetoothGranted === false
-                                    ? 'BT İzni Gerekli'
+                                    ? t.btPermissionRequired
                                     : bt.privilegedBlocked || /securityexception|privileged/i.test(`${bt.diagnosticNote || ''} ${bt.bitrateLabel || ''}`)
-                                      ? 'Sistem Korumalı (A2DP)'
-                                      : bt.diagnosticNote || 'Sistem Korumalı'}
+                                      ? t.systemProtectedA2dp
+                                      : bt.diagnosticNote || t.btSysProtected}
                             </span>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-neutral-500">Bit Hızı / Durum:</span>
+                            <span className="text-neutral-500">{t.bitrateStatusLabel}:</span>
                             <span className="text-amber-400 text-right">
                               {isWinExe
                                 ? bt.bitrateLabel || 'Windows WASAPI BthA2dp'
                                 : bt.bitrateLabel && !/securityexception/i.test(bt.bitrateLabel)
                                   ? bt.bitrateLabel
-                                  : 'Android BT Gizlilik Kısıtı (Geliştirici Ayarı Aktif)'}
+                                  : t.btDevPrivacyNote}
                             </span>
                           </div>
                           {permissionStatus.bluetoothGranted === false && NativeBridge.isNativeApk() && (
@@ -1662,18 +1679,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               className="mt-2 w-full py-2 px-3 rounded-lg bg-blue-500 hover:bg-blue-400 text-white font-sans font-bold text-xs flex items-center justify-center gap-2 transition-colors"
                             >
                               <Bluetooth className="w-3.5 h-3.5" />
-                              <span>Yakındaki Cihazlar (BT Codec) İzni Ver</span>
+                              <span>{t.btPermGrantBtn}</span>
                             </button>
                           )}
                           <p className="text-[10px] font-sans text-neutral-400 mt-1.5 pt-1.5 border-t border-neutral-800/80 leading-relaxed">
-                            {isWinExe
-                              ? 'Windows 10/11 WASAPI & BthA2dp sürücü katmanı üzerinden bağlı Bluetooth çıkış aygıtı, örnekleme hızı ve aktif kodek (LDAC / aptX / AAC / SBC) otomatik algılanır.'
-                              : 'Android 13+ güvenlik kuralları gereği Bluetooth A2DP bit derinliği sistem içinde korunur; Geliştirici Seçenekleri\'ndeki 24/32-Bit LDAC ayarı geçerlidir ve AURA Hi RES Müzik Çalar PCM ses hattını doğrudan aktarır.'}
+                            {isWinExe ? t.winBtA2dpNote : t.androidBtSecurityNote}
                           </p>
                         </div>
                       ) : (
                         <p className="text-[11px] text-neutral-400 leading-relaxed">
-                          Şu anda bağlı bir Bluetooth A2DP kulaklık yok. Bağlandığında {isWinExe ? 'Windows BthA2dp / WASAPI' : 'telefonunuzun'} kullandığı aktif kodek (LDAC / aptX / AAC / SBC) ve örnekleme hızı burada otomatik görüntülenir.
+                          {t.btDisconnectedDesc}
                         </p>
                       )}
                     </div>
@@ -1684,7 +1699,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="flex items-center gap-2">
                           <Usb className="w-4 h-4 text-emerald-400" />
                           <span className="text-xs font-bold text-neutral-100">
-                            {isWinExe ? 'Windows WASAPI & USB DAC Çıkışı' : 'USB DAC & Native Direct Bypass'}
+                            {t.usbBypassCardTitle}
                           </span>
                         </div>
                         <span
@@ -1698,16 +1713,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           }`}
                         >
                           {nativeDirect?.active && nativeDirect.isDirectBypassActive
-                            ? 'DIRECT BYPASS AKTİF'
+                            ? 'DIRECT BYPASS'
                             : isWinExe && audioEngine.isWinNativePlaying
-                            ? 'WIN NATIVE AKTİF'
+                            ? t.winNativeActive
                             : usb?.connected
-                            ? 'USB DAC BAĞLI'
+                            ? t.usbDacConnected
                             : isWinExe
-                            ? 'WASAPI OTOMATİK'
+                            ? t.wasapiAuto
                             : dacConfig.hardwareBypassEnabled
-                            ? 'BYPASS HAZIR (APK)'
-                            : 'STANDART MİKSER'}
+                            ? t.bypassReadyApk
+                            : t.standardMixer}
                         </span>
                       </div>
 
@@ -1715,11 +1730,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="flex justify-between">
                           <span className="text-neutral-500">USB DAC:</span>
                           <span className={usb?.connected ? 'text-emerald-400 font-bold' : 'text-neutral-400'}>
-                            {usb?.connected ? usb.deviceName : 'Bağlı USB DAC Yok'}
+                            {usb?.connected ? usb.deviceName : t.noUsbDac}
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-neutral-500">Aktif Çıkış Motoru:</span>
+                          <span className="text-neutral-500">{t.activeOutputEngineLabel}:</span>
                           <span className="text-amber-400 font-bold">
                             {nativeDirect?.active
                               ? `Native AudioTrack (${(nativeDirect.sampleRate / 1000).toFixed(1)}kHz / ${
@@ -1734,11 +1749,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-neutral-500">Yönlendirme:</span>
+                          <span className="text-neutral-500">{t.routingLabel}:</span>
                           <span className="text-cyan-400 truncate max-w-[180px]">
                             {nativeDirect?.activeDeviceName ||
                               (isWinExe ? hardwareInfo?.activeWinDefaultName : undefined) ||
-                              (usb?.connected ? usb.deviceName : 'Otomatik Donanım Seçimi')}
+                              (usb?.connected ? usb.deviceName : t.autoHwSelect)}
                           </span>
                         </div>
                       </div>
@@ -1757,9 +1772,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <Bell className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-neutral-100">Bildirim & Kilit Ekranı İzni</div>
+                        <div className="text-xs font-bold text-neutral-100">{t.notifPermTitle}</div>
                         <div className="text-[11px] text-neutral-400">
-                          Durum çubuğunda çalan müzik kontrolleri
+                          {t.notifPermDesc}
                         </div>
                       </div>
                     </div>
@@ -1770,12 +1785,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
                       }`}
                     >
-                      {permissionStatus.notificationsGranted ? 'İZİN VERİLDİ' : 'İZİN GEREKLİ'}
+                      {permissionStatus.notificationsGranted ? t.permGrantedBadge : t.permRequiredBadge}
                     </span>
                   </div>
 
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Android 13+ cihazlarda bildirim çubuğunda müzik oynatıcının görünmesi için <code className="text-amber-300">POST_NOTIFICATIONS</code> çalışma zamanı izni gerekir.
+                    {t.notifAndroidNote}
                   </p>
 
                   <button
@@ -1783,7 +1798,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="w-full py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs flex items-center justify-center gap-2 transition-all"
                   >
                     <Bell className="w-3.5 h-3.5" />
-                    <span>Bildirim İzni İste & Test Bildirimi Gönder</span>
+                    <span>{t.testNotifBtn}</span>
                   </button>
                 </div>
 
@@ -1795,9 +1810,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <HardDrive className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-neutral-100">Dahili Depolama Müzik Erişimi</div>
+                        <div className="text-xs font-bold text-neutral-100">{t.storagePermTitle}</div>
                         <div className="text-[11px] text-neutral-400">
-                          Telefon hafızasındaki müzik & .LRC dosyaları
+                          {t.storagePermDesc}
                         </div>
                       </div>
                     </div>
@@ -1808,12 +1823,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
                       }`}
                     >
-                      {permissionStatus.storageGranted ? 'İZİN VERİLDİ' : 'İZİN GEREKLİ'}
+                      {permissionStatus.storageGranted ? t.permGrantedBadge : t.permRequiredBadge}
                     </span>
                   </div>
 
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Telefonunuzdaki FLAC, MP3, WAV, M4A müzikleri ve eşleşen `.lrc` şarkı sözü dosyalarını dahili depolamadan otomatik okur.
+                    {t.storageReadNote}
                   </p>
 
                   <input
@@ -1825,7 +1840,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       if (e.target.files && e.target.files.length > 0 && onAddFiles) {
                         onAddFiles(e.target.files);
                         e.target.value = '';
-                        setHwStatusMessage('Seçtiğiniz müzik dosyaları kitaplığa eklendi.');
+                        setHwStatusMessage(t.filesAddedMsg);
                       }
                     }}
                     className="hidden"
@@ -1840,7 +1855,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }}
                         className="px-3 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-bold text-xs border border-neutral-700"
                       >
-                        İzin Ver
+                        {t.grantPermBtn}
                       </button>
                     )}
                     <button
@@ -1851,10 +1866,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <FolderSearch className="w-3.5 h-3.5" />
                       <span>
                         {isScanningInternalFromSettings
-                          ? 'Klasör Taranıyor...'
+                          ? t.scanningFolderBtn
                           : NativeBridge.isWindowsExe()
-                            ? 'Windows Müzik Klasörünü Tara'
-                            : 'Dahili Depolamadan Müzik & .LRC Tara'}
+                            ? t.scanWinMusicBtn
+                            : t.scanInternalMusicBtn}
                       </span>
                     </button>
                     {onAddFiles && (
@@ -1876,7 +1891,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
                     <Activity className="w-4 h-4 text-cyan-400" />
-                    Donanım DAC & AudioFlinger Teknik Ölçümleri
+                    {t.hwMetricsTitle}
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {hardwareInfo?.supportsHiRes24Bit && (
@@ -1899,7 +1914,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono">
                   <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800">
-                    <span className="text-[10px] text-neutral-500 block">DOĞAL ÖRNEKLEME HIZI</span>
+                    <span className="text-[10px] text-neutral-500 block">{t.nativeRateMetric}</span>
                     <span className="text-sm sm:text-base font-bold text-cyan-400 mt-0.5 block">
                       {hardwareInfo
                         ? `${(hardwareInfo.nativeSampleRateHz / 1000).toFixed(1)} kHz`
@@ -1911,7 +1926,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800">
-                    <span className="text-[10px] text-neutral-500 block">TAMPON (BUFFER) BOYUTU</span>
+                    <span className="text-[10px] text-neutral-500 block">BUFFER SIZE</span>
                     <span className="text-sm sm:text-base font-bold text-amber-400 mt-0.5 block">
                       {hardwareInfo ? `${hardwareInfo.framesPerBuffer} Frame` : '192 Frame'}
                     </span>
@@ -1919,17 +1934,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800">
-                    <span className="text-[10px] text-neutral-500 block">DONANIM GECİKMESİ</span>
+                    <span className="text-[10px] text-neutral-500 block">{t.hwLatencyMetric}</span>
                     <span className="text-sm sm:text-base font-bold text-emerald-400 mt-0.5 block">
                       {hardwareInfo ? `${hardwareInfo.estimatedLatencyMs} ms` : '4.0 ms'}
                     </span>
-                    <span className="text-[10px] text-neutral-500">Çıkış Pipeline Latency</span>
+                    <span className="text-[10px] text-neutral-500">{t.outputPipelineLatency}</span>
                   </div>
 
                   <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800">
-                    <span className="text-[10px] text-neutral-500 block">MAKSİMUM KANAL</span>
+                    <span className="text-[10px] text-neutral-500 block">{t.maxChannelMetric}</span>
                     <span className="text-sm sm:text-base font-bold text-purple-400 mt-0.5 block">
-                      {hardwareInfo ? `${hardwareInfo.maxChannels} Kanal` : '2 Kanal'}
+                      {hardwareInfo ? `${hardwareInfo.maxChannels} ch` : '2 ch'}
                     </span>
                     <span className="text-[10px] text-neutral-500">Stereo / Multi-Ch</span>
                   </div>
@@ -1941,7 +1956,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
                     <Smartphone className="w-4 h-4 text-amber-400" />
-                    Algılanan Ses Çıkış Aygıtları ({hardwareInfo?.outputDevices.length || 0})
+                    {t.detectedOutputsTitle} ({hardwareInfo?.outputDevices.length || 0})
                   </span>
                   {!NativeBridge.isNativeApk() && (
                     <button
@@ -1949,12 +1964,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={async () => {
                         await audioEngine.refreshWindowsAudioOutput();
                         await refreshHardwareAndPermissions();
-                        setHwStatusMessage('Windows WASAPI / Bluetooth ses çıkış hattı yeniden başlatıldı.');
+                        setHwStatusMessage(t.winAudioRestartedMsg);
                       }}
                       className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 text-[11px] font-bold border border-cyan-500/30 transition-colors cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" />
-                      <span>Bluetooth / WASAPI Motorunu Yenile</span>
+                      <span>{t.refreshEngineBtn}</span>
                     </button>
                   )}
                 </div>
@@ -1979,7 +1994,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   : idStr;
                                 await audioEngine.setOutputSinkId(resolvedSink);
                                 await refreshHardwareAndPermissions();
-                                setHwStatusMessage(`Aktif çıkış değiştirildi: ${dev.name}`);
+                                setHwStatusMessage(`${t.audioRoutedToMsg} ${dev.name}`);
                               }
                             : undefined
                         }
@@ -1997,7 +2012,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div className="flex items-center gap-1.5 shrink-0">
                             {isActiveSink && (
                               <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
-                                AKTİF ÇIKIŞ
+                                {t.activeOutputBadge}
                               </span>
                             )}
                             <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-neutral-900 text-amber-400 border border-neutral-800">
@@ -2007,7 +2022,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
 
                         <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
-                          <span className="text-neutral-500">Desteklenen Hızlar:</span>
+                          <span className="text-neutral-500">{t.supportedRatesLabel}:</span>
                           {dev.sampleRates.length > 0 ? (
                             dev.sampleRates.map((sr) => (
                               <span
@@ -2018,12 +2033,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </span>
                             ))
                           ) : (
-                            <span className="text-neutral-400">Standart (48kHz)</span>
+                            <span className="text-neutral-400">Standard (48kHz)</span>
                           )}
                         </div>
 
                         <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
-                          <span className="text-neutral-500">Ses Formatları:</span>
+                          <span className="text-neutral-500">{t.audioFormatsLabel}:</span>
                           {dev.encodings.length > 0 ? (
                             dev.encodings.map((enc) => (
                               <span
@@ -2054,7 +2069,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-4">
                   <div className="flex flex-col">
-                    <span className="text-xs font-bold text-neutral-200">Pre-Amp Kazancı</span>
+                    <span className="text-xs font-bold text-neutral-200">{t.preAmpLabel}</span>
                     <span className="text-xs font-mono text-amber-400 font-bold">
                       {preAmpDb >= 0 ? `+${preAmpDb}` : preAmpDb} dB
                     </span>
@@ -2074,7 +2089,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="flex items-center gap-3">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-neutral-300">Peak Limiter</span>
+                    <span className="text-xs font-semibold text-neutral-300">{t.limiterLabel}</span>
                     {onLimiterToggle && (
                       <button
                         onClick={onLimiterToggle}
@@ -2084,7 +2099,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
                         }`}
                       >
-                        {limiterEnabled ? 'AÇIK' : 'KAPALI'}
+                        {limiterEnabled ? t.activeShort : t.offShort}
                       </button>
                     )}
                   </div>
@@ -2094,7 +2109,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="px-3 py-1 rounded-lg text-xs font-semibold bg-neutral-800 text-neutral-300 border border-neutral-700 hover:text-white flex items-center gap-1"
                     >
                       <RotateCcw className="w-3 h-3" />
-                      <span>Sıfırla</span>
+                      <span>{t.resetLabel}</span>
                     </button>
                   )}
                 </div>
@@ -2104,7 +2119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex flex-col gap-4">
                 <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-2">
                   <Sliders className="w-4 h-4 text-amber-400" />
-                  10-Bant Stüdyo Mastering Grafik Ekolayzır
+                  {t.eq10BandTitle}
                 </span>
 
                 <div className="grid grid-cols-5 sm:grid-cols-10 gap-2 items-end pt-2">
@@ -2135,7 +2150,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* EQ Presets */}
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                  Hazır Ekolayzır Profilleri
+                  {t.eqPresetsTitle}
                 </span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {EQ_PRESETS.map((preset) => (
@@ -2144,7 +2159,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={() => onApplyPreset && onApplyPreset(preset.id)}
                       className="p-2.5 rounded-xl bg-neutral-900 border border-neutral-800 text-xs font-semibold text-neutral-200 hover:border-amber-400/50 hover:text-amber-400 text-center transition-colors"
                     >
-                      {preset.name}
+                      {getEqPresetLabel(preset.id, preset.name)}
                     </button>
                   ))}
                 </div>
@@ -2153,7 +2168,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* ========================================================= */}
-          {/* 5. GEÇİŞ & GAPLESS (CROSSFADE & BUFFER) */}
+          {/* 5. TRANSITIONS & GAPLESS */}
           {/* ========================================================= */}
           {activeTab === 'transitions' && (
             <div className="flex flex-col gap-5 animate-in fade-in duration-150">
@@ -2164,10 +2179,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-neutral-100 flex items-center gap-2">
-                      Kesintisiz Çalma (Gapless) & Çift Deck Crossfade
+                      {t.gaplessHeroTitle}
                     </h3>
                     <p className="text-xs text-neutral-400 mt-0.5">
-                      Buffer-Ahead sonraki parçayı hafızada önceden açar. Şarkılar arası 0 ms gecikmesiz akış veya stüdyo miksi sağlar.
+                      {t.gaplessHeroDesc}
                     </p>
                   </div>
                 </div>
@@ -2175,8 +2190,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-between">
                     <div>
-                      <div className="text-xs font-semibold text-neutral-200">Buffer-Ahead Ön Yükleme</div>
-                      <div className="text-[10px] text-neutral-400">Sıradaki parçayı 20sn önce hazırla</div>
+                      <div className="text-xs font-semibold text-neutral-200">{t.bufferAheadTitle}</div>
+                      <div className="text-[10px] text-neutral-400">{t.bufferAheadDesc}</div>
                     </div>
                     <button
                       onClick={() =>
@@ -2190,14 +2205,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
                       }`}
                     >
-                      {transitionConfig.bufferAheadEnabled ? 'AKTİF' : 'KAPALI'}
+                      {transitionConfig.bufferAheadEnabled ? t.activeShort : t.offShort}
                     </button>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-between">
                     <div>
-                      <div className="text-xs font-semibold text-neutral-200">Çapraz Geçiş (Crossfade)</div>
-                      <div className="text-[10px] text-neutral-400">Şarkıları birbirine pürüzsüzce miksle</div>
+                      <div className="text-xs font-semibold text-neutral-200">{t.crossfadeTitle}</div>
+                      <div className="text-[10px] text-neutral-400">{t.crossfadeDesc}</div>
                     </div>
                     <button
                       onClick={() =>
@@ -2211,7 +2226,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
                       }`}
                     >
-                      {transitionConfig.crossfadeEnabled ? 'AKTİF' : 'KAPALI'}
+                      {transitionConfig.crossfadeEnabled ? t.activeShort : t.offShort}
                     </button>
                   </div>
                 </div>
@@ -2219,11 +2234,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Crossfade Duration Slider */}
                 <div className="p-4 rounded-xl bg-neutral-950 border border-neutral-800 flex flex-col gap-3">
                   <div className="flex justify-between items-center text-xs font-mono">
-                    <span className="font-semibold text-neutral-300">Geçiş Süresi:</span>
+                    <span className="font-semibold text-neutral-300">{t.crossfadeDurLabel}:</span>
                     <span className="font-bold text-amber-400 text-sm">
                       {transitionConfig.crossfadeDuration === 0
-                        ? '0 sn (Tam Gapless Kesim)'
-                        : `${transitionConfig.crossfadeDuration.toFixed(1)} saniye`}
+                        ? '0s (Gapless)'
+                        : `${transitionConfig.crossfadeDuration.toFixed(1)}s`}
                     </span>
                   </div>
 
@@ -2245,10 +2260,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="grid grid-cols-5 gap-1.5 pt-1">
                     {[
                       { dur: 0, label: '0s', desc: 'Gapless' },
-                      { dur: 1.5, label: '1.5s', desc: 'Hafif' },
-                      { dur: 3.0, label: '3.0s', desc: 'Stüdyo' },
-                      { dur: 5.0, label: '5.0s', desc: 'Kulüp' },
-                      { dur: 8.0, label: '8.0s', desc: 'Geniş' },
+                      { dur: 1.5, label: '1.5s', desc: 'Soft' },
+                      { dur: 3.0, label: '3.0s', desc: t.durStudio },
+                      { dur: 5.0, label: '5.0s', desc: t.durClub },
+                      { dur: 8.0, label: '8.0s', desc: t.durWide },
                     ].map((preset) => (
                       <button
                         key={preset.dur}
@@ -2345,14 +2360,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                       </div>
                       <div className="flex justify-between text-[10px] font-mono text-neutral-500 mt-1">
-                        <span>Başlangıç: {sleepTimerConfig.durationMinutes} Dk</span>
+                        <span>{t.sleepStartPrefix} {sleepTimerConfig.durationMinutes} {t.minutesShort}</span>
                         <span>
                           {Math.round(
                             (sleepTimerConfig.remainingSeconds /
                               (sleepTimerConfig.totalSeconds || 1)) *
                               100
                           )}
-                          % Kaldı
+                          {t.sleepPercentLeft}
                         </span>
                       </div>
                     </div>
@@ -2392,14 +2407,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[
-                    { mins: 5, label: '5 Dk', desc: 'Kısa şekerleme' },
-                    { mins: 10, label: '10 Dk', desc: 'Hızlı mola' },
-                    { mins: 15, label: '15 Dk', desc: 'Dinlenme' },
-                    { mins: 30, label: '30 Dk', desc: 'Popüler seçim' },
-                    { mins: 45, label: '45 Dk', desc: 'Derin uyku' },
-                    { mins: 60, label: '60 Dk', desc: '1 Saat' },
-                    { mins: 90, label: '90 Dk', desc: '1.5 Saat' },
-                    { mins: 120, label: '120 Dk', desc: '2 Saat albüm' },
+                    { mins: 5, label: `5 ${t.minutesShort}`, desc: t.sleepPreset5 },
+                    { mins: 10, label: `10 ${t.minutesShort}`, desc: t.sleepPreset10 },
+                    { mins: 15, label: `15 ${t.minutesShort}`, desc: t.sleepPreset15 },
+                    { mins: 30, label: `30 ${t.minutesShort}`, desc: t.sleepPreset30 },
+                    { mins: 45, label: `45 ${t.minutesShort}`, desc: t.sleepPreset45 },
+                    { mins: 60, label: `60 ${t.minutesShort}`, desc: t.sleepPreset60 },
+                    { mins: 90, label: `90 ${t.minutesShort}`, desc: t.sleepPreset90 },
+                    { mins: 120, label: `120 ${t.minutesShort}`, desc: t.sleepPreset120 },
                   ].map((preset) => {
                     const isSelected = selectedDurationMins === preset.mins;
                     return (
@@ -2442,16 +2457,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={() => setSelectedDurationMins((m) => Math.max(1, m - 5))}
                       className="px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-300 text-xs hover:bg-neutral-800"
                     >
-                      -5 Dk
+                      -5 {t.minutesShort}
                     </button>
                     <span className="text-sm font-mono font-bold text-amber-400 px-2 min-w-[70px] text-center">
-                      {selectedDurationMins} Dk
+                      {selectedDurationMins} {t.minutesShort}
                     </span>
                     <button
                       onClick={() => setSelectedDurationMins((m) => Math.min(240, m + 5))}
                       className="px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-300 text-xs hover:bg-neutral-800"
                     >
-                      +5 Dk
+                      +5 {t.minutesShort}
                     </button>
                   </div>
                 </div>
@@ -2466,17 +2481,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-full accent-amber-400 cursor-pointer"
                 />
                 <div className="flex justify-between text-[10px] font-mono text-neutral-500">
-                  <span>1 Dakika</span>
-                  <span>60 Dk (1s)</span>
-                  <span>120 Dk (2s)</span>
-                  <span>240 Dakika (4s)</span>
+                  <span>1 {t.minutesShort}</span>
+                  <span>60 {t.minutesShort} (1h)</span>
+                  <span>120 {t.minutesShort} (2h)</span>
+                  <span>240 {t.minutesShort} (4h)</span>
                 </div>
               </div>
 
               {/* Smart Power & Audio Toggles */}
               <div className="bg-neutral-950 p-4 rounded-2xl border border-neutral-800 flex flex-col gap-3.5">
                 <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
-                  Otomasyon & Güç Tasarrufu Seçenekleri
+                  {t.automationPowerTitle}
                 </span>
 
                 {/* Toggle 1: Power Saving Mode on Complete */}
@@ -2487,7 +2502,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {t.powerSaveOptionTitle}
                     </span>
                     <span className="text-[11px] text-neutral-500 mt-0.5">
-                      Müzik durunca ekranı OLED siyahına alır, 60 FPS grafik görselleştiriciyi durdurarak batarya tüketimini sıfırlar.
+                      {t.powerSaveOptionDesc}
                     </span>
                   </div>
                   <button
@@ -2517,7 +2532,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {t.stopTrackEndOptionTitle}
                     </span>
                     <span className="text-[11px] text-neutral-500 mt-0.5">
-                      Süre dolsa bile çalan parçayı aniden kesmez, parçanın sonuna kadar çalmasına izin verip öyle durdurur.
+                      {t.stopTrackEndOptionDesc}
                     </span>
                   </div>
                   <button
@@ -2547,7 +2562,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {t.fadeOutOptionTitle}
                     </span>
                     <span className="text-[11px] text-neutral-500 mt-0.5">
-                      Müzik kapanmadan önceki son 15 saniyede ses seviyesini kademeli olarak sıfıra indirerek tatlı bir uyku geçişi sağlar.
+                      {t.fadeOutOptionDesc}
                     </span>
                   </div>
                   <button
@@ -2698,16 +2713,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Uygulama Tasarımı Stili (5 Özel Görünüm Paketi) */}
+              {/* App Design Style (5 Skins) */}
               {onSelectDesignSkin && (
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-2">
                       <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                      Uygulama Tasarım Stili (Arayüz Kalitesi)
+                      {t.skinStyleSectionTitle}
                     </span>
                     <span className="text-xs font-mono text-amber-400 font-semibold">
-                      {APP_DESIGN_PRESETS.find((d) => d.id === designSkin)?.name || 'Obsidian Stüdyo'}
+                      {getLocalizedDesignPreset(designSkin, t).name}
                     </span>
                   </div>
 
@@ -2716,6 +2731,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       const isSelected = designSkin === preset.id;
                       const previewBg = colorMode === 'dark' ? preset.previewDarkBg : preset.previewLightBg;
                       const previewCard = colorMode === 'dark' ? preset.previewDarkCard : preset.previewLightCard;
+                      const localizedPreset = getLocalizedDesignPreset(preset.id, t);
                       return (
                         <button
                           key={preset.id}
@@ -2744,14 +2760,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between gap-1.5">
                               <span className="text-xs font-bold text-neutral-100 truncate">
-                                {preset.name}
+                                {localizedPreset.name}
                               </span>
                               {isSelected && (
                                 <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
                               )}
                             </div>
                             <p className="text-[10px] text-neutral-400 line-clamp-2 mt-0.5">
-                              {preset.subtitle}
+                              {localizedPreset.subtitle}
                             </p>
                           </div>
                         </button>
@@ -2763,10 +2779,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-neutral-950 border border-neutral-800">
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-neutral-100">
-                          Albüm Kapağı Atmosfer Işığı
+                          {t.coverAuraSyncTitle}
                         </div>
                         <div className="text-[11px] text-neutral-400">
-                          Çalan parçanın kapak renklerine göre arka plan ışık halesini senkronize eder
+                          {t.coverAuraSyncDesc}
                         </div>
                       </div>
                       <button
@@ -2778,7 +2794,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : 'bg-neutral-800 text-neutral-300'
                         }`}
                       >
-                        {coverAuraSync ? 'Aktif' : 'Kapalı'}
+                        {coverAuraSync ? t.activeLabel : t.offShort}
                       </button>
                     </div>
                   )}
@@ -2862,28 +2878,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <span className="w-2.5 h-2.5 rounded-full bg-[#0099ff]" />
                     </span>
                     <h3 className="text-sm font-bold text-[#f2efeb]">
-                      24-Bit RGB TrueColor & Geniş Renk Gamutu (Display-P3)
+                      {t.rgbHeroTitle}
                     </h3>
                   </div>
                   <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 border border-emerald-500/30 font-bold">
-                    16.7 MİLYON RENK AKTİF
+                    {t.rgbActiveColorsBadge}
                   </span>
                 </div>
                 <p className="text-xs text-neutral-400">
-                  Albüm kapakları 24-bit TrueColor (kanal başına 8-bit R/G/B = 16.777.216 renk) olarak çözülür. OLED ekranlarda Display-P3 geniş renk derinliği ve dinamik atmosferik arka aydınlatma halesiyle sunulur.
+                  {t.rgbDesc}
                 </p>
                 <div className="grid grid-cols-3 gap-2 pt-1 font-mono text-[10px]">
                   <div className="p-2 rounded bg-neutral-950 border border-neutral-800">
-                    <span className="text-neutral-500 block">KIRMIZI KANAL (R)</span>
-                    <span className="text-[#ff4d6d] font-bold">8-Bit (0-255 Seviye)</span>
+                    <span className="text-neutral-500 block">{t.rgbRedChannel}</span>
+                    <span className="text-[#ff4d6d] font-bold">8-Bit (0-255)</span>
                   </div>
                   <div className="p-2 rounded bg-neutral-950 border border-neutral-800">
-                    <span className="text-neutral-500 block">YEŞİL KANAL (G)</span>
-                    <span className="text-[#2ec4b6] font-bold">8-Bit (0-255 Seviye)</span>
+                    <span className="text-neutral-500 block">{t.rgbGreenChannel}</span>
+                    <span className="text-[#2ec4b6] font-bold">8-Bit (0-255)</span>
                   </div>
                   <div className="p-2 rounded bg-neutral-950 border border-neutral-800">
-                    <span className="text-neutral-500 block">MAVİ KANAL (B)</span>
-                    <span className="text-[#3a86ff] font-bold">8-Bit (0-255 Seviye)</span>
+                    <span className="text-neutral-500 block">{t.rgbBlueChannel}</span>
+                    <span className="text-[#3a86ff] font-bold">8-Bit (0-255)</span>
                   </div>
                 </div>
               </div>
@@ -2896,7 +2912,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {t.themeAccentTitle}
                   </span>
                   <span className="text-xs font-mono text-amber-400 font-semibold">
-                    {t.activeLabel}: {currentThemeObj.name}
+                    {t.activeLabel}: {getLocalizedThemeName(currentThemeObj.id, t)}
                   </span>
                 </div>
 
@@ -2919,7 +2935,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               className="w-4 h-4 rounded-full shadow-md"
                               style={{ backgroundColor: theme.primaryColor }}
                             />
-                            <span className="text-xs font-bold text-neutral-100">{theme.name}</span>
+                            <span className="text-xs font-bold text-neutral-100">
+                              {getLocalizedThemeName(theme.id, t)}
+                            </span>
                           </div>
                           {isSelected && <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />}
                         </div>
@@ -2935,7 +2953,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
 
                         <div className="text-[11px] font-mono text-neutral-400">
-                          Hex Kodu: {theme.primaryColor}
+                          {t.rgbHexLabel}: {theme.primaryColor}
                         </div>
                       </button>
                     );
@@ -2946,7 +2964,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* ========================================================= */}
-          {/* 7. PAYLAŞIM LİNKİ, QR & APK OLUŞTURUCU */}
+          {/* 7. SHARE & QR */}
           {/* ========================================================= */}
           {activeTab === 'share' && (
             <div className="flex flex-col gap-5 animate-in fade-in duration-150">
@@ -2958,10 +2976,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                     <div>
                       <h3 className="text-sm font-bold text-neutral-100">
-                        Android APK, Play Store (.AAB) & Kurulum Araçları
+                        {t.shareApkCardTitle}
                       </h3>
                       <p className="text-xs text-neutral-400 mt-0.5">
-                        GitHub Actions APK derleme rehberi, Play Store dahili test ve telefona anında kurulum araçlarını açın.
+                        {t.shareApkCardDesc}
                       </p>
                     </div>
                   </div>
@@ -2974,7 +2992,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs flex items-center justify-center gap-2 shrink-0 cursor-pointer shadow-md shadow-amber-500/20"
                   >
                     <Smartphone className="w-4 h-4" />
-                    <span>APK & Play Store Aç</span>
+                    <span>{t.openApkPlayBtn}</span>
                   </button>
                 </div>
               )}
@@ -2985,9 +3003,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <Share2 className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-neutral-100">Herkese Açık Canlı Test Linki</h3>
+                    <h3 className="text-sm font-bold text-neutral-100">{t.publicLinkTitle}</h3>
                     <p className="text-xs text-neutral-400 mt-0.5">
-                      Telefonunuzdan, tabletinizden veya başka bir tarayıcıdan anında test etmek için linki kopyalayın veya QR kodu okutun.
+                      {t.publicLinkDesc}
                     </p>
                   </div>
                 </div>
@@ -2996,7 +3014,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {qrDataUrl && (
                     <img
                       src={qrDataUrl}
-                      alt="AURA Hi RES Müzik Çalar Mobil QR Kod"
+                      alt="AURA Hi RES QR"
                       className="w-36 h-36 rounded-xl border border-amber-400/30 p-1 bg-black"
                     />
                   )}
@@ -3012,12 +3030,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {copiedShare ? (
                           <>
                             <Check className="w-4 h-4 text-emerald-400" />
-                            <span>Link Kopyalandı!</span>
+                            <span>{t.linkCopiedBtn}</span>
                           </>
                         ) : (
                           <>
                             <Copy className="w-4 h-4" />
-                            <span>Linki Kopyala</span>
+                            <span>{t.copyLinkBtn}</span>
                           </>
                         )}
                       </button>
@@ -3028,7 +3046,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="flex-1 px-4 py-2.5 text-xs font-bold rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 flex items-center justify-center gap-2 transition-colors"
                       >
                         <ExternalLink className="w-4 h-4" />
-                        <span>.APK Oluştur & İndir</span>
+                        <span>{t.buildApkBtn}</span>
                       </a>
                     </div>
                   </div>
