@@ -94,23 +94,6 @@ jobs:
           cp -f electron-stage/release/AURA-Hi-RES-Muzik-Calar-Portable.exe ./AURA-Hi-RES-Muzik-Calar-Portable.exe
           ls -lh AURA-Hi-RES-Muzik-Calar-*.exe
 
-      - name: Publish Windows EXE to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: windows-v1.0.0-latest
-          name: AURA Hi RES Müzik Çalar Windows PC (v1.0.${{ github.run_number }})
-          body: |
-            Windows 10/11 (64-Bit) için çevrimdışı **AURA Hi RES Müzik Çalar** masaüstü uygulaması (**v1.0.${{ github.run_number }}**).
-            - `AURA-Hi-RES-Muzik-Calar-Setup.exe`: Masaüstü kısayollu kurulum dosyası (yeni sürümler mevcut kurulumu veri kaybı olmadan günceller).
-            - `AURA-Hi-RES-Muzik-Calar-Portable.exe`: Kurulum gerektirmeyen taşınabilir tek dosya sürüm.
-          files: |
-            AURA-Hi-RES-Muzik-Calar-Setup.exe
-            AURA-Hi-RES-Muzik-Calar-Portable.exe
-          fail_on_unmatched_files: false
-          make_latest: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Prune Old Workflow Artifacts (Free Storage Quota)
         shell: bash
         continue-on-error: true
@@ -121,13 +104,36 @@ jobs:
             [ -n "$ART_ID" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$ART_ID" || true
           done
 
-      - name: Upload Windows EXE Builds as Workflow Artifacts
-        uses: actions/upload-artifact@v7
-        continue-on-error: true
-        with:
-          name: AURA-Hi-RES-Windows-Builds
-          path: |
-            AURA-Hi-RES-Muzik-Calar-Setup.exe
-            AURA-Hi-RES-Muzik-Calar-Portable.exe
-          retention-days: 1
-          if-no-files-found: warn
+      - name: Publish Windows EXE to GitHub Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="windows-v1.0.0-latest"
+          TITLE="AURA Hi RES Müzik Çalar Windows PC (v1.0.${{ github.run_number }})"
+          NOTES="Windows 10/11 (64-Bit) için çevrimdışı **AURA Hi RES Müzik Çalar** masaüstü uygulaması (**v1.0.${{ github.run_number }}**)."
+
+          FILES=()
+          [ -f "AURA-Hi-RES-Muzik-Calar-Setup.exe" ] && FILES+=("AURA-Hi-RES-Muzik-Calar-Setup.exe")
+          [ -f "AURA-Hi-RES-Muzik-Calar-Portable.exe" ] && FILES+=("AURA-Hi-RES-Muzik-Calar-Portable.exe")
+
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No Windows EXE build outputs found!"
+            exit 1
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" "${FILES[@]}" --target "${{ github.sha }}" --title "$TITLE" --notes "$NOTES" --latest=false
+          fi
+
+          {
+            echo "## AURA Hi RES Windows EXE Hazır (v1.0.${{ github.run_number }})"
+            echo ""
+            echo "Kurulum dosyalarını doğrudan aşağıdan indirebilirsiniz (GitHub Releases):"
+            echo "- [AURA-Hi-RES-Muzik-Calar-Setup.exe İndir](https://github.com/${{ github.repository }}/releases/download/$TAG/AURA-Hi-RES-Muzik-Calar-Setup.exe)"
+            echo "- [AURA-Hi-RES-Muzik-Calar-Portable.exe İndir](https://github.com/${{ github.repository }}/releases/download/$TAG/AURA-Hi-RES-Muzik-Calar-Portable.exe)"
+            echo "- [Windows Releases Sayfası](https://github.com/${{ github.repository }}/releases/tag/$TAG)"
+          } >> "$GITHUB_STEP_SUMMARY"
