@@ -29,12 +29,13 @@ import { RealAudioQualitySnapshot } from '../utils/audioQuality';
 import { AnalogVuMeters } from './AnalogVuMeters';
 import { SpectrumVisualizer } from './SpectrumVisualizer';
 import { useLanguage } from '../i18n/LanguageContext';
+import { useAudioProgress } from '../hooks/useAudioProgress';
 
 export interface NowPlayingCoverCardProps {
   currentTrack: AudioTrack | null;
   isPlaying: boolean;
-  currentTime: number;
-  duration: number;
+  currentTime?: number;
+  duration?: number;
   onPlayPause: () => void;
   onNext: () => void;
   onPrevious: () => void;
@@ -58,6 +59,7 @@ export interface NowPlayingCoverCardProps {
   realQuality?: RealAudioQualitySnapshot;
   designSkin?: DesignSkinId;
   coverAuraSync?: boolean;
+  cdSpinEnabled?: boolean;
 }
 
 export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
@@ -87,8 +89,12 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   realQuality,
   designSkin = 'obsidian_studio',
   coverAuraSync = true,
+  cdSpinEnabled = true,
 }) => {
   const { t } = useLanguage();
+  const { currentTime: liveCurrentTime, duration: liveDuration } = useAudioProgress(true);
+  const effectiveCurrentTime = currentTime ?? liveCurrentTime;
+  const effectiveDuration = duration ?? liveDuration;
   const [viewMode, setViewMode] = useState<'cover' | 'lyrics' | 'analyzer'>('cover');
   const [activeLineIndex, setActiveLineIndex] = useState<number>(-1);
   const [isDisliked, setIsDisliked] = useState(false);
@@ -98,6 +104,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const waveformRef = useRef<HTMLDivElement | null>(null);
+  const cdDiscRef = useRef<HTMLDivElement | null>(null);
+  const cdAngleRef = useRef<number>(0);
 
   const [rgbInfo, setRgbInfo] = useState<RgbColorInfo>({
     r: 194,
@@ -129,6 +137,43 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
     };
   }, [currentTrack?.id, currentTrack?.coverUrl, currentTrack?.coverColor]);
 
+  // Smooth slow turntable/CD rotation (20 deg/sec = 18s per full rotation)
+  // Driven via requestAnimationFrame so it never resets on pause and works reliably across all Android/Windows WebViews.
+  useEffect(() => {
+    const discEl = cdDiscRef.current;
+    if (!discEl) return;
+
+    discEl.style.transform = `rotate(${cdAngleRef.current.toFixed(2)}deg)`;
+
+    if (!cdSpinEnabled || !isPlaying || viewMode !== 'cover') {
+      return;
+    }
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    const degPerMs = 20 / 1000; // Calm 18-second CD / vinyl spin speed
+
+    const step = (now: number) => {
+      if (document.hidden) {
+        lastTs = now;
+        rafId = requestAnimationFrame(step);
+        return;
+      }
+      const dt = Math.min(100, Math.max(0, now - lastTs));
+      lastTs = now;
+      cdAngleRef.current = (cdAngleRef.current + dt * degPerMs) % 360;
+      if (cdDiscRef.current) {
+        cdDiscRef.current.style.transform = `rotate3d(0, 0, 1, ${cdAngleRef.current.toFixed(2)}deg)`;
+      }
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, cdSpinEnabled, viewMode, currentTrack?.id]);
+
   const syncedLines: LyricLine[] = currentTrack?.syncedLyrics || [];
   const hasSyncedLyrics = syncedLines.length > 0 && syncedLines[0].time >= 0;
 
@@ -147,7 +192,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
 
     let foundIdx = -1;
     for (let i = 0; i < syncedLines.length; i++) {
-      if (currentTime >= syncedLines[i].time) {
+      if (effectiveCurrentTime >= syncedLines[i].time) {
         foundIdx = i;
       } else {
         break;
@@ -163,7 +208,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
         });
       }
     }
-  }, [currentTime, hasSyncedLyrics, syncedLines, activeLineIndex, viewMode]);
+  }, [effectiveCurrentTime, hasSyncedLyrics, syncedLines, activeLineIndex, viewMode]);
 
   const waveformBars = useMemo(() => {
     const barCount = 52;
@@ -187,15 +232,15 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   }, [currentTrack?.id, currentTrack?.title]);
 
   const handleWaveformClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!waveformRef.current || duration <= 0) return;
+    if (!waveformRef.current || effectiveDuration <= 0) return;
     const rect = waveformRef.current.getBoundingClientRect();
     const clickX = e.clientX - rect.left;
     const percentage = Math.max(0, Math.min(1, clickX / rect.width));
-    onSeek(percentage * duration);
+    onSeek(percentage * effectiveDuration);
   };
 
   const progressRatio =
-    duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+    effectiveDuration > 0 ? Math.min(1, Math.max(0, effectiveCurrentTime / effectiveDuration)) : 0;
   const currentBarIndex = Math.floor(progressRatio * waveformBars.length);
 
   const formatRateText = currentTrack?.sampleRate
@@ -214,14 +259,14 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
 
   return (
     <div className="relative w-full max-w-md lg:max-w-lg h-full mx-auto flex flex-col items-center justify-evenly px-3 sm:px-5 py-1 sm:py-3 text-white select-none">
-      {/* Ambient Dynamic Color Aura Backdrop */}
+      {/* Ambient Dynamic Color Aura Backdrop (GPU-friendly smooth radial gradient, no blur-3xl raster bottleneck) */}
       {coverAuraSync && designSkin !== 'pure_oled' && (
         <div
-          className={`absolute inset-x-0 top-0 -z-10 pointer-events-none transition-all duration-1000 blur-3xl ${
-            designSkin === 'liquid_glass' ? 'h-[420px] opacity-50' : 'h-[360px] opacity-35'
+          className={`absolute inset-x-0 top-0 -z-10 pointer-events-none transition-opacity duration-700 ${
+            designSkin === 'liquid_glass' ? 'h-[420px] opacity-60' : 'h-[360px] opacity-45'
           }`}
           style={{
-            background: `radial-gradient(circle at 50% 35%, ${rgbInfo.hex} 0%, transparent 72%)`,
+            background: `radial-gradient(circle at 50% 35%, ${rgbInfo.hex}55 0%, ${rgbInfo.hex}22 36%, transparent 72%)`,
           }}
         />
       )}
@@ -232,198 +277,396 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
       {/* ================================================================= */}
       <div className="w-full flex flex-col items-center justify-center relative shrink-0">
         {viewMode === 'cover' ? (
-          <div className="relative flex items-center justify-center">
-            {designSkin === 'vinyl_hi_fi' && (
+          cdSpinEnabled ? (
+            /* Full-Size Circular CD / Vinyl Disc Artwork + Clean External Action Strip */
+            <div className="relative flex flex-col items-center w-[min(74vw,35dvh,310px)] lg:w-[min(330px,42dvh)] mx-auto">
               <div
-                aria-hidden="true"
-                className={`hidden sm:flex items-center justify-center w-[min(64vw,32dvh,270px)] lg:w-[min(290px,38dvh)] aspect-square rounded-full bg-gradient-to-br from-neutral-900 via-neutral-950 to-black border border-amber-400/25 shadow-2xl absolute -right-12 lg:-right-14 z-0 transition-transform ${
-                  isPlaying ? 'animate-spin [animation-duration:10s]' : ''
-                }`}
+                data-album-overlay="true"
+                className="relative w-full aspect-square rounded-full flex items-center justify-center transition-shadow duration-500"
                 style={{
-                  backgroundImage:
-                    'repeating-radial-gradient(circle at center, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px, transparent 2px, transparent 5px)',
+                  boxShadow:
+                    isPlaying && coverAuraSync
+                      ? rgbInfo.ambientGlow
+                      : '0 20px 50px rgba(0,0,0,0.55)',
                 }}
               >
+                {/* Full-Bleed Rotating Disc Layer */}
                 <div
-                  className="w-16 h-16 rounded-full flex items-center justify-center border-2 border-white/20 shadow-inner"
-                  style={{ backgroundColor: 'var(--accent-color, #f59e0b)' }}
+                  ref={cdDiscRef}
+                  className="relative w-full h-full rounded-full overflow-hidden border-2 border-white/25 bg-[#141418] will-change-transform"
                 >
-                  <div className="w-3.5 h-3.5 rounded-full bg-[#111113] border border-white/30" />
+                  {hasRenderableCover ? (
+                    <img
+                      src={currentTrack!.coverUrl}
+                      alt={currentTrack?.title || t.coverView}
+                      referrerPolicy="no-referrer"
+                      onError={() => setCoverLoadError(true)}
+                      className="w-full h-full object-cover object-center"
+                    />
+                  ) : !currentTrack ? (
+                    <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#111113]">
+                      <img
+                        src="/pwa-512x512.png"
+                        alt={`${t.brandShort} ${t.brandSuffix}`}
+                        referrerPolicy="no-referrer"
+                        className="w-40 h-40 sm:w-48 sm:h-48 object-contain drop-shadow-[0_12px_28px_rgba(245,158,11,0.3)]"
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className="w-full h-full flex flex-col items-center justify-center gap-2 px-6 text-center"
+                      style={{
+                        background: `radial-gradient(circle at 35% 25%, ${
+                          currentTrack?.coverColor || '#c2662a'
+                        }dd 0%, #141418 78%)`,
+                        color: '#ffffff',
+                      }}
+                    >
+                      <Disc3 className="w-14 h-14 opacity-65 text-white" />
+                      <span className="font-bold text-sm text-white/95 line-clamp-1 max-w-[76%]">
+                        {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Ultra-Subtle Optical Disc Groove & Outer Edge Rim */}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-full pointer-events-none"
+                    style={{
+                      background:
+                        'repeating-radial-gradient(circle at center, rgba(255,255,255,0.02) 0px, rgba(255,255,255,0.02) 1px, transparent 2px, transparent 7px)',
+                      boxShadow:
+                        'inset 0 0 18px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(255,255,255,0.18)',
+                    }}
+                  />
                 </div>
-              </div>
-            )}
-            <div
-              data-album-overlay="true"
-              className="aura-cover-frame relative z-10 group w-[min(74vw,36dvh,310px)] lg:w-[min(330px,42dvh)] aspect-square mx-auto overflow-hidden border border-white/15 bg-black/80 shadow-2xl transition-all duration-500"
-              style={{
-                boxShadow: isPlaying && coverAuraSync
-                  ? rgbInfo.ambientGlow
-                  : '0 20px 50px rgba(0,0,0,0.45)',
-              }}
-            >
-            {hasRenderableCover ? (
-              <img
-                src={currentTrack!.coverUrl}
-                alt={currentTrack?.title || t.coverView}
-                referrerPolicy="no-referrer"
-                onError={() => setCoverLoadError(true)}
-                className={`w-full h-full object-cover object-center transition-transform duration-700 ${
-                  isPlaying ? 'scale-[1.015]' : 'scale-100'
-                }`}
-              />
-            ) : !currentTrack ? (
-              <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#111113]">
-                <img
-                  src="/pwa-512x512.png"
-                  alt={`${t.brandShort} ${t.brandSuffix}`}
-                  referrerPolicy="no-referrer"
-                  className="w-40 h-40 sm:w-44 sm:h-44 object-contain drop-shadow-[0_12px_28px_rgba(245,158,11,0.28)]"
+
+                {/* Subtle Stationary Overhead Disc Reflection */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-full pointer-events-none opacity-20 mix-blend-screen"
+                  style={{
+                    background:
+                      'conic-gradient(from 35deg at 50% 50%, transparent 0deg, rgba(255,255,255,0.35) 26deg, transparent 60deg, transparent 180deg, rgba(255,255,255,0.25) 206deg, transparent 240deg, transparent 360deg)',
+                  }}
                 />
-                <div className="flex flex-col items-center gap-0.5 max-w-full px-5 -mt-1 text-center">
-                  <span className="font-bold text-sm text-white/95 line-clamp-1">
-                    {t.brandShort} {t.brandSuffix}
-                  </span>
-                  <span className="text-[11px] font-mono tracking-wider uppercase text-amber-300/85">
-                    HI-RES AUDIO · 32-BIT DSP
-                  </span>
+
+                {/* Minimal Non-Obstructive Center CD Spindle Ring */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 flex items-center justify-center pointer-events-none z-10"
+                >
+                  <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-black/25 backdrop-blur-[1px] border border-white/40 flex items-center justify-center shadow-md">
+                    <div className="w-2.5 h-2.5 rounded-full bg-[#111113]/90 border border-white/35" />
+                  </div>
                 </div>
+
+                {/* Subtle Popover Inside Artwork Stage for RGB Details */}
+                {showRgbDetails && (
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowRgbDetails(false);
+                    }}
+                    className="absolute top-6 right-5 left-5 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex flex-col gap-1 text-[10px] font-mono cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-white/75">24-Bit TrueColor</span>
+                      <span className="text-amber-400 font-bold">{rgbInfo.hex}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 tabular-nums text-white/90">
+                      <span>R: {rgbInfo.r}</span>
+                      <span>G: {rgbInfo.g}</span>
+                      <span>B: {rgbInfo.b}</span>
+                    </div>
+                    <span className="text-[9px] text-white/55">{rgbInfo.colorGamut}</span>
+                  </div>
+                )}
               </div>
-            ) : (
+
+              {/* Clean External Action Row Below Circular Cover (Zero Cover Obstruction) */}
               <div
-                className="w-full h-full flex flex-col items-center justify-center gap-2.5 px-5 text-center"
-                style={{
-                  background: `radial-gradient(circle at 35% 25%, ${
-                    currentTrack?.coverColor || '#c2662a'
-                  }cc 0%, #141418 78%)`,
-                  color: '#ffffff',
-                }}
+                data-album-overlay="true"
+                className="w-full mt-2 px-1 flex items-center justify-between z-20"
               >
-                <Disc3
-                  className={`w-14 h-14 opacity-70 text-white ${
-                    isPlaying ? 'animate-spin [animation-duration:8s]' : ''
-                  }`}
-                />
-                <div className="flex flex-col items-center gap-0.5 max-w-full">
-                  <span className="font-bold text-sm text-white/95 line-clamp-1">
-                    {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
-                  </span>
-                  <span className="text-[11px] font-mono tracking-wider uppercase text-amber-300/85">
-                    {currentTrack?.format || 'FLAC'} · {formatRateText}
-                  </span>
+                <div className="flex items-center gap-1 bg-black/55 backdrop-blur-md px-1.5 py-0.5 rounded-full border border-white/15">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsDisliked(false);
+                      if (currentTrack && onToggleLike) {
+                        onToggleLike(currentTrack.id);
+                      }
+                    }}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                      isLiked ? 'text-emerald-400' : 'text-white/75 hover:text-white'
+                    }`}
+                    title={isLiked ? t.favoriteRemove : t.favoriteAdd}
+                    aria-label={t.likeLabel}
+                  >
+                    <ThumbsUp className="w-3.5 h-3.5" />
+                  </button>
+                  <div className="w-[1px] h-3.5 bg-white/20" />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsDisliked((d) => !d);
+                      if (isLiked && currentTrack && onToggleLike) {
+                        onToggleLike(currentTrack.id);
+                      }
+                    }}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                      isDisliked ? 'text-rose-400' : 'text-white/75 hover:text-white'
+                    }`}
+                    title={t.dislikeLabel}
+                    aria-label={t.dislikeLabel}
+                  >
+                    <ThumbsDown className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-              </div>
-            )}
 
-            {/* Measured Bottom Contrast Scrim */}
-            <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
-
-            {/* Clean In-Cover Action Row */}
-            <div className="absolute inset-x-0 bottom-2.5 px-3.5 flex items-center justify-between z-20">
-              <div className="flex items-center gap-1 bg-black/55 backdrop-blur-md px-1.5 py-0.5 rounded-full border border-white/15">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsDisliked(false);
-                    if (currentTrack && onToggleLike) {
-                      onToggleLike(currentTrack.id);
-                    }
-                  }}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                    isLiked ? 'text-emerald-400' : 'text-white/75 hover:text-white'
-                  }`}
-                  title={isLiked ? t.favoriteRemove : t.favoriteAdd}
-                  aria-label={t.likeLabel}
-                >
-                  <ThumbsUp className="w-3.5 h-3.5" />
-                </button>
-                <div className="w-[1px] h-3.5 bg-white/20" />
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsDisliked((d) => !d);
-                    if (isLiked && currentTrack && onToggleLike) {
-                      onToggleLike(currentTrack.id);
-                    }
-                  }}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                    isDisliked ? 'text-rose-400' : 'text-white/75 hover:text-white'
-                  }`}
-                  title={t.dislikeLabel}
-                  aria-label={t.dislikeLabel}
-                >
-                  <ThumbsDown className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowRgbDetails((v) => !v);
-                  }}
-                  className={`w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
-                    showRgbDetails
-                      ? 'bg-amber-400/25 border-amber-400/60 text-amber-300'
-                      : 'bg-black/55 border-white/15 text-white/80 hover:text-white'
-                  }`}
-                  title={t.rgbAnalysisLabel}
-                  aria-label={t.rgbAnalysisLabel}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setViewMode('lyrics');
-                  }}
-                  className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-amber-400 flex items-center justify-center transition-colors cursor-pointer"
-                  title={t.lyrics}
-                  aria-label={t.lyrics}
-                >
-                  <Mic2 className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (onOpenPlaylist) onOpenPlaylist();
-                  }}
-                  className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                  title={t.libraryTitle}
-                  aria-label={t.libraryTitle}
-                >
-                  <ListMusic className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowRgbDetails((v) => !v);
+                    }}
+                    className={`w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                      showRgbDetails
+                        ? 'bg-amber-400/25 border-amber-400/60 text-amber-300'
+                        : 'bg-black/55 border-white/15 text-white/80 hover:text-white'
+                    }`}
+                    title={t.rgbAnalysisLabel}
+                    aria-label={t.rgbAnalysisLabel}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setViewMode('lyrics');
+                    }}
+                    className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-amber-400 flex items-center justify-center transition-colors cursor-pointer"
+                    title={t.lyrics}
+                    aria-label={t.lyrics}
+                  >
+                    <Mic2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onOpenPlaylist) onOpenPlaylist();
+                    }}
+                    className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    title={t.libraryTitle}
+                    aria-label={t.libraryTitle}
+                  >
+                    <ListMusic className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
-
-            {/* Subtle Popover Inside Artwork Card for RGB Details */}
-            {showRgbDetails && (
+          ) : (
+            <div className="relative flex items-center justify-center">
+              {designSkin === 'vinyl_hi_fi' && (
+                <div
+                  aria-hidden="true"
+                  className={`hidden sm:flex items-center justify-center w-[min(64vw,32dvh,270px)] lg:w-[min(290px,38dvh)] aspect-square rounded-full bg-gradient-to-br from-neutral-900 via-neutral-950 to-black border border-amber-400/25 shadow-2xl absolute -right-12 lg:-right-14 z-0 transition-transform ${
+                    isPlaying ? 'animate-spin [animation-duration:10s]' : ''
+                  }`}
+                  style={{
+                    backgroundImage:
+                      'repeating-radial-gradient(circle at center, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px, transparent 2px, transparent 5px)',
+                  }}
+                >
+                  <div
+                    className="w-16 h-16 rounded-full flex items-center justify-center border-2 border-white/20 shadow-inner"
+                    style={{ backgroundColor: 'var(--accent-color, #f59e0b)' }}
+                  >
+                    <div className="w-3.5 h-3.5 rounded-full bg-[#111113] border border-white/30" />
+                  </div>
+                </div>
+              )}
               <div
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowRgbDetails(false);
+                data-album-overlay="true"
+                className="aura-cover-frame relative z-10 group w-[min(74vw,36dvh,310px)] lg:w-[min(330px,42dvh)] aspect-square mx-auto overflow-hidden border border-white/15 bg-black/80 shadow-2xl transition-all duration-500"
+                style={{
+                  boxShadow:
+                    isPlaying && coverAuraSync
+                      ? rgbInfo.ambientGlow
+                      : '0 20px 50px rgba(0,0,0,0.45)',
                 }}
-                className="absolute top-3 right-3 left-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex flex-col gap-1 text-[10px] font-mono cursor-pointer"
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-white/75">24-Bit TrueColor</span>
-                  <span className="text-amber-400 font-bold">{rgbInfo.hex}</span>
+                {hasRenderableCover ? (
+                  <img
+                    src={currentTrack!.coverUrl}
+                    alt={currentTrack?.title || t.coverView}
+                    referrerPolicy="no-referrer"
+                    onError={() => setCoverLoadError(true)}
+                    className={`w-full h-full object-cover object-center transition-transform duration-700 ${
+                      isPlaying ? 'scale-[1.015]' : 'scale-100'
+                    }`}
+                  />
+                ) : !currentTrack ? (
+                  <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#111113]">
+                    <img
+                      src="/pwa-512x512.png"
+                      alt={`${t.brandShort} ${t.brandSuffix}`}
+                      referrerPolicy="no-referrer"
+                      className="w-40 h-40 sm:w-44 sm:h-44 object-contain drop-shadow-[0_12px_28px_rgba(245,158,11,0.28)]"
+                    />
+                    <div className="flex flex-col items-center gap-0.5 max-w-full px-5 -mt-1 text-center">
+                      <span className="font-bold text-sm text-white/95 line-clamp-1">
+                        {t.brandShort} {t.brandSuffix}
+                      </span>
+                      <span className="text-[11px] font-mono tracking-wider uppercase text-amber-300/85">
+                        HI-RES AUDIO · 32-BIT DSP
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className="w-full h-full flex flex-col items-center justify-center gap-2.5 px-5 text-center"
+                    style={{
+                      background: `radial-gradient(circle at 35% 25%, ${
+                        currentTrack?.coverColor || '#c2662a'
+                      }cc 0%, #141418 78%)`,
+                      color: '#ffffff',
+                    }}
+                  >
+                    <Disc3
+                      className={`w-14 h-14 opacity-70 text-white ${
+                        isPlaying ? 'animate-spin [animation-duration:8s]' : ''
+                      }`}
+                    />
+                    <div className="flex flex-col items-center gap-0.5 max-w-full">
+                      <span className="font-bold text-sm text-white/95 line-clamp-1">
+                        {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
+                      </span>
+                      <span className="text-[11px] font-mono tracking-wider uppercase text-amber-300/85">
+                        {currentTrack?.format || 'FLAC'} · {formatRateText}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Measured Bottom Contrast Scrim */}
+                <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
+
+                {/* Clean In-Cover Action Row */}
+                <div className="absolute inset-x-0 bottom-2.5 px-3.5 flex items-center justify-between z-20">
+                  <div className="flex items-center gap-1 bg-black/55 backdrop-blur-md px-1.5 py-0.5 rounded-full border border-white/15">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsDisliked(false);
+                        if (currentTrack && onToggleLike) {
+                          onToggleLike(currentTrack.id);
+                        }
+                      }}
+                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                        isLiked ? 'text-emerald-400' : 'text-white/75 hover:text-white'
+                      }`}
+                      title={isLiked ? t.favoriteRemove : t.favoriteAdd}
+                      aria-label={t.likeLabel}
+                    >
+                      <ThumbsUp className="w-3.5 h-3.5" />
+                    </button>
+                    <div className="w-[1px] h-3.5 bg-white/20" />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsDisliked((d) => !d);
+                        if (isLiked && currentTrack && onToggleLike) {
+                          onToggleLike(currentTrack.id);
+                        }
+                      }}
+                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                        isDisliked ? 'text-rose-400' : 'text-white/75 hover:text-white'
+                      }`}
+                      title={t.dislikeLabel}
+                      aria-label={t.dislikeLabel}
+                    >
+                      <ThumbsDown className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowRgbDetails((v) => !v);
+                      }}
+                      className={`w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                        showRgbDetails
+                          ? 'bg-amber-400/25 border-amber-400/60 text-amber-300'
+                          : 'bg-black/55 border-white/15 text-white/80 hover:text-white'
+                      }`}
+                      title={t.rgbAnalysisLabel}
+                      aria-label={t.rgbAnalysisLabel}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewMode('lyrics');
+                      }}
+                      className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-amber-400 flex items-center justify-center transition-colors cursor-pointer"
+                      title={t.lyrics}
+                      aria-label={t.lyrics}
+                    >
+                      <Mic2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onOpenPlaylist) onOpenPlaylist();
+                      }}
+                      className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                      title={t.libraryTitle}
+                      aria-label={t.libraryTitle}
+                    >
+                      <ListMusic className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2 tabular-nums text-white/90">
-                  <span>R: {rgbInfo.r}</span>
-                  <span>G: {rgbInfo.g}</span>
-                  <span>B: {rgbInfo.b}</span>
-                </div>
-                <span className="text-[9px] text-white/55">{rgbInfo.colorGamut}</span>
+
+                {/* Subtle Popover Inside Artwork Card for RGB Details */}
+                {showRgbDetails && (
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowRgbDetails(false);
+                    }}
+                    className="absolute top-3 right-3 left-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex flex-col gap-1 text-[10px] font-mono cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-white/75">24-Bit TrueColor</span>
+                      <span className="text-amber-400 font-bold">{rgbInfo.hex}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 tabular-nums text-white/90">
+                      <span>R: {rgbInfo.r}</span>
+                      <span>G: {rgbInfo.g}</span>
+                      <span>B: {rgbInfo.b}</span>
+                    </div>
+                    <span className="text-[9px] text-white/55">{rgbInfo.colorGamut}</span>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-          </div>
+            </div>
+          )
         ) : viewMode === 'lyrics' ? (
           /* Lyrics Flip View */
           <div
@@ -630,8 +873,8 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
         </div>
 
         <div className="w-full flex items-center justify-between text-[11px] font-mono-numbers tabular-nums px-1 text-white/75">
-          <span className="font-semibold">{formatTime(currentTime)}</span>
-          <span className="text-white/55">{formatTime(duration)}</span>
+          <span className="font-semibold">{formatTime(effectiveCurrentTime)}</span>
+          <span className="text-white/55">{formatTime(effectiveDuration)}</span>
         </div>
       </div>
 
@@ -641,7 +884,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
       <div className="w-full flex items-center justify-center gap-3 sm:gap-4 mt-1">
         <button
           type="button"
-          onClick={() => onSeek(Math.max(0, currentTime - 10))}
+          onClick={() => onSeek(Math.max(0, effectiveCurrentTime - 10))}
           className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
           title={t.seekBack10}
           aria-label={t.seekBack10}
@@ -686,7 +929,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
 
         <button
           type="button"
-          onClick={() => onSeek(Math.min(duration, currentTime + 10))}
+          onClick={() => onSeek(Math.min(effectiveDuration, effectiveCurrentTime + 10))}
           className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
           title={t.seekForward10}
           aria-label={t.seekForward10}

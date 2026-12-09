@@ -99,7 +99,7 @@ const getFolderDisplayName = (folderPath: string): string => {
   return parts[parts.length - 1] || folderPath;
 };
 
-export const MusicLibrary: React.FC<MusicLibraryProps> = ({
+export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
   tracks,
   currentTrack,
   isPlaying,
@@ -1196,4 +1196,4 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
       )}
     </section>
   );
-};
+});

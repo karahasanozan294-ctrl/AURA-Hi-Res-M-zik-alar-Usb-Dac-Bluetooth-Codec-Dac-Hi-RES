@@ -8,6 +8,13 @@ interface SpectrumVisualizerProps {
   isPowerSaving?: boolean;
 }
 
+const FFT_SIZE = 1024;
+const BAR_COUNT = 64;
+const SPECTRUM_BAR_INDICES = new Uint16Array(BAR_COUNT);
+for (let i = 0; i < BAR_COUNT; i++) {
+  SPECTRUM_BAR_INDICES[i] = Math.floor(Math.pow(i / BAR_COUNT, 2.2) * (FFT_SIZE / 2 - 1));
+}
+
 export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
   cutoffHz,
   subwooferEnabled,
@@ -18,42 +25,78 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
   const animRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (isPowerSaving) {
-      if (animRef.current) {
-        cancelAnimationFrame(animRef.current);
-        animRef.current = null;
-      }
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const ctx = canvas.getContext('2d');
-        if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-      }
-      return;
-    }
-
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const fftSize = 1024;
-    const freqData = new Uint8Array(fftSize / 2);
-    const timeData = new Uint8Array(fftSize);
-
-    // Peak hold memory
-    const peakHold = new Float32Array(fftSize / 2);
-
-    const render = () => {
-      const width = canvas.width;
-      const height = canvas.height;
-      if (width <= 0 || height <= 0) {
-        animRef.current = requestAnimationFrame(render);
-        return;
+    const stopLoop = () => {
+      if (animRef.current !== null) {
+        cancelAnimationFrame(animRef.current);
+        animRef.current = null;
       }
+    };
 
+    if (isPowerSaving) {
+      stopLoop();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+
+    const freqData = new Uint8Array(FFT_SIZE / 2);
+    const timeData = new Uint8Array(FFT_SIZE);
+    const peakHold = new Float32Array(BAR_COUNT);
+
+    // Cache accent color and gradient objects instead of calling getComputedStyle & creating 64 gradients per frame
+    let cachedAccent = '#f59e0b';
+    let cachedWidth = 0;
+    let cachedHeight = 0;
+    let subGradient: CanvasGradient | null = null;
+    let mainGradient: CanvasGradient | null = null;
+
+    const refreshAccentColor = () => {
+      cachedAccent =
+        getComputedStyle(document.documentElement)
+          .getPropertyValue('--accent-color')
+          .trim() || '#f59e0b';
+      subGradient = null;
+    };
+
+    refreshAccentColor();
+    const themeObserver = new MutationObserver(refreshAccentColor);
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style', 'class'],
+    });
+
+    const ensureGradients = (width: number, height: number) => {
+      if (!subGradient || cachedHeight !== height || cachedWidth !== width) {
+        cachedWidth = width;
+        cachedHeight = height;
+
+        const sg = ctx.createLinearGradient(0, height, 0, 0);
+        sg.addColorStop(0, `${cachedAccent}55`);
+        sg.addColorStop(0.55, `${cachedAccent}cc`);
+        sg.addColorStop(1, cachedAccent);
+        subGradient = sg;
+
+        const mg = ctx.createLinearGradient(0, height, 0, 0);
+        mg.addColorStop(0, '#0e7490');
+        mg.addColorStop(0.5, '#06b6d4');
+        mg.addColorStop(1, '#38bdf8');
+        mainGradient = mg;
+      }
+    };
+
+    const isVisible = (): boolean => !document.hidden && canvas.offsetParent !== null;
+
+    const minLog = Math.log10(20);
+    const maxLog = Math.log10(20000);
+    const cutoffLog = Math.log10(Math.max(20, Math.min(20000, cutoffHz)));
+    const cutoffNorm = (cutoffLog - minLog) / (maxLog - minLog);
+
+    const drawStaticGrid = (width: number, height: number) => {
       ctx.clearRect(0, 0, width, height);
-
-      // Background grid
       ctx.strokeStyle = '#262626';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -62,33 +105,40 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
         ctx.lineTo(width, y);
       }
       ctx.stroke();
+    };
 
-      const activeAccent =
-        getComputedStyle(document.documentElement)
-          .getPropertyValue('--accent-color')
-          .trim() || '#f59e0b';
+    const render = () => {
+      animRef.current = null;
+      if (!isVisible()) return;
+
+      const width = canvas.width;
+      const height = canvas.height;
+      if (width <= 0 || height <= 0) {
+        animRef.current = requestAnimationFrame(render);
+        return;
+      }
+
+      drawStaticGrid(width, height);
+      ensureGradients(width, height);
+
+      const playing = audioEngine.isPlaying;
+      let hasActiveEnergy = false;
 
       if (mode === 'spectrum') {
-        audioEngine.getFrequencyData(freqData);
+        if (playing) {
+          audioEngine.getFrequencyData(freqData);
+        } else {
+          freqData.fill(0);
+        }
 
-        const barCount = 64;
-        const barWidth = (width / barCount) - 1.5;
+        const barWidth = width / BAR_COUNT - 1.5;
+        const cutoffX = cutoffNorm * width;
 
-        // Subwoofer cutoff x position
-        // Log mapping for frequency
-        // 20Hz to 20,000Hz
-        const minLog = Math.log10(20);
-        const maxLog = Math.log10(20000);
-        const cutoffLog = Math.log10(Math.max(20, Math.min(20000, cutoffHz)));
-        const cutoffX = ((cutoffLog - minLog) / (maxLog - minLog)) * width;
-
-        // Subwoofer zone background shading
         if (subwooferEnabled) {
-          ctx.fillStyle = `${activeAccent}16`;
+          ctx.fillStyle = `${cachedAccent}16`;
           ctx.fillRect(0, 0, cutoffX, height);
 
-          // Cutoff vertical divider
-          ctx.strokeStyle = activeAccent;
+          ctx.strokeStyle = cachedAccent;
           ctx.setLineDash([4, 4]);
           ctx.lineWidth = 1.5;
           ctx.beginPath();
@@ -97,56 +147,49 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // Cutoff label
-          ctx.fillStyle = activeAccent;
+          ctx.fillStyle = cachedAccent;
           ctx.font = '10px "JetBrains Mono", monospace';
           ctx.fillText(`SUB ${cutoffHz}Hz`, Math.max(8, cutoffX - 35), 14);
         }
 
-        // Draw frequency bars
-        for (let i = 0; i < barCount; i++) {
-          const index = Math.floor(Math.pow(i / barCount, 2.2) * (freqData.length - 1));
-          const val = freqData[index] || 0;
+        for (let i = 0; i < BAR_COUNT; i++) {
+          const val = playing ? freqData[SPECTRUM_BAR_INDICES[i]] || 0 : 0;
           const barHeight = (val / 255) * (height - 20);
           const x = i * (barWidth + 1.5);
           const y = height - barHeight;
 
-          // Peak hold decay
           if (val >= peakHold[i]) {
             peakHold[i] = val;
           } else {
-            peakHold[i] = Math.max(0, peakHold[i] - 1.8);
+            peakHold[i] = Math.max(0, peakHold[i] - 2.2);
           }
 
-          // In subwoofer zone?
+          if (peakHold[i] > 0.5) {
+            hasActiveEnergy = true;
+          }
+
           const isSub = x < cutoffX && subwooferEnabled;
 
-          // Gradient color
-          const gradient = ctx.createLinearGradient(0, height, 0, y);
-          if (isSub) {
-            gradient.addColorStop(0, `${activeAccent}55`);
-            gradient.addColorStop(0.55, `${activeAccent}cc`);
-            gradient.addColorStop(1, activeAccent);
-          } else {
-            gradient.addColorStop(0, '#0e7490');
-            gradient.addColorStop(0.5, '#06b6d4');
-            gradient.addColorStop(1, '#38bdf8');
+          if (barHeight > 0.5) {
+            ctx.fillStyle = (isSub ? subGradient : mainGradient) || cachedAccent;
+            ctx.fillRect(x, y, barWidth, barHeight);
           }
 
-          ctx.fillStyle = gradient;
-          ctx.fillRect(x, y, barWidth, barHeight);
-
-          // Peak cap line
-          const peakY = height - (peakHold[i] / 255) * (height - 20);
-          ctx.fillStyle = isSub ? activeAccent : '#e0f2fe';
-          ctx.fillRect(x, Math.max(2, peakY - 1.5), barWidth, 2);
+          if (peakHold[i] > 0.5) {
+            const peakY = height - (peakHold[i] / 255) * (height - 20);
+            ctx.fillStyle = isSub ? cachedAccent : '#e0f2fe';
+            ctx.fillRect(x, Math.max(2, peakY - 1.5), barWidth, 2);
+          }
         }
       } else {
-        // Oscilloscope Mode
-        audioEngine.getTimeDomainData(timeData);
+        if (playing) {
+          audioEngine.getTimeDomainData(timeData);
+        } else {
+          timeData.fill(128);
+        }
 
         ctx.lineWidth = 2;
-        ctx.strokeStyle = activeAccent;
+        ctx.strokeStyle = cachedAccent;
         ctx.beginPath();
 
         const sliceWidth = width / timeData.length;
@@ -155,12 +198,8 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
         for (let i = 0; i < timeData.length; i++) {
           const v = timeData[i] / 128.0;
           const y = (v * height) / 2;
-
-          if (i === 0) {
-            ctx.moveTo(x, y);
-          } else {
-            ctx.lineTo(x, y);
-          }
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
           x += sliceWidth;
         }
 
@@ -168,12 +207,32 @@ export const SpectrumVisualizer: React.FC<SpectrumVisualizerProps> = ({
         ctx.stroke();
       }
 
-      animRef.current = requestAnimationFrame(render);
+      if (playing || hasActiveEnergy) {
+        animRef.current = requestAnimationFrame(render);
+      }
     };
 
-    animRef.current = requestAnimationFrame(render);
+    const ensureRunning = () => {
+      if (!isVisible()) {
+        stopLoop();
+        return;
+      }
+      if (animRef.current === null) {
+        animRef.current = requestAnimationFrame(render);
+      }
+    };
+
+    ensureRunning();
+    const unsubscribe = audioEngine.subscribe(ensureRunning);
+    document.addEventListener('visibilitychange', ensureRunning);
+    window.addEventListener('resize', ensureRunning);
+
     return () => {
-      if (animRef.current) cancelAnimationFrame(animRef.current);
+      stopLoop();
+      themeObserver.disconnect();
+      unsubscribe();
+      document.removeEventListener('visibilitychange', ensureRunning);
+      window.removeEventListener('resize', ensureRunning);
     };
   }, [mode, cutoffHz, subwooferEnabled, isPowerSaving]);
 

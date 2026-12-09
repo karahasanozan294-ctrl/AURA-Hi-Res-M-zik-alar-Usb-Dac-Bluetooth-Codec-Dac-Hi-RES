@@ -15,12 +15,13 @@ import { parseLrcLyrics } from '../utils/lyricsParser';
 import { searchOnlineMetadata } from '../utils/metadataFetcher';
 import { Globe, Loader2, Music } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { useAudioProgress } from '../hooks/useAudioProgress';
 
 interface LyricsModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentTrack: AudioTrack | null;
-  currentTime: number;
+  currentTime?: number;
   isPlaying: boolean;
   onSeek: (seconds: number) => void;
   onUpdateLyrics?: (trackId: string, lyrics: string, lrcFileName?: string) => void;
@@ -31,7 +32,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
   isOpen,
   onClose,
   currentTrack,
-  currentTime,
+  currentTime: currentTimeProp,
   isPlaying,
   onSeek,
   onUpdateLyrics,
@@ -46,19 +47,23 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
+  const { currentTime: liveCurrentTime } = useAudioProgress(isOpen);
+  const effectiveCurrentTime =
+    typeof currentTimeProp === 'number' ? currentTimeProp : liveCurrentTime;
+
   // Sync active lyric line with currentTime
   const syncedLines: LyricLine[] = currentTrack?.syncedLyrics || [];
   const hasSyncedLyrics = syncedLines.length > 0 && syncedLines[0].time >= 0;
 
   useEffect(() => {
-    if (!hasSyncedLyrics) {
+    if (!isOpen || !hasSyncedLyrics) {
       setActiveLineIndex(-1);
       return;
     }
 
     let foundIdx = -1;
     for (let i = 0; i < syncedLines.length; i++) {
-      if (currentTime >= syncedLines[i].time) {
+      if (effectiveCurrentTime >= syncedLines[i].time) {
         foundIdx = i;
       } else {
         break;
@@ -68,7 +73,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
     if (foundIdx !== activeLineIndex) {
       setActiveLineIndex(foundIdx);
     }
-  }, [currentTime, syncedLines, hasSyncedLyrics]);
+  }, [isOpen, effectiveCurrentTime, syncedLines, hasSyncedLyrics, activeLineIndex]);
 
   // Smooth scroll active line into center of modal
   useEffect(() => {

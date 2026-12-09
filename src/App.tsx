@@ -46,8 +46,6 @@ export default function App() {
   const [tracks, setTracks] = useState<AudioTrack[]>(DEFAULT_DEMO_TRACKS);
   const [currentTrack, setCurrentTrack] = useState<AudioTrack | null>(DEFAULT_DEMO_TRACKS[0]);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(250);
   const [volume, setVolume] = useState(0.85);
   const [isMuted, setIsMuted] = useState(false);
   const [preAmpDb, setPreAmpDb] = useState(0);
@@ -169,6 +167,12 @@ export default function App() {
     }
     return true;
   });
+  const [cdSpinEnabled, setCdSpinEnabled] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('aurasub_cd_spin') !== 'false';
+    }
+    return true;
+  });
   const [isDesignStudioOpen, setIsDesignStudioOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -231,6 +235,13 @@ export default function App() {
     setCoverAuraSync(enabled);
     try {
       localStorage.setItem('aurasub_cover_aura_sync', String(enabled));
+    } catch {}
+  };
+
+  const handleToggleCdSpin = (enabled: boolean) => {
+    setCdSpinEnabled(enabled);
+    try {
+      localStorage.setItem('aurasub_cd_spin', String(enabled));
     } catch {}
   };
 
@@ -300,11 +311,9 @@ export default function App() {
       }
     }
 
-    // 3. AudioEngine subscriber (only clone config objects when configVersion changes)
+    // 3. AudioEngine subscriber (config, play/pause, hardware changes only — zero progress ticks)
     let lastConfigVer = -1;
     let lastIsPlaying = audioEngine.isPlaying;
-    let lastTime = -1;
-    let lastDur = -1;
     let lastHwSr = audioEngine.getHardwareSampleRate();
     let lastNativeSig = '';
 
@@ -312,15 +321,6 @@ export default function App() {
       if (audioEngine.isPlaying !== lastIsPlaying) {
         lastIsPlaying = audioEngine.isPlaying;
         setIsPlaying(lastIsPlaying);
-      }
-      if (Math.abs(audioEngine.currentTime - lastTime) >= 0.04) {
-        lastTime = audioEngine.currentTime;
-        setCurrentTime(lastTime);
-      }
-      const nextDur = audioEngine.duration || 250;
-      if (Math.abs(nextDur - lastDur) >= 0.1) {
-        lastDur = nextDur;
-        setDuration(nextDur);
       }
 
       const nextHwSr = audioEngine.getHardwareSampleRate();
@@ -373,6 +373,8 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     let lastWinDefaultId = '';
+    let lastHwInfoSig = '';
+    let lastNativeStateSig = '';
 
     const refreshLiveHardware = async () => {
       try {
@@ -392,12 +394,21 @@ export default function App() {
               );
             }
           }
-          setHardwareInfo(info);
-          setHardwareSampleRate(audioEngine.getHardwareSampleRate());
+          const hwSig = `${info.nativeSampleRateHz}|${info.activeBluetooth?.deviceName || ''}|${info.activeBluetooth?.codecName || ''}|${info.activeUsbDac?.deviceName || ''}|${info.activeWinDefaultId || ''}|${info.activeWinDefaultName || ''}|${info.activeWinBitsPerSample || 0}|${info.outputDevices?.length || 0}`;
+          if (hwSig !== lastHwInfoSig) {
+            lastHwInfoSig = hwSig;
+            setHardwareInfo(info);
+          }
+          const nextRate = audioEngine.getHardwareSampleRate();
+          setHardwareSampleRate((prev) => (prev === nextRate ? prev : nextRate));
           if (NativeBridge.isNativeApk()) {
             const st = NativeBridge.nativeGetPlaybackState();
             if (st) {
-              setNativeDirectState(st);
+              const stSig = `${st.active}|${st.isPlaying}|${st.sampleRate}|${st.pcmBits}|${st.activeDriver}|${st.activeRouteKind}|${st.btCodecName}|${st.activeDeviceName}`;
+              if (stSig !== lastNativeStateSig) {
+                lastNativeStateSig = stSig;
+                setNativeDirectState(st);
+              }
             }
           }
         }
@@ -405,7 +416,7 @@ export default function App() {
     };
 
     refreshLiveHardware();
-    const intervalMs = NativeBridge.isNativeApk() || NativeBridge.isWindowsExe() ? 2500 : 8000;
+    const intervalMs = NativeBridge.isNativeApk() || NativeBridge.isWindowsExe() ? 4500 : 10000;
     const pollTimer = window.setInterval(() => {
       if (!document.hidden) {
         refreshLiveHardware();
@@ -452,7 +463,20 @@ export default function App() {
     [currentTrack, dacConfig, bluetoothConfig, nativeDirectState, hardwareInfo, hardwareSampleRate, isPlaying, t]
   );
 
-  // Keyboard controls
+  const volumeRef = React.useRef(volume);
+  volumeRef.current = volume;
+
+  const handlePlayPause = async () => {
+    if (audioEngine.isPlaying) {
+      audioEngine.pause();
+    } else {
+      await audioEngine.play();
+    }
+  };
+  const handlePlayPauseRef = React.useRef(handlePlayPause);
+  handlePlayPauseRef.current = handlePlayPause;
+
+  // Keyboard controls (registered once for zero listener churn)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
@@ -460,7 +484,7 @@ export default function App() {
       }
       if (e.code === 'Space') {
         e.preventDefault();
-        handlePlayPause();
+        handlePlayPauseRef.current();
       } else if (e.code === 'ArrowRight') {
         e.preventDefault();
         audioEngine.seek(audioEngine.currentTime + 5);
@@ -469,10 +493,10 @@ export default function App() {
         audioEngine.seek(Math.max(0, audioEngine.currentTime - 5));
       } else if (e.code === 'ArrowUp') {
         e.preventDefault();
-        audioEngine.setVolume(Math.min(1, volume + 0.05));
+        audioEngine.setVolume(Math.min(1, volumeRef.current + 0.05));
       } else if (e.code === 'ArrowDown') {
         e.preventDefault();
-        audioEngine.setVolume(Math.max(0, volume - 0.05));
+        audioEngine.setVolume(Math.max(0, volumeRef.current - 0.05));
       } else if (e.code === 'KeyM') {
         e.preventDefault();
         audioEngine.toggleMute();
@@ -481,15 +505,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPlaying, volume, currentTime]);
-
-  const handlePlayPause = async () => {
-    if (isPlaying) {
-      audioEngine.pause();
-    } else {
-      await audioEngine.play();
-    }
-  };
+  }, []);
 
   const handleSelectTrack = async (track: AudioTrack) => {
     setCurrentTrack(track);
@@ -509,10 +525,12 @@ export default function App() {
     const nextIndex = (currentIndex + 1) % tracks.length;
     handleSelectTrack(tracks[nextIndex]);
   };
+  const handleNextTrackRef = React.useRef(handleNextTrack);
+  handleNextTrackRef.current = handleNextTrack;
 
   const handlePreviousTrack = async () => {
     if (tracks.length === 0) return;
-    if (currentTime > 3) {
+    if (audioEngine.currentTime > 3) {
       audioEngine.seek(0);
       return;
     }
@@ -520,6 +538,8 @@ export default function App() {
     const prevIndex = (currentIndex - 1 + tracks.length) % tracks.length;
     handleSelectTrack(tracks[prevIndex]);
   };
+  const handlePreviousTrackRef = React.useRef(handlePreviousTrack);
+  handlePreviousTrackRef.current = handlePreviousTrack;
 
   // Sleep Timer Countdown Engine (wall-clock based, decoupled from audio currentTime updates)
   const sleepTargetEndMsRef = React.useRef<number | null>(null);
@@ -692,23 +712,27 @@ export default function App() {
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  // Connect native Android notification panel, lock screen controls and crossfade transitions
+  // Connect native Android notification panel, lock screen controls and crossfade transitions (stable ref binding)
+  const sleepTrackEndReasonRef = React.useRef(t.sleepTrackEndReason);
+  sleepTrackEndReasonRef.current = t.sleepTrackEndReason;
+
   useEffect(() => {
     audioEngine.setMediaCallbacks({
-      onPlay: () => handlePlayPause(),
-      onPause: () => handlePlayPause(),
+      onPlay: () => handlePlayPauseRef.current(),
+      onPause: () => handlePlayPauseRef.current(),
       onNext: () => {
-        if (sleepTimer.isActive && sleepTimer.remainingSeconds <= 0 && sleepTimer.stopOnTrackEnd) {
+        const latestSleep = sleepTimerRef.current;
+        if (latestSleep.isActive && latestSleep.remainingSeconds <= 0 && latestSleep.stopOnTrackEnd) {
           sleepTargetEndMsRef.current = null;
           audioEngine.pause();
           if (sleepFadeBaseVolumeRef.current !== null) {
             audioEngine.setVolume(sleepFadeBaseVolumeRef.current);
             sleepFadeBaseVolumeRef.current = null;
           } else {
-            audioEngine.setVolume(volume);
+            audioEngine.setVolume(volumeRef.current);
           }
-          if (sleepTimer.powerSaveOnComplete) {
-            setPowerSaveReason(t.sleepTrackEndReason);
+          if (latestSleep.powerSaveOnComplete) {
+            setPowerSaveReason(sleepTrackEndReasonRef.current);
             setIsPowerSavingMode(true);
           }
           setSleepTimer((prev) => ({
@@ -718,22 +742,23 @@ export default function App() {
           }));
           return;
         }
-        handleNextTrack();
+        handleNextTrackRef.current();
       },
-      onPrevious: () => handlePreviousTrack(),
+      onPrevious: () => handlePreviousTrackRef.current(),
       onSeek: (seconds) => audioEngine.seek(seconds),
       onTrackTransition: (track) => {
-        if (sleepTimer.isActive && sleepTimer.remainingSeconds <= 0 && sleepTimer.stopOnTrackEnd) {
+        const latestSleep = sleepTimerRef.current;
+        if (latestSleep.isActive && latestSleep.remainingSeconds <= 0 && latestSleep.stopOnTrackEnd) {
           sleepTargetEndMsRef.current = null;
           audioEngine.pause();
           if (sleepFadeBaseVolumeRef.current !== null) {
             audioEngine.setVolume(sleepFadeBaseVolumeRef.current);
             sleepFadeBaseVolumeRef.current = null;
           } else {
-            audioEngine.setVolume(volume);
+            audioEngine.setVolume(volumeRef.current);
           }
-          if (sleepTimer.powerSaveOnComplete) {
-            setPowerSaveReason(t.sleepTrackEndReason);
+          if (latestSleep.powerSaveOnComplete) {
+            setPowerSaveReason(sleepTrackEndReasonRef.current);
             setIsPowerSavingMode(true);
           }
           setSleepTimer((prev) => ({
@@ -746,7 +771,7 @@ export default function App() {
         setCurrentTrack(track);
       },
     });
-  }, [tracks, currentTrack, isShuffle, isPlaying, sleepTimer, volume]);
+  }, []);
 
   // Synchronize queue for buffer-ahead preloading and gapless transitions
   useEffect(() => {
@@ -1090,8 +1115,6 @@ export default function App() {
                 <NowPlayingCoverCard
                   currentTrack={currentTrack}
                   isPlaying={isPlaying}
-                  currentTime={currentTime}
-                  duration={duration}
                   onPlayPause={handlePlayPause}
                   onNext={handleNextTrack}
                   onPrevious={handlePreviousTrack}
@@ -1135,6 +1158,7 @@ export default function App() {
                   realQuality={realAudioQuality}
                   designSkin={designSkin}
                   coverAuraSync={coverAuraSync}
+                  cdSpinEnabled={cdSpinEnabled}
                 />
               </section>
 
@@ -1199,8 +1223,6 @@ export default function App() {
         <MiniPlayerBar
           currentTrack={currentTrack}
           isPlaying={isPlaying}
-          currentTime={currentTime}
-          duration={duration}
           onPlayPause={handlePlayPause}
           onNext={handleNextTrack}
           onOpenPlayer={() => handleSelectView('player')}
@@ -1230,6 +1252,8 @@ export default function App() {
         onChangeColorMode={handleChangeColorMode}
         coverAuraSync={coverAuraSync}
         onToggleCoverAuraSync={handleToggleCoverAuraSync}
+        cdSpinEnabled={cdSpinEnabled}
+        onToggleCdSpin={handleToggleCdSpin}
         onOpenFullThemeSettings={() => handleOpenSettingsWithTab('theme_rgb')}
       />
 
@@ -1245,6 +1269,8 @@ export default function App() {
         onSelectDesignSkin={handleSelectDesignSkin}
         coverAuraSync={coverAuraSync}
         onToggleCoverAuraSync={handleToggleCoverAuraSync}
+        cdSpinEnabled={cdSpinEnabled}
+        onToggleCdSpin={handleToggleCdSpin}
         isFullscreen={isFullscreen}
         onToggleFullscreen={handleToggleFullscreen}
         subConfig={subConfig}
@@ -1289,7 +1315,6 @@ export default function App() {
         isOpen={isLyricsOpen}
         onClose={() => setIsLyricsOpen(false)}
         currentTrack={currentTrack}
-        currentTime={currentTime}
         isPlaying={isPlaying}
         onSeek={(sec) => audioEngine.seek(sec)}
         onUpdateLyrics={handleUpdateLyrics}

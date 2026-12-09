@@ -182,6 +182,8 @@ export interface TranslationDict {
   accentColorPalette: string;
   coverAuraSyncTitle: string;
   coverAuraSyncDesc: string;
+  cdSpinTitle: string;
+  cdSpinDesc: string;
   allAppearanceLangSettings: string;
   doneBtn: string;
   skinObsidianName: string;

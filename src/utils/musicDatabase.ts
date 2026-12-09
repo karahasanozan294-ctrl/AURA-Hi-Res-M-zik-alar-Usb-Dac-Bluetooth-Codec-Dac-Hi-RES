@@ -46,6 +46,10 @@ function compactCoverForJson(url?: string): string | undefined {
 export class MusicDatabase {
   private static dbPromise: Promise<IDBDatabase> | null = null;
   private static persistentRequested = false;
+  private static pendingBackupTracks = new Map<string, AudioTrack>();
+  private static backupTimer: ReturnType<typeof setTimeout> | null = null;
+  private static backupIdleHandle: number | null = null;
+  private static lifecycleHookAttached = false;
 
   private static ensurePersistentStorage(): void {
     if (this.persistentRequested || typeof navigator === 'undefined') return;
@@ -159,6 +163,75 @@ export class MusicDatabase {
 
     const values = Array.from(byKey.values());
     return maxRecords > 0 && values.length > maxRecords ? values.slice(0, maxRecords) : values;
+  }
+
+  private static attachLifecycleFlush(): void {
+    if (this.lifecycleHookAttached || typeof window === 'undefined') return;
+    this.lifecycleHookAttached = true;
+
+    const flush = () => {
+      this.flushNativeBackup();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) flush();
+    });
+  }
+
+  private static scheduleNativeBackup(tracks: AudioTrack[]): void {
+    if (typeof window === 'undefined' || !tracks || tracks.length === 0) return;
+    this.attachLifecycleFlush();
+
+    let added = false;
+    for (const track of tracks) {
+      if (track.sourceType === 'file' && (!!track.nativePath || !!track.contentUri || !!track.file)) {
+        const key = (track.nativePath || track.id).toLowerCase();
+        this.pendingBackupTracks.set(key, track);
+        added = true;
+      }
+    }
+    if (!added) return;
+
+    if (this.backupTimer !== null) {
+      clearTimeout(this.backupTimer);
+    }
+
+    const winWithIdle = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    if (this.backupIdleHandle !== null && typeof winWithIdle.cancelIdleCallback === 'function') {
+      winWithIdle.cancelIdleCallback(this.backupIdleHandle);
+      this.backupIdleHandle = null;
+    }
+
+    // Batch rapid metadata/cover saves into a single off-frame idle write
+    this.backupTimer = setTimeout(() => {
+      this.backupTimer = null;
+      if (typeof winWithIdle.requestIdleCallback === 'function') {
+        this.backupIdleHandle = winWithIdle.requestIdleCallback(
+          () => {
+            this.backupIdleHandle = null;
+            this.flushNativeBackup();
+          },
+          { timeout: 1500 }
+        );
+      } else {
+        this.flushNativeBackup();
+      }
+    }, 900);
+  }
+
+  private static flushNativeBackup(): void {
+    if (this.backupTimer !== null) {
+      clearTimeout(this.backupTimer);
+      this.backupTimer = null;
+    }
+    if (this.pendingBackupTracks.size === 0) return;
+    const queuedTracks = Array.from(this.pendingBackupTracks.values());
+    this.pendingBackupTracks.clear();
+    this.syncNativeBackup(queuedTracks);
   }
 
   private static syncNativeBackup(tracks: AudioTrack[]): void {
@@ -307,7 +380,7 @@ export class MusicDatabase {
   public static async saveTracks(tracks: AudioTrack[]): Promise<void> {
     if (!tracks || tracks.length === 0) return;
 
-    this.syncNativeBackup(tracks);
+    this.scheduleNativeBackup(tracks);
 
     try {
       const db = await this.getDB();
@@ -587,6 +660,12 @@ export class MusicDatabase {
   }
 
   public static async clearAll(): Promise<void> {
+    this.pendingBackupTracks.clear();
+    if (this.backupTimer !== null) {
+      clearTimeout(this.backupTimer);
+      this.backupTimer = null;
+    }
+
     if (NativeBridge.isNativeApk()) {
       try {
         NativeBridge.saveNativeLibraryJson('[]');

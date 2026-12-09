@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 
 interface AnalogVuMetersProps {
@@ -6,30 +6,16 @@ interface AnalogVuMetersProps {
 }
 
 export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = false }) => {
-  const [leftAngle, setLeftAngle] = useState(-45);
-  const [rightAngle, setRightAngle] = useState(-45);
-  const [leftBar, setLeftBar] = useState(0);
-  const [rightBar, setRightBar] = useState(0);
-  const [leftPeak, setLeftPeak] = useState(false);
-  const [rightPeak, setRightPeak] = useState(false);
-
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const leftNeedleRef = useRef<SVGLineElement | null>(null);
+  const rightNeedleRef = useRef<SVGLineElement | null>(null);
+  const leftBarRef = useRef<HTMLDivElement | null>(null);
+  const rightBarRef = useRef<HTMLDivElement | null>(null);
+  const leftPeakRef = useRef<HTMLDivElement | null>(null);
+  const rightPeakRef = useRef<HTMLDivElement | null>(null);
   const animRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (isPowerSaving) {
-      if (animRef.current) {
-        cancelAnimationFrame(animRef.current);
-        animRef.current = null;
-      }
-      setLeftAngle(-45);
-      setRightAngle(-45);
-      setLeftBar(0);
-      setRightBar(0);
-      setLeftPeak(false);
-      setRightPeak(false);
-      return;
-    }
-
     let currentLeft = 0;
     let currentRight = 0;
     let lastDegL = -45;
@@ -39,64 +25,136 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
     let lastPeakL = false;
     let lastPeakR = false;
 
+    const applyDomValues = (
+      degL: number,
+      degR: number,
+      barL: number,
+      barR: number,
+      pkL: boolean,
+      pkR: boolean,
+      force = false
+    ) => {
+      if ((force || degL !== lastDegL) && leftNeedleRef.current) {
+        lastDegL = degL;
+        leftNeedleRef.current.style.transform = `rotate(${degL}deg)`;
+      }
+      if ((force || degR !== lastDegR) && rightNeedleRef.current) {
+        lastDegR = degR;
+        rightNeedleRef.current.style.transform = `rotate(${degR}deg)`;
+      }
+      if ((force || barL !== lastBarL) && leftBarRef.current) {
+        lastBarL = barL;
+        leftBarRef.current.style.transform = `scaleY(${barL / 100})`;
+      }
+      if ((force || barR !== lastBarR) && rightBarRef.current) {
+        lastBarR = barR;
+        rightBarRef.current.style.transform = `scaleY(${barR / 100})`;
+      }
+      if ((force || pkL !== lastPeakL) && leftPeakRef.current) {
+        lastPeakL = pkL;
+        leftPeakRef.current.className = `w-2 h-2 border ${
+          pkL ? 'bg-rose-500 border-rose-400 shadow-sm' : 'bg-neutral-900 border-neutral-700'
+        }`;
+      }
+      if ((force || pkR !== lastPeakR) && rightPeakRef.current) {
+        lastPeakR = pkR;
+        rightPeakRef.current.className = `w-2 h-2 border ${
+          pkR ? 'bg-rose-500 border-rose-400 shadow-sm' : 'bg-neutral-900 border-neutral-700'
+        }`;
+      }
+    };
+
+    const stopLoop = () => {
+      if (animRef.current !== null) {
+        cancelAnimationFrame(animRef.current);
+        animRef.current = null;
+      }
+    };
+
+    const resetMeters = () => {
+      currentLeft = 0;
+      currentRight = 0;
+      applyDomValues(-45, -45, 0, 0, false, false, true);
+    };
+
+    if (isPowerSaving) {
+      stopLoop();
+      resetMeters();
+      return;
+    }
+
+    const isContainerVisible = (): boolean => {
+      const el = containerRef.current;
+      return !!el && !document.hidden && el.offsetParent !== null;
+    };
+
     const renderMeters = () => {
-      const { leftRms, rightRms, leftPeak: lp, rightPeak: rp } = audioEngine.getStereoLevels();
+      animRef.current = null;
+      if (!isContainerVisible()) return;
+
+      const playing = audioEngine.isPlaying;
+      const { leftRms, rightRms, leftPeak: lp, rightPeak: rp } = playing
+        ? audioEngine.getStereoLevels()
+        : { leftRms: 0, rightRms: 0, leftPeak: 0, rightPeak: 0 };
 
       // Ballistic smoothing (VU standard integration)
       currentLeft += (leftRms - currentLeft) * 0.22;
       currentRight += (rightRms - currentRight) * 0.22;
 
-      if (currentLeft < 0.0005 && leftRms === 0) currentLeft = 0;
-      if (currentRight < 0.0005 && rightRms === 0) currentRight = 0;
+      if (currentLeft < 0.001 && leftRms === 0) currentLeft = 0;
+      if (currentRight < 0.001 && rightRms === 0) currentRight = 0;
 
       // Needle sweep from -45 deg to +45 deg
       const degL = Math.round((-45 + Math.min(90, Math.pow(currentLeft, 0.65) * 90)) * 10) / 10;
       const degR = Math.round((-45 + Math.min(90, Math.pow(currentRight, 0.65) * 90)) * 10) / 10;
       const barL = Math.min(100, Math.round(currentLeft * 120));
       const barR = Math.min(100, Math.round(currentRight * 120));
-      const pkL = lp >= 0.98;
-      const pkR = rp >= 0.98;
 
-      if (degL !== lastDegL) {
-        lastDegL = degL;
-        setLeftAngle(degL);
-      }
-      if (degR !== lastDegR) {
-        lastDegR = degR;
-        setRightAngle(degR);
-      }
-      if (barL !== lastBarL) {
-        lastBarL = barL;
-        setLeftBar(barL);
-      }
-      if (barR !== lastBarR) {
-        lastBarR = barR;
-        setRightBar(barR);
-      }
-      if (pkL !== lastPeakL) {
-        lastPeakL = pkL;
-        setLeftPeak(pkL);
-      }
-      if (pkR !== lastPeakR) {
-        lastPeakR = pkR;
-        setRightPeak(pkR);
-      }
+      applyDomValues(degL, degR, barL, barR, lp >= 0.98, rp >= 0.98);
 
-      animRef.current = requestAnimationFrame(renderMeters);
+      // Pause RAF loop cleanly once meters settle to zero when paused
+      if (playing || currentLeft > 0 || currentRight > 0) {
+        animRef.current = requestAnimationFrame(renderMeters);
+      }
     };
 
-    animRef.current = requestAnimationFrame(renderMeters);
+    const ensureRunning = () => {
+      if (!isContainerVisible()) {
+        stopLoop();
+        return;
+      }
+      if ((audioEngine.isPlaying || currentLeft > 0 || currentRight > 0) && animRef.current === null) {
+        animRef.current = requestAnimationFrame(renderMeters);
+      }
+    };
+
+    resetMeters();
+    ensureRunning();
+
+    const unsubscribe = audioEngine.subscribe(ensureRunning);
+    document.addEventListener('visibilitychange', ensureRunning);
+    window.addEventListener('resize', ensureRunning);
+
     return () => {
-      if (animRef.current) cancelAnimationFrame(animRef.current);
+      stopLoop();
+      unsubscribe();
+      document.removeEventListener('visibilitychange', ensureRunning);
+      window.removeEventListener('resize', ensureRunning);
     };
   }, [isPowerSaving]);
 
-  const renderMeterFace = (channelLabel: string, angle: number, barPct: number, isPeak: boolean) => (
+  const renderMeterFace = (
+    channelLabel: string,
+    needleRef: React.RefObject<SVGLineElement | null>,
+    barRef: React.RefObject<HTMLDivElement | null>,
+    peakRef: React.RefObject<HTMLDivElement | null>
+  ) => (
     <div data-album-overlay="true" className="flex-1 bg-black border border-[#f2efeb]/15 p-2.5 relative overflow-hidden flex flex-col justify-between h-28 sm:h-32">
-      {/* Industrial VU dynamic level bar behind */}
+      {/* GPU-composited VU dynamic level bar */}
       <div
-        className="absolute bottom-0 inset-x-0 bg-amber-400/20 border-t border-amber-400/40 transition-all duration-75 pointer-events-none"
-        style={{ height: `${barPct}%` }}
+        ref={barRef}
+        className="absolute inset-0 bg-amber-400/20 border-t border-amber-400/40 pointer-events-none origin-bottom will-change-transform"
+        style={{ transform: 'scaleY(0)' }}
       />
 
       {/* Top Space Mono Label & Peak Marker */}
@@ -105,14 +163,13 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
         <div className="flex items-center gap-1.5">
           <span className="label-industrial !text-[8px] text-neutral-500">PEAK</span>
           <div
-            className={`w-2 h-2 border transition-all ${
-              isPeak ? 'bg-rose-500 border-rose-400 shadow-sm' : 'bg-neutral-900 border-neutral-700'
-            }`}
+            ref={peakRef}
+            className="w-2 h-2 border bg-neutral-900 border-neutral-700"
           />
         </div>
       </div>
 
-      {/* Dial SVG with needle sweep */}
+      {/* Dial SVG with direct-DOM needle sweep */}
       <div className="w-full relative h-16 sm:h-20 flex items-center justify-center z-10">
         <svg viewBox="0 0 200 110" className="w-full h-full">
           {/* Meter Scale Arc */}
@@ -138,6 +195,7 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
 
           {/* Needle */}
           <line
+            ref={needleRef}
             x1="100"
             y1="105"
             x2="100"
@@ -147,8 +205,8 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
             strokeLinecap="round"
             style={{
               transformOrigin: '100px 105px',
-              transform: `rotate(${angle}deg)`,
-              transition: 'transform 0.04s cubic-bezier(0.1, 0.9, 0.2, 1)',
+              transform: 'rotate(-45deg)',
+              willChange: 'transform',
             }}
           />
         </svg>
@@ -157,7 +215,7 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
   );
 
   return (
-    <div className="industrial-card border border-[#f2efeb]/15 p-3 sm:p-4 flex flex-col justify-between w-full max-w-full overflow-hidden">
+    <div ref={containerRef} className="industrial-card border border-[#f2efeb]/15 p-3 sm:p-4 flex flex-col justify-between w-full max-w-full overflow-hidden">
       <div className="flex items-center justify-between mb-2 pb-2 border-b border-[#f2efeb]/10">
         <span className="label-industrial !text-[#f2efeb] font-bold text-[9px] sm:text-[10px]">
           ANALOG STEREO VU METERS
@@ -168,8 +226,8 @@ export const AnalogVuMeters: React.FC<AnalogVuMetersProps> = ({ isPowerSaving = 
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:gap-3 w-full">
-        {renderMeterFace('L-CH', leftAngle, leftBar, leftPeak)}
-        {renderMeterFace('R-CH', rightAngle, rightBar, rightPeak)}
+        {renderMeterFace('L-CH', leftNeedleRef, leftBarRef, leftPeakRef)}
+        {renderMeterFace('R-CH', rightNeedleRef, rightBarRef, rightPeakRef)}
       </div>
     </div>
   );

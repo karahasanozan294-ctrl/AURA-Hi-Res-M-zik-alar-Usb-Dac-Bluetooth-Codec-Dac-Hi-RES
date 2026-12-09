@@ -20,6 +20,8 @@ interface DesignStudioModalProps {
   onChangeColorMode: (mode: ColorMode) => void;
   coverAuraSync: boolean;
   onToggleCoverAuraSync: (enabled: boolean) => void;
+  cdSpinEnabled: boolean;
+  onToggleCdSpin: (enabled: boolean) => void;
   onOpenFullThemeSettings?: () => void;
 }
 
@@ -34,6 +36,8 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
   onChangeColorMode,
   coverAuraSync,
   onToggleCoverAuraSync,
+  cdSpinEnabled,
+  onToggleCdSpin,
   onOpenFullThemeSettings,
 }) => {
   const { t } = useLanguage();
@@ -308,6 +312,36 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({
               style={{
                 backgroundColor: coverAuraSync ? 'var(--accent-color)' : 'rgba(255,255,255,0.14)',
                 justifyContent: coverAuraSync ? 'flex-end' : 'flex-start',
+              }}
+            >
+              <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+            </button>
+          </div>
+
+          {/* 5. Spinning CD Album Cover Toggle */}
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-neutral-950/60 border border-white/10">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Disc3
+                className={`w-4 h-4 shrink-0 ${cdSpinEnabled ? 'animate-spin [animation-duration:6s]' : ''}`}
+                style={{ color: 'var(--accent-light-text)' }}
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[#f2efeb] truncate">
+                  {t.cdSpinTitle}
+                </div>
+                <div className="text-[11px] text-neutral-400 truncate">
+                  {t.cdSpinDesc}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onToggleCdSpin(!cdSpinEnabled)}
+              aria-pressed={cdSpinEnabled}
+              className="min-w-[52px] min-h-[28px] rounded-full p-1 transition-colors cursor-pointer shrink-0 flex items-center"
+              style={{
+                backgroundColor: cdSpinEnabled ? 'var(--accent-color)' : 'rgba(255,255,255,0.14)',
+                justifyContent: cdSpinEnabled ? 'flex-end' : 'flex-start',
               }}
             >
               <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />

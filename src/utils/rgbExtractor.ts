@@ -36,6 +36,20 @@ export function parseHexToRgb(hexStr: string): { r: number; g: number; b: number
   return { r: 245, g: 158, b: 11 };
 }
 
+const rgbExtractionCache = new Map<string, RgbColorInfo>();
+const MAX_RGB_CACHE_ENTRIES = 120;
+
+function setCachedRgbInfo(key: string, info: RgbColorInfo): RgbColorInfo {
+  if (rgbExtractionCache.has(key)) {
+    rgbExtractionCache.delete(key);
+  } else if (rgbExtractionCache.size >= MAX_RGB_CACHE_ENTRIES) {
+    const oldestKey = rgbExtractionCache.keys().next().value;
+    if (oldestKey) rgbExtractionCache.delete(oldestKey);
+  }
+  rgbExtractionCache.set(key, info);
+  return info;
+}
+
 export async function extract24BitRgbFromImage(
   imageUrl?: string,
   fallbackHex: string = '#f59e0b'
@@ -43,6 +57,15 @@ export async function extract24BitRgbFromImage(
   if (!imageUrl || typeof window === 'undefined') {
     const fallback = parseHexToRgb(fallbackHex);
     return createRgbInfo(fallback.r, fallback.g, fallback.b);
+  }
+
+  const cacheKey = `${imageUrl}|${fallbackHex}`;
+  const cached = rgbExtractionCache.get(cacheKey);
+  if (cached) {
+    // Refresh insertion order
+    rgbExtractionCache.delete(cacheKey);
+    rgbExtractionCache.set(cacheKey, cached);
+    return cached;
   }
 
   return new Promise((resolve) => {
@@ -55,7 +78,7 @@ export async function extract24BitRgbFromImage(
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) {
           const fallback = parseHexToRgb(fallbackHex);
-          resolve(createRgbInfo(fallback.r, fallback.g, fallback.b));
+          resolve(setCachedRgbInfo(cacheKey, createRgbInfo(fallback.r, fallback.g, fallback.b)));
           return;
         }
 
@@ -94,20 +117,20 @@ export async function extract24BitRgbFromImage(
           const r = Math.round(Math.min(255, Math.max(0, rSum / count)));
           const g = Math.round(Math.min(255, Math.max(0, gSum / count)));
           const b = Math.round(Math.min(255, Math.max(0, bSum / count)));
-          resolve(createRgbInfo(r, g, b));
+          resolve(setCachedRgbInfo(cacheKey, createRgbInfo(r, g, b)));
         } else {
           const fallback = parseHexToRgb(fallbackHex);
-          resolve(createRgbInfo(fallback.r, fallback.g, fallback.b));
+          resolve(setCachedRgbInfo(cacheKey, createRgbInfo(fallback.r, fallback.g, fallback.b)));
         }
-      } catch (e) {
+      } catch {
         const fallback = parseHexToRgb(fallbackHex);
-        resolve(createRgbInfo(fallback.r, fallback.g, fallback.b));
+        resolve(setCachedRgbInfo(cacheKey, createRgbInfo(fallback.r, fallback.g, fallback.b)));
       }
     };
 
     img.onerror = () => {
       const fallback = parseHexToRgb(fallbackHex);
-      resolve(createRgbInfo(fallback.r, fallback.g, fallback.b));
+      resolve(setCachedRgbInfo(cacheKey, createRgbInfo(fallback.r, fallback.g, fallback.b)));
     };
 
     img.src = imageUrl;

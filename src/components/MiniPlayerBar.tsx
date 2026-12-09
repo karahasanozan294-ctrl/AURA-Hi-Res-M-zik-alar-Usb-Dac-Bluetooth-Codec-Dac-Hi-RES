@@ -2,18 +2,19 @@ import React, { useState } from 'react';
 import { Disc3, Pause, Play, SkipForward } from 'lucide-react';
 import { AudioTrack } from '../types/audio';
 import { useLanguage } from '../i18n/LanguageContext';
+import { useAudioProgress } from '../hooks/useAudioProgress';
 
 interface MiniPlayerBarProps {
   currentTrack: AudioTrack | null;
   isPlaying: boolean;
-  currentTime: number;
-  duration: number;
+  currentTime?: number;
+  duration?: number;
   onPlayPause: () => void;
   onNext: () => void;
   onOpenPlayer: () => void;
 }
 
-export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = ({
+export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = React.memo(({
   currentTrack,
   isPlaying,
   currentTime,
@@ -24,11 +25,14 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = ({
 }) => {
   const [imgError, setImgError] = useState(false);
   const { t } = useLanguage();
+  const { currentTime: liveCurrentTime, duration: liveDuration } = useAudioProgress(!!currentTrack);
+  const effectiveTime = currentTime ?? liveCurrentTime;
+  const effectiveDuration = duration ?? liveDuration;
 
   if (!currentTrack) return null;
 
   const progressPct =
-    duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+    effectiveDuration > 0 ? Math.min(100, Math.max(0, (effectiveTime / effectiveDuration) * 100)) : 0;
 
   const hasRenderableCover =
     !!currentTrack.coverUrl &&
@@ -136,4 +140,4 @@ export const MiniPlayerBar: React.FC<MiniPlayerBarProps> = ({
       </div>
     </div>
   );
-};
+});

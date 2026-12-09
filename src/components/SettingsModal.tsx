@@ -100,6 +100,8 @@ interface SettingsModalProps {
   onSelectDesignSkin?: (skinId: DesignSkinId, applyRecommendedTheme?: boolean) => void;
   coverAuraSync?: boolean;
   onToggleCoverAuraSync?: (enabled: boolean) => void;
+  cdSpinEnabled?: boolean;
+  onToggleCdSpin?: (enabled: boolean) => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   subConfig: SubwooferConfig;
@@ -147,6 +149,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSelectDesignSkin,
   coverAuraSync = true,
   onToggleCoverAuraSync,
+  cdSpinEnabled = true,
+  onToggleCdSpin,
   isFullscreen,
   onToggleFullscreen,
   subConfig,
@@ -2795,6 +2799,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }`}
                       >
                         {coverAuraSync ? t.activeLabel : t.offShort}
+                      </button>
+                    </div>
+                  )}
+
+                  {onToggleCdSpin && (
+                    <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-neutral-950 border border-neutral-800">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-neutral-100 flex items-center gap-1.5">
+                          <Disc3 className={`w-3.5 h-3.5 text-amber-400 ${cdSpinEnabled ? 'animate-spin [animation-duration:6s]' : ''}`} />
+                          <span>{t.cdSpinTitle}</span>
+                        </div>
+                        <div className="text-[11px] text-neutral-400">
+                          {t.cdSpinDesc}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onToggleCdSpin(!cdSpinEnabled)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors shrink-0 ${
+                          cdSpinEnabled
+                            ? 'bg-amber-400 text-neutral-950'
+                            : 'bg-neutral-800 text-neutral-300'
+                        }`}
+                      >
+                        {cdSpinEnabled ? t.activeLabel : t.offShort}
                       </button>
                     </div>
                   )}

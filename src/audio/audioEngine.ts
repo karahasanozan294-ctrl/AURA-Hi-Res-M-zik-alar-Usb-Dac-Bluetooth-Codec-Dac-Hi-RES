@@ -234,6 +234,9 @@ class AudioEngine {
   );
 
   private updateListeners: Array<() => void> = [];
+  private progressListeners: Array<() => void> = [];
+  private lastProgressBroadcastMs = 0;
+  private demoBufferCache = new Map<string, AudioBuffer>();
   private lastNotificationStateKey = '';
   private lastPositionSyncMs = 0;
   private lastMediaMetadataKey = '';
@@ -942,6 +945,29 @@ class AudioEngine {
     };
   }
 
+  public subscribeProgress(listener: () => void): () => void {
+    this.progressListeners.push(listener);
+    return () => {
+      this.progressListeners = this.progressListeners.filter((l) => l !== listener);
+    };
+  }
+
+  private getOrCreateDemoBuffer(trackId: string, ctx: AudioContext): AudioBuffer {
+    const cacheKey = `${trackId}|${ctx.sampleRate}`;
+    const existing = this.demoBufferCache.get(cacheKey);
+    if (existing) return existing;
+
+    const generated =
+      trackId === 'demo-sub'
+        ? generateSubwooferTestTrack(ctx)
+        : trackId === 'demo-cyber'
+          ? generateCyberpunkSynthTrack(ctx)
+          : generateAcousticBassTrack(ctx);
+
+    this.demoBufferCache.set(cacheKey, generated);
+    return generated;
+  }
+
   private syncNativePlaybackNotification() {
     if (!this.currentTrack) return;
     const dur = this.duration || this.currentTrack.duration || 0;
@@ -977,9 +1003,26 @@ class AudioEngine {
     );
   }
 
+  private notifyProgress(force = false) {
+    const now = performance.now();
+    if (!force && now - this.lastProgressBroadcastMs < 200) {
+      return;
+    }
+    this.lastProgressBroadcastMs = now;
+    this.updateMediaSession(force);
+    this.syncNativePlaybackNotification();
+    for (const listener of this.progressListeners) {
+      listener();
+    }
+  }
+
   private notify(forcePositionSync = false) {
+    this.lastProgressBroadcastMs = performance.now();
     this.updateMediaSession(forcePositionSync);
     this.syncNativePlaybackNotification();
+    for (const listener of this.progressListeners) {
+      listener();
+    }
     for (const listener of this.updateListeners) {
       listener();
     }
@@ -1283,13 +1326,7 @@ class AudioEngine {
 
     if (track.sourceType === 'demo') {
       if (this.ctx) {
-        if (track.id === 'demo-sub') {
-          this.nextBuffer = generateSubwooferTestTrack(this.ctx);
-        } else if (track.id === 'demo-cyber') {
-          this.nextBuffer = generateCyberpunkSynthTrack(this.ctx);
-        } else {
-          this.nextBuffer = generateAcousticBassTrack(this.ctx);
-        }
+        this.nextBuffer = this.getOrCreateDemoBuffer(track.id, this.ctx);
         this.isNextTrackBuffered = true;
       }
     } else if (standbyEl) {
@@ -1320,7 +1357,7 @@ class AudioEngine {
 
       if (this.isWinNativePlaying) {
         const now = performance.now();
-        if (!this.winStatePollInflight && now - this.lastWinStatePollMs >= 200) {
+        if (!this.winStatePollInflight && now - this.lastWinStatePollMs >= 250) {
           this.winStatePollInflight = true;
           this.lastWinStatePollMs = now;
           NativeBridge.winAudioState()
@@ -1348,7 +1385,7 @@ class AudioEngine {
                 }
                 return;
               }
-              this.notify();
+              this.notifyProgress();
             })
             .catch(() => {})
             .finally(() => {
@@ -1359,6 +1396,9 @@ class AudioEngine {
       }
 
       if (this.isNativeDirectPlaying) {
+        if (typeof document !== 'undefined' && document.hidden && this.duration > 0 && this.duration - this.currentTime > 6) {
+          return;
+        }
         const st = NativeBridge.nativeGetPlaybackState();
         if (st) {
           this.nativeDirectState = st;
@@ -1385,7 +1425,7 @@ class AudioEngine {
             this.notify();
             return;
           }
-          this.notify();
+          this.notifyProgress();
         }
         return;
       }
@@ -1394,13 +1434,13 @@ class AudioEngine {
         const elapsed = this.ctx.currentTime - this.bufferStartTime;
         this.currentTime = elapsed % this.currentBuffer.duration;
         this.checkBufferAheadAndCrossfade(this.currentTime, this.currentBuffer.duration);
-        this.notify();
+        this.notifyProgress();
       } else if (this.isDirectHtmlFallback && this.directFallbackAudio) {
         const directEl = this.directFallbackAudio;
         if (!isNaN(directEl.duration) && directEl.duration > 0) {
           this.currentTime = directEl.currentTime;
           this.duration = directEl.duration;
-          this.notify();
+          this.notifyProgress();
         }
       } else {
         const activeEl = this.activeAudioElement;
@@ -1408,10 +1448,10 @@ class AudioEngine {
           this.currentTime = activeEl.currentTime;
           this.duration = activeEl.duration;
           this.checkBufferAheadAndCrossfade(this.currentTime, this.duration);
-          this.notify();
+          this.notifyProgress();
         }
       }
-    }, 80);
+    }, 125);
   }
 
   private checkBufferAheadAndCrossfade(currentTime: number, duration: number) {
@@ -1623,13 +1663,7 @@ class AudioEngine {
     if (track.sourceType === 'demo') {
       this.isNativeDirectPlaying = false;
       this.isBufferPlaying = true;
-      if (track.id === 'demo-sub') {
-        this.currentBuffer = generateSubwooferTestTrack(this.ctx!);
-      } else if (track.id === 'demo-cyber') {
-        this.currentBuffer = generateCyberpunkSynthTrack(this.ctx!);
-      } else {
-        this.currentBuffer = generateAcousticBassTrack(this.ctx!);
-      }
+      this.currentBuffer = this.getOrCreateDemoBuffer(track.id, this.ctx!);
       this.duration = this.currentBuffer.duration;
     } else if (
       NativeBridge.nativeSupportsDirectAudioTrack() &&
