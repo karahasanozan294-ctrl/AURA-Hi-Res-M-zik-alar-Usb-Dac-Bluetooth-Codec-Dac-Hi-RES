@@ -143,7 +143,9 @@ export type DesignSkinId =
   | 'liquid_glass'
   | 'vinyl_hi_fi'
   | 'pure_oled'
-  | 'cyber_prism';
+  | 'cyber_prism'
+  | 'walkman_reference'
+  | 'bento_spatial';
 
 export interface AppDesignPreset {
   id: DesignSkinId;

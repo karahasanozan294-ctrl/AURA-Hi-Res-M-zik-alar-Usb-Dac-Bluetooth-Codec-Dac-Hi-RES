@@ -201,6 +201,12 @@ export interface TranslationDict {
   skinPrismName: string;
   skinPrismDesc: string;
   skinPrismBadge: string;
+  skinWalkmanName: string;
+  skinWalkmanDesc: string;
+  skinWalkmanBadge: string;
+  skinBentoName: string;
+  skinBentoDesc: string;
+  skinBentoBadge: string;
   themeAmber: string;
   themeCyan: string;
   themeEmerald: string;

@@ -2748,17 +2748,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           }`}
                         >
                           <div
-                            className="w-12 h-14 rounded-xl border border-white/15 p-1 flex flex-col justify-between shrink-0 relative overflow-hidden"
+                            className="w-12 h-15 rounded-xl border border-white/15 p-1 flex flex-col justify-between shrink-0 relative overflow-hidden"
                             style={{ background: previewBg }}
                           >
                             <div
-                              className="w-6 h-6 mx-auto my-auto rounded-md border border-white/15 flex items-center justify-center"
+                              className={`w-6 h-6 mx-auto rounded-full border flex items-center justify-center ${
+                                preset.id === 'walkman_reference' || preset.id === 'vinyl_hi_fi'
+                                  ? 'border-amber-300/60'
+                                  : 'border-white/20'
+                              }`}
                               style={{ background: previewCard }}
                             >
                               <span
-                                className="w-2.5 h-2.5 rounded-full"
+                                className="w-2 h-2 rounded-full"
                                 style={{ backgroundColor: preset.previewAccent }}
                               />
+                            </div>
+                            <div
+                              className={`w-full px-1 py-0.5 flex items-center justify-center gap-0.5 ${
+                                preset.id === 'pure_oled'
+                                  ? ''
+                                  : 'rounded bg-black/30 border border-white/10'
+                              }`}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-white/30" />
+                              <span
+                                className={`h-2 ${
+                                  preset.id === 'bento_spatial'
+                                    ? 'w-3.5 rounded-full'
+                                    : preset.id === 'vinyl_hi_fi' || preset.id === 'cyber_prism'
+                                      ? 'w-2 rounded-[2px]'
+                                      : 'w-2 rounded-full'
+                                }`}
+                                style={{ backgroundColor: preset.previewAccent }}
+                              />
+                              <span className="w-1.5 h-1.5 rounded-full bg-white/30" />
                             </div>
                           </div>
                           <div className="flex-1 min-w-0">

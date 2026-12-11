@@ -1067,7 +1067,9 @@ export default function App() {
       data-design={designSkin}
       className={`aura-shell text-[#f2efeb] flex flex-col w-full max-w-full overflow-x-hidden transition-colors duration-300 relative ${
         activeView === 'player'
-          ? 'h-[100dvh] overflow-hidden pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:h-auto lg:min-h-screen lg:overflow-visible lg:pb-24'
+          ? designSkin === 'liquid_glass' || designSkin === 'bento_spatial'
+            ? 'h-[100dvh] overflow-hidden pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:h-auto lg:min-h-screen lg:overflow-visible lg:pb-24'
+            : 'h-[100dvh] overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:h-auto lg:min-h-screen lg:overflow-visible lg:pb-24'
           : 'min-h-screen pb-36'
       }`}
     >
@@ -1079,6 +1081,7 @@ export default function App() {
         onOpenDesignStudio={() => setIsDesignStudioOpen(true)}
         colorMode={colorMode}
         onToggleColorMode={handleToggleColorMode}
+        designSkin={designSkin}
       />
 
       <main
@@ -1238,6 +1241,7 @@ export default function App() {
           setScannerInitialMode('main');
           setIsScannerOpen(true);
         }}
+        designSkin={designSkin}
       />
 
       {/* Quick Design & Theme Switcher Studio */}

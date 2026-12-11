@@ -103,7 +103,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
 
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const waveformRef = useRef<HTMLDivElement | null>(null);
+  const scrubberRef = useRef<HTMLDivElement | null>(null);
   const cdDiscRef = useRef<HTMLDivElement | null>(null);
   const cdAngleRef = useRef<number>(0);
 
@@ -138,7 +138,6 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   }, [currentTrack?.id, currentTrack?.coverUrl, currentTrack?.coverColor]);
 
   // Smooth slow turntable/CD rotation (20 deg/sec = 18s per full rotation)
-  // Driven via requestAnimationFrame so it never resets on pause and works reliably across all Android/Windows WebViews.
   useEffect(() => {
     const discEl = cdDiscRef.current;
     if (!discEl) return;
@@ -151,7 +150,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
 
     let rafId = 0;
     let lastTs = performance.now();
-    const degPerMs = 20 / 1000; // Calm 18-second CD / vinyl spin speed
+    const degPerMs = 20 / 1000;
 
     const step = (now: number) => {
       if (document.hidden) {
@@ -231,16 +230,16 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
     return bars;
   }, [currentTrack?.id, currentTrack?.title]);
 
-  const handleWaveformClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!waveformRef.current || effectiveDuration <= 0) return;
-    const rect = waveformRef.current.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const percentage = Math.max(0, Math.min(1, clickX / rect.width));
+  const handleScrubAtClientX = (clientX: number) => {
+    if (!scrubberRef.current || effectiveDuration <= 0) return;
+    const rect = scrubberRef.current.getBoundingClientRect();
+    const percentage = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     onSeek(percentage * effectiveDuration);
   };
 
   const progressRatio =
     effectiveDuration > 0 ? Math.min(1, Math.max(0, effectiveCurrentTime / effectiveDuration)) : 0;
+  const progressPct = Math.round(progressRatio * 1000) / 10;
   const currentBarIndex = Math.floor(progressRatio * waveformBars.length);
 
   const formatRateText = currentTrack?.sampleRate
@@ -257,13 +256,720 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
     !coverLoadError &&
     !currentTrack.coverUrl.startsWith('content://media/external/audio/albumart');
 
+  const displayRate = realQuality?.actualSampleRateLabel || formatRateText;
+  const rateConverted =
+    realQuality &&
+    realQuality.sourceSampleRateHz > 0 &&
+    realQuality.actualSampleRateHz > 0 &&
+    realQuality.sourceSampleRateHz !== realQuality.actualSampleRateHz;
+  const displayBits = realQuality?.actualBitDepthShort || `${effectivePcmBits}-Bit`;
+  const displayDriver = realQuality?.driverLabel || 'AudioTrack';
+  const routeKind = realQuality?.routeKind || 'speaker';
+
+  const RouteIcon =
+    routeKind === 'usbdac'
+      ? Usb
+      : routeKind === 'bluetooth'
+        ? Bluetooth
+        : routeKind === 'headphones'
+          ? Headphones
+          : Speaker;
+
+  const routeAccentClass =
+    routeKind === 'usbdac'
+      ? 'text-emerald-400'
+      : routeKind === 'bluetooth'
+        ? 'text-blue-400'
+        : routeKind === 'headphones'
+          ? 'text-cyan-300'
+          : 'text-white/70';
+
+  const handleLikeClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setIsDisliked(false);
+    if (currentTrack && onToggleLike) {
+      onToggleLike(currentTrack.id);
+    }
+  };
+
+  const handleDislikeClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setIsDisliked((d) => !d);
+    if (isLiked && currentTrack && onToggleLike) {
+      onToggleLike(currentTrack.id);
+    }
+  };
+
+  // Layout classification per skin
+  const isIntegratedHeaderSkin = designSkin === 'pure_oled' || designSkin === 'bento_spatial';
+  const isLiquidGlass = designSkin === 'liquid_glass';
+  const isVinyl = designSkin === 'vinyl_hi_fi';
+  const isPureOled = designSkin === 'pure_oled';
+  const isPrism = designSkin === 'cyber_prism';
+  const isWalkman = designSkin === 'walkman_reference';
+  const isBento = designSkin === 'bento_spatial';
+
+  // Reusable Action Buttons (Like, Dislike, RGB, Lyrics, Queue)
+  const renderActionRow = (compact = false) => {
+    const btnShape = isPrism
+      ? 'rounded-lg'
+      : isVinyl || isBento
+        ? 'rounded-xl'
+        : 'rounded-full';
+    const clusterBg = isPureOled
+      ? 'bg-transparent border-transparent px-0'
+      : isLiquidGlass
+        ? 'bg-white/12 backdrop-blur-xl border border-white/25'
+        : isVinyl || isWalkman || isPrism || isBento
+          ? 'aura-deck-key border'
+          : 'bg-black/55 backdrop-blur-md border border-white/15';
+
+    const iconBtnClass = isPureOled
+      ? 'w-9 h-9 rounded-full hover:bg-white/10'
+      : `${compact ? 'w-8 h-8' : 'w-8 h-8'} ${btnShape} ${
+          isLiquidGlass
+            ? 'bg-white/12 backdrop-blur-xl border border-white/25'
+            : isVinyl || isWalkman || isPrism || isBento
+              ? 'aura-deck-key border'
+              : 'bg-black/55 backdrop-blur-md border border-white/15'
+        }`;
+
+    return (
+      <div
+        data-album-overlay={!isPureOled && !isBento ? 'true' : undefined}
+        className={`flex items-center justify-between gap-1.5 z-20 ${compact ? 'shrink-0' : 'w-full mt-2 px-1'}`}
+      >
+        <div className={`flex items-center gap-0.5 px-1 py-0.5 ${btnShape} ${clusterBg}`}>
+          <button
+            type="button"
+            onClick={handleLikeClick}
+            className={`w-8 h-8 ${btnShape} flex items-center justify-center transition-colors cursor-pointer ${
+              isLiked ? 'text-emerald-400' : 'text-white/75 hover:text-white'
+            }`}
+            title={isLiked ? t.favoriteRemove : t.favoriteAdd}
+            aria-label={t.likeLabel}
+          >
+            <ThumbsUp className="w-3.5 h-3.5" />
+          </button>
+          {!compact && (
+            <>
+              <div className="w-[1px] h-3.5 bg-white/20" />
+              <button
+                type="button"
+                onClick={handleDislikeClick}
+                className={`w-8 h-8 ${btnShape} flex items-center justify-center transition-colors cursor-pointer ${
+                  isDisliked ? 'text-rose-400' : 'text-white/75 hover:text-white'
+                }`}
+                title={t.dislikeLabel}
+                aria-label={t.dislikeLabel}
+              >
+                <ThumbsDown className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowRgbDetails((v) => !v);
+            }}
+            className={`${iconBtnClass} flex items-center justify-center transition-colors cursor-pointer ${
+              showRgbDetails ? 'text-amber-300 border-amber-400/60' : 'text-white/80 hover:text-white'
+            }`}
+            title={t.rgbAnalysisLabel}
+            aria-label={t.rgbAnalysisLabel}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setViewMode((prev) => (prev === 'lyrics' ? 'cover' : 'lyrics'));
+            }}
+            className={`${iconBtnClass} flex items-center justify-center transition-colors cursor-pointer ${
+              viewMode === 'lyrics' ? 'text-amber-400' : 'text-white/80 hover:text-amber-400'
+            }`}
+            title={t.lyrics}
+            aria-label={t.lyrics}
+          >
+            <Mic2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onOpenPlaylist) onOpenPlaylist();
+            }}
+            className={`${iconBtnClass} flex items-center justify-center text-white/80 hover:text-white transition-colors cursor-pointer`}
+            title={t.libraryTitle}
+            aria-label={t.libraryTitle}
+          >
+            <ListMusic className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  // Interactive Scrubber tailored per Design Skin
+  const renderScrubber = () => {
+    const rateTxt = formatTime(effectiveCurrentTime);
+    const durTxt = formatTime(effectiveDuration);
+
+    // 1. LIQUID GLASS: Specular floating liquid pill track + glow handle
+    if (isLiquidGlass) {
+      return (
+        <div dir="ltr" className="w-full flex flex-col gap-1.5 px-0.5">
+          <div
+            ref={scrubberRef}
+            onClick={(e) => handleScrubAtClientX(e.clientX)}
+            className="w-full h-8 flex items-center cursor-pointer group"
+            title={t.seekWaveformHint}
+          >
+            <div className="relative w-full h-2.5 rounded-full bg-white/15 backdrop-blur-md border border-white/15 overflow-visible shadow-inner">
+              <div
+                className="h-full rounded-full transition-all duration-100"
+                style={{
+                  width: `${progressPct}%`,
+                  background: 'linear-gradient(90deg, rgba(255,255,255,0.45) 0%, var(--accent-color) 100%)',
+                  boxShadow: '0 0 14px var(--accent-glow)',
+                }}
+              />
+              <span
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 border-white/80 shadow-[0_0_12px_rgba(255,255,255,0.85)] transition-transform group-hover:scale-115"
+                style={{ left: `${progressPct}%` }}
+              />
+            </div>
+          </div>
+          <div className="w-full flex items-center justify-between text-[11px] font-mono-numbers tabular-nums text-white/75">
+            <span className="font-semibold">{rateTxt}</span>
+            <span className="text-white/55">{durTxt}</span>
+          </div>
+        </div>
+      );
+    }
+
+    // 2. VINYL HI-FI: Calibrated Analog Linear Tape Ruler with brass thumb
+    if (isVinyl) {
+      return (
+        <div dir="ltr" className="w-full flex flex-col gap-1 px-0.5">
+          <div
+            ref={scrubberRef}
+            onClick={(e) => handleScrubAtClientX(e.clientX)}
+            className="w-full h-9 flex flex-col justify-center cursor-pointer group"
+            title={t.seekWaveformHint}
+          >
+            <div className="relative w-full h-2 rounded-sm bg-black/40 border border-amber-300/20 overflow-visible">
+              <div
+                className="h-full rounded-sm transition-all duration-100"
+                style={{
+                  width: `${progressPct}%`,
+                  background: 'linear-gradient(90deg, #b45309 0%, var(--accent-color) 100%)',
+                }}
+              />
+              <span
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-5 rounded-[4px] bg-amber-300 border border-amber-950/60 shadow-md"
+                style={{ left: `${progressPct}%` }}
+              />
+            </div>
+            {/* Calibrated hairline scale ticks */}
+            <div className="w-full flex justify-between px-0.5 mt-1.5 opacity-45 pointer-events-none">
+              {Array.from({ length: 21 }).map((_, idx) => (
+                <span
+                  key={idx}
+                  className={`w-[1px] bg-amber-200 ${idx % 5 === 0 ? 'h-2' : 'h-1'}`}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="w-full flex items-center justify-between text-[11px] font-mono-numbers tabular-nums text-white/75">
+            <span className="font-semibold text-amber-300">{rateTxt}</span>
+            <span className="text-white/55">{durTxt}</span>
+          </div>
+        </div>
+      );
+    }
+
+    // 3. PURE OLED MINIMAL: Razor Hairline Swiss Slider
+    if (isPureOled) {
+      return (
+        <div dir="ltr" className="w-full flex flex-col gap-1">
+          <div
+            ref={scrubberRef}
+            onClick={(e) => handleScrubAtClientX(e.clientX)}
+            className="w-full h-7 flex items-center cursor-pointer group"
+            title={t.seekWaveformHint}
+          >
+            <div className="relative w-full h-[3px] group-hover:h-[5px] transition-all bg-white/20 rounded-full overflow-visible">
+              <div
+                className="h-full rounded-full transition-all duration-100"
+                style={{
+                  width: `${progressPct}%`,
+                  backgroundColor: 'var(--accent-color, #ffffff)',
+                }}
+              />
+              <span
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full shadow-sm"
+                style={{
+                  left: `${progressPct}%`,
+                  backgroundColor: 'var(--accent-color, #ffffff)',
+                }}
+              />
+            </div>
+          </div>
+          <div className="w-full flex items-center justify-between text-[11px] font-mono-numbers tabular-nums text-white/65">
+            <span className="font-semibold text-white">{rateTxt}</span>
+            <span>{durTxt}</span>
+          </div>
+        </div>
+      );
+    }
+
+    // 4. WALKMAN GOLD REFERENCE: Dual-Rail Copper-Gold Precision Slider
+    if (isWalkman) {
+      return (
+        <div dir="ltr" className="w-full flex flex-col gap-1 px-0.5">
+          <div
+            ref={scrubberRef}
+            onClick={(e) => handleScrubAtClientX(e.clientX)}
+            className="w-full h-8 flex items-center cursor-pointer group"
+            title={t.seekWaveformHint}
+          >
+            <div className="relative w-full h-1.5 rounded-full bg-white/12 border border-amber-400/20 overflow-visible">
+              <div
+                className="h-full rounded-full transition-all duration-100"
+                style={{
+                  width: `${progressPct}%`,
+                  background: 'linear-gradient(90deg, #d97706 0%, #fbbf24 100%)',
+                  boxShadow: '0 0 10px rgba(245, 158, 11, 0.45)',
+                }}
+              />
+              <span
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-[#1a1816] border-2 border-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.55)] flex items-center justify-center"
+                style={{ left: `${progressPct}%` }}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-300" />
+              </span>
+            </div>
+          </div>
+          <div className="w-full flex items-center justify-between text-[11px] font-mono-numbers tabular-nums text-white/75">
+            <span className="font-bold text-amber-300">{rateTxt}</span>
+            <span className="text-white/50">{durTxt}</span>
+          </div>
+        </div>
+      );
+    }
+
+    // 5. OBSIDIAN / CYBER PRISM / BENTO SPATIAL: Waveform Bars (rounded vs crisp prism blocks)
+    return (
+      <div dir="ltr" className="w-full flex flex-col gap-1 px-0.5">
+        <div
+          ref={scrubberRef}
+          onClick={(e) => handleScrubAtClientX(e.clientX)}
+          className="w-full h-10 sm:h-11 flex items-center justify-between gap-[2px] sm:gap-[3px] py-0.5 cursor-pointer group"
+          title={t.seekWaveformHint}
+        >
+          {waveformBars.map((heightPercent, idx) => {
+            const isPlayed = idx <= currentBarIndex;
+            return (
+              <div key={idx} className="flex-1 h-full flex items-center justify-center">
+                <div
+                  className={`w-full transition-all duration-100 ${
+                    isPrism ? 'rounded-[2px]' : 'rounded-full'
+                  } ${isPlayed ? 'waveform-bar-played' : 'waveform-bar-unplayed'}`}
+                  style={{
+                    height: `${heightPercent}%`,
+                    minHeight: '5px',
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+        <div className="w-full flex items-center justify-between text-[11px] font-mono-numbers tabular-nums px-0.5 text-white/75">
+          <span className="font-semibold">{rateTxt}</span>
+          <span className="text-white/55">{durTxt}</span>
+        </div>
+      </div>
+    );
+  };
+
+  // Secondary Controls Row (Analyzer / Sleep Timer / Repeat / Shuffle)
+  const renderSecondaryRow = () => {
+    const keyShape = isPrism
+      ? 'rounded-lg'
+      : isVinyl
+        ? 'rounded-xl'
+        : isBento
+          ? 'rounded-xl'
+          : 'rounded-full';
+    const keyBg = isPureOled
+      ? 'bg-transparent hover:bg-white/10'
+      : isLiquidGlass
+        ? 'bg-white/10 backdrop-blur-md border border-white/20 hover:bg-white/20'
+        : isVinyl || isWalkman || isPrism || isBento
+          ? 'aura-deck-key border hover:brightness-110'
+          : 'bg-white/10 hover:bg-white/20';
+
+    if (isBento) {
+      return (
+        <div className="w-full grid grid-cols-4 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setViewMode((prev) => (prev === 'analyzer' ? 'cover' : 'analyzer'))}
+            className={`h-9 rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer text-[11px] font-semibold ${
+              viewMode === 'analyzer'
+                ? 'bg-amber-400 text-black font-bold'
+                : 'aura-deck-key border text-amber-400'
+            }`}
+            title={t.vuSpectrumToggle}
+            aria-label={t.vuSpectrumToggle}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span className="truncate hidden sm:inline">FFT</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSettings && onOpenSettings('sleeptimer')}
+            className={`h-9 rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer text-[11px] font-mono ${
+              sleepTimerActive
+                ? 'bg-amber-400 text-black font-bold'
+                : 'aura-deck-key border text-white/75 hover:text-white'
+            }`}
+            title={t.sleepTimer}
+            aria-label={t.sleepTimer}
+          >
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            {sleepTimerActive && sleepTimerRemaining && (
+              <span className="text-[10px] tabular-nums">{sleepTimerRemaining}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onCycleRepeat}
+            className={`h-9 rounded-xl transition-all flex items-center justify-center cursor-pointer ${
+              repeatMode !== 'off'
+                ? 'aura-deck-key border text-amber-400 ring-1 ring-amber-400/40'
+                : 'aura-deck-key border text-white/60 hover:text-white'
+            }`}
+            title={`${t.repeat}: ${
+              repeatMode === 'one' ? t.repeatOne : repeatMode === 'all' ? t.repeatAll : t.repeatOff
+            }`}
+            aria-label={t.repeat}
+          >
+            {repeatMode === 'one' ? (
+              <Repeat1 className="w-3.5 h-3.5 text-amber-400" />
+            ) : (
+              <Repeat className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleShuffle}
+            className={`h-9 rounded-xl transition-all flex items-center justify-center cursor-pointer ${
+              isShuffle
+                ? 'aura-deck-key border text-amber-400 ring-1 ring-amber-400/40'
+                : 'aura-deck-key border text-white/60 hover:text-white'
+            }`}
+            title={t.shuffle}
+            aria-label={t.shuffle}
+          >
+            <Shuffle className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="w-full flex items-center justify-between px-0.5">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setViewMode((prev) => (prev === 'analyzer' ? 'cover' : 'analyzer'))}
+            className={`w-9 h-9 sm:w-10 sm:h-10 ${keyShape} transition-all flex items-center justify-center cursor-pointer ${
+              viewMode === 'analyzer'
+                ? 'bg-amber-400 text-black font-bold'
+                : `${keyBg} text-amber-400`
+            }`}
+            title={t.vuSpectrumToggle}
+            aria-label={t.vuSpectrumToggle}
+          >
+            <Activity className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSettings && onOpenSettings('sleeptimer')}
+            className={`h-9 sm:h-10 transition-all flex items-center justify-center gap-1.5 px-2.5 ${keyShape} cursor-pointer ${
+              sleepTimerActive
+                ? 'bg-amber-400 text-black font-mono text-xs font-bold'
+                : `w-9 sm:w-10 ${keyBg} text-white/75 hover:text-white`
+            }`}
+            title={t.sleepTimer}
+            aria-label={t.sleepTimer}
+          >
+            <Clock className="w-4 h-4 shrink-0" />
+            {sleepTimerActive && sleepTimerRemaining && (
+              <span className="text-[11px] tabular-nums">{sleepTimerRemaining}</span>
+            )}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onCycleRepeat}
+            className={`w-9 h-9 sm:w-10 sm:h-10 ${keyShape} transition-all flex items-center justify-center cursor-pointer ${
+              repeatMode !== 'off'
+                ? `${keyBg} text-amber-400 border border-amber-400/45`
+                : `${keyBg} text-white/60 hover:text-white`
+            }`}
+            title={`${t.repeat}: ${
+              repeatMode === 'one' ? t.repeatOne : repeatMode === 'all' ? t.repeatAll : t.repeatOff
+            }`}
+            aria-label={t.repeat}
+          >
+            {repeatMode === 'one' ? (
+              <Repeat1 className="w-4 h-4 text-amber-400" />
+            ) : (
+              <Repeat className="w-4 h-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleShuffle}
+            className={`w-9 h-9 sm:w-10 sm:h-10 ${keyShape} transition-all flex items-center justify-center cursor-pointer ${
+              isShuffle
+                ? `${keyBg} text-amber-400 border border-amber-400/45`
+                : `${keyBg} text-white/60 hover:text-white`
+            }`}
+            title={t.shuffle}
+            aria-label={t.shuffle}
+          >
+            <Shuffle className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  // Transport Row tailored per Design Skin
+  const renderTransportRow = () => {
+    const seekClass = isPureOled
+      ? 'w-10 h-10 rounded-full text-white/70 hover:text-white hover:bg-white/10'
+      : isVinyl
+        ? 'w-9 h-9 sm:w-10 sm:h-10 rounded-xl aura-deck-key border text-white/75 hover:text-white'
+        : isPrism
+          ? 'w-9 h-9 sm:w-10 sm:h-10 rounded-lg aura-deck-key border text-white/75 hover:text-white'
+          : isWalkman
+            ? 'w-9 h-9 sm:w-10 sm:h-10 rounded-full aura-deck-key border text-amber-200/80 hover:text-amber-300'
+            : isLiquidGlass
+              ? 'w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/12 backdrop-blur-md border border-white/20 text-white/80 hover:text-white'
+              : isBento
+                ? 'w-9 h-9 sm:w-10 sm:h-10 rounded-xl text-white/70 hover:text-white hover:bg-white/10'
+                : 'w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white';
+
+    const skipClass = isPureOled
+      ? 'w-12 h-12 rounded-full text-white hover:bg-white/10'
+      : isVinyl
+        ? 'w-12 h-12 sm:w-13 sm:h-13 rounded-xl aura-deck-key border text-white shadow-md'
+        : isPrism
+          ? 'w-11 h-11 sm:w-13 sm:h-13 rounded-xl aura-deck-key border text-white shadow-md'
+          : isWalkman
+            ? 'w-12 h-12 sm:w-13 sm:h-13 rounded-full aura-deck-key border text-white shadow-lg'
+            : isLiquidGlass
+              ? 'w-12 h-12 sm:w-13 sm:h-13 rounded-full bg-white/14 backdrop-blur-xl border border-white/25 text-white shadow-lg'
+              : isBento
+                ? 'w-11 h-11 rounded-xl aura-deck-key border text-white'
+                : 'w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/65 hover:bg-black/85 text-white border border-white/15 shadow-lg';
+
+    const playClass = isBento
+      ? 'w-20 sm:w-24 h-12 rounded-2xl shadow-xl hover:scale-[1.03] active:scale-95'
+      : isVinyl
+        ? 'w-15 h-15 sm:w-16 sm:h-16 rounded-2xl shadow-2xl ring-2 ring-amber-300/35 hover:scale-105 active:scale-95'
+        : isPrism
+          ? 'w-15 h-15 sm:w-16 sm:h-16 rounded-2xl shadow-2xl hover:scale-105 active:scale-95'
+          : isWalkman
+            ? 'w-16 h-16 sm:w-[68px] sm:h-[68px] rounded-full shadow-2xl ring-2 ring-amber-400/55 hover:scale-105 active:scale-95'
+            : isPureOled
+              ? 'w-14 h-14 sm:w-16 sm:h-16 rounded-full shadow-xl hover:scale-105 active:scale-95'
+              : 'w-15 h-15 sm:w-[68px] sm:h-[68px] rounded-full shadow-2xl hover:scale-105 active:scale-95';
+
+    return (
+      <div
+        className={`w-full flex items-center ${
+          isBento ? 'justify-between gap-1.5' : 'justify-center gap-2.5 sm:gap-4'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => onSeek(Math.max(0, effectiveCurrentTime - 10))}
+          className={`${seekClass} flex items-center justify-center transition-transform active:scale-90 cursor-pointer`}
+          title={t.seekBack10}
+          aria-label={t.seekBack10}
+        >
+          <RotateCcw className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onPrevious}
+          className={`${skipClass} flex items-center justify-center transition-transform active:scale-95 cursor-pointer`}
+          title={t.prevTrack}
+          aria-label={t.prevTrack}
+        >
+          <SkipBack className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
+        </button>
+
+        <button
+          type="button"
+          data-play-btn="true"
+          onClick={onPlayPause}
+          className={`${playClass} flex items-center justify-center transition-all cursor-pointer`}
+          title={isPlaying ? t.pause : t.play}
+          aria-label={isPlaying ? t.pause : t.play}
+        >
+          {isPlaying ? (
+            <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-current" />
+          ) : (
+            <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-current ml-0.5" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onNext}
+          className={`${skipClass} flex items-center justify-center transition-transform active:scale-95 cursor-pointer`}
+          title={t.nextTrack}
+          aria-label={t.nextTrack}
+        >
+          <SkipForward className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSeek(Math.min(effectiveDuration, effectiveCurrentTime + 10))}
+          className={`${seekClass} flex items-center justify-center transition-transform active:scale-90 cursor-pointer`}
+          title={t.seekForward10}
+          aria-label={t.seekForward10}
+        >
+          <RotateCw className="w-4 h-4" />
+        </button>
+      </div>
+    );
+  };
+
+  // Real Audio Quality & Route Readout tailored per Design Skin
+  const renderAudioTelemetry = () => {
+    // Pure OLED & Bento use a crisp unboxed 1-line typographic telemetry button (Zero-Pill discipline)
+    if (isPureOled || isBento) {
+      return (
+        <button
+          type="button"
+          onClick={() => onOpenSettings && onOpenSettings('output')}
+          className="w-full py-1 px-2 text-[10.5px] font-mono-numbers tabular-nums text-white/70 hover:text-amber-400 flex items-center justify-center gap-1.5 truncate transition-colors cursor-pointer"
+          title={t.realOutputQualityTitle}
+        >
+          <span className="font-bold text-white">
+            {rateConverted
+              ? `${realQuality.sourceSampleRateLabel.replace(' kHz', '')}→${displayRate}`
+              : displayRate}
+          </span>
+          <span className="text-white/30" aria-hidden="true">·</span>
+          <span className="text-cyan-300 font-bold">{displayBits}</span>
+          <span className="text-white/30" aria-hidden="true">·</span>
+          <span className="font-bold text-amber-400">{formatCodecText}</span>
+          <span className="text-white/30" aria-hidden="true">·</span>
+          <RouteIcon className={`w-3 h-3 shrink-0 ${routeAccentClass}`} />
+          <span className="truncate max-w-[130px] text-white/75">
+            {routeKind === 'bluetooth'
+              ? `${realQuality?.codecBadge || 'BT'} · ${realQuality?.deviceName || ''}`
+              : realQuality?.deviceName || displayDriver}
+          </span>
+        </button>
+      );
+    }
+
+    const plateClass = isVinyl
+      ? 'rounded-xl border border-amber-300/20 bg-black/30'
+      : isLiquidGlass
+        ? 'rounded-2xl border border-white/20 bg-white/10 backdrop-blur-md'
+        : isPrism
+          ? 'rounded-lg border border-sky-400/20 bg-black/35'
+          : isWalkman
+            ? 'rounded-xl border border-amber-400/25 bg-black/45'
+            : 'rounded-xl border border-white/10 bg-black/40';
+
+    return (
+      <button
+        type="button"
+        onClick={() => onOpenSettings && onOpenSettings('output')}
+        className={`w-full max-w-[390px] mx-auto px-2.5 py-1 ${plateClass} hover:border-amber-400/45 text-[10.5px] font-mono-numbers tabular-nums text-white/75 flex flex-col items-center gap-0.5 transition-colors cursor-pointer`}
+        title={t.realOutputQualityTitle}
+      >
+        <div className="w-full flex items-center justify-center gap-1.5 truncate">
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              realQuality?.isLiveNativePlayback
+                ? 'bg-emerald-400'
+                : isPlaying
+                  ? 'bg-amber-400'
+                  : 'bg-white/35'
+            }`}
+          />
+          <span className="font-bold text-white">
+            {rateConverted
+              ? `${realQuality.sourceSampleRateLabel.replace(' kHz', '')}→${displayRate}`
+              : displayRate}
+          </span>
+          <span className="text-white/30" aria-hidden="true">·</span>
+          <span className="text-cyan-300 font-bold">{displayBits}</span>
+          <span className="text-white/30" aria-hidden="true">·</span>
+          <span className="text-white/80">{displayDriver}</span>
+          <span className="text-white/30" aria-hidden="true">·</span>
+          <span className="font-bold text-amber-400">{formatCodecText}</span>
+          <span className="hidden sm:inline text-white/50">({formatBitrateText})</span>
+        </div>
+
+        <div className="w-full flex items-center justify-center gap-1.5 text-[10px] truncate">
+          <RouteIcon className={`w-3 h-3 shrink-0 ${routeAccentClass}`} />
+          <span className={`font-bold ${routeAccentClass}`}>
+            {routeKind === 'bluetooth'
+              ? `BT ${realQuality?.codecBadge || 'Codec'}`
+              : routeKind === 'usbdac'
+                ? 'USB DAC'
+                : realQuality?.codecBadge || t.systemOutput}
+          </span>
+          <span className="text-white/30" aria-hidden="true">·</span>
+          <span className="text-white/75 truncate max-w-[130px] sm:max-w-[165px]">
+            {realQuality?.deviceName || t.internalOutput}
+          </span>
+          {realQuality?.codecSpecLine && (
+            <>
+              <span className="text-white/30" aria-hidden="true">·</span>
+              <span className="text-white/60 truncate">{realQuality.codecSpecLine}</span>
+            </>
+          )}
+        </div>
+      </button>
+    );
+  };
+
   return (
     <div className="relative w-full max-w-md lg:max-w-lg h-full mx-auto flex flex-col items-center justify-evenly px-3 sm:px-5 py-1 sm:py-3 text-white select-none">
-      {/* Ambient Dynamic Color Aura Backdrop (GPU-friendly smooth radial gradient, no blur-3xl raster bottleneck) */}
+      {/* Ambient Dynamic Color Aura Backdrop */}
       {coverAuraSync && designSkin !== 'pure_oled' && (
         <div
           className={`absolute inset-x-0 top-0 -z-10 pointer-events-none transition-opacity duration-700 ${
-            designSkin === 'liquid_glass' ? 'h-[420px] opacity-60' : 'h-[360px] opacity-45'
+            isLiquidGlass ? 'h-[420px] opacity-60' : 'h-[360px] opacity-45'
           }`}
           style={{
             background: `radial-gradient(circle at 50% 35%, ${rgbInfo.hex}55 0%, ${rgbInfo.hex}22 36%, transparent 72%)`,
@@ -272,14 +978,45 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
       )}
 
       {/* ================================================================= */}
-      {/* 1. PROPORTIONAL SQUARE ARTWORK / LYRICS / LIVE ANALYZER STAGE     */}
-      {/* Fits comfortably inside a single viewport height on all devices   */}
+      {/* 1. PROPORTIONAL ARTWORK / LYRICS / LIVE ANALYZER STAGE            */}
       {/* ================================================================= */}
       <div className="w-full flex flex-col items-center justify-center relative shrink-0">
         {viewMode === 'cover' ? (
           cdSpinEnabled ? (
-            /* Full-Size Circular CD / Vinyl Disc Artwork + Clean External Action Strip */
-            <div className="relative flex flex-col items-center w-[min(74vw,35dvh,310px)] lg:w-[min(330px,42dvh)] mx-auto">
+            <div className="relative flex flex-col items-center w-[min(70vw,33dvh,295px)] lg:w-[min(325px,41dvh)] mx-auto">
+              {/* Vinyl Turntable Tonearm Accent on vinyl_hi_fi */}
+              {isVinyl && (
+                <div
+                  aria-hidden="true"
+                  className={`hidden xs:block sm:block absolute -top-2 -right-5 z-20 pointer-events-none origin-[24px_12px] transition-transform duration-700 ease-out ${
+                    isPlaying ? 'rotate-[16deg]' : '-rotate-[12deg]'
+                  }`}
+                >
+                  <svg width="56" height="118" viewBox="0 0 56 118" fill="none">
+                    <circle cx="30" cy="14" r="10" fill="#2a2219" stroke="#f5c451" strokeWidth="2" />
+                    <circle cx="30" cy="14" r="3.5" fill="#f5c451" />
+                    <path
+                      d="M30 22 L28 74 L14 102"
+                      stroke="#e5cfa0"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <rect
+                      x="7"
+                      y="98"
+                      width="11"
+                      height="16"
+                      rx="2.5"
+                      transform="rotate(24 12 104)"
+                      fill="#18130f"
+                      stroke="#f5c451"
+                      strokeWidth="1.5"
+                    />
+                  </svg>
+                </div>
+              )}
+
               <div
                 data-album-overlay="true"
                 className="relative w-full aspect-square rounded-full flex items-center justify-center transition-shadow duration-500"
@@ -290,10 +1027,11 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                       : '0 20px 50px rgba(0,0,0,0.55)',
                 }}
               >
-                {/* Full-Bleed Rotating Disc Layer */}
                 <div
                   ref={cdDiscRef}
-                  className="relative w-full h-full rounded-full overflow-hidden border-2 border-white/25 bg-[#141418] will-change-transform"
+                  className={`relative w-full h-full rounded-full overflow-hidden border-2 bg-[#141418] will-change-transform ${
+                    isWalkman || isVinyl ? 'border-amber-300/40' : 'border-white/25'
+                  }`}
                 >
                   {hasRenderableCover ? (
                     <img
@@ -329,7 +1067,6 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                     </div>
                   )}
 
-                  {/* Ultra-Subtle Optical Disc Groove & Outer Edge Rim */}
                   <div
                     aria-hidden="true"
                     className="absolute inset-0 rounded-full pointer-events-none"
@@ -342,7 +1079,6 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                   />
                 </div>
 
-                {/* Subtle Stationary Overhead Disc Reflection */}
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 rounded-full pointer-events-none opacity-20 mix-blend-screen"
@@ -352,7 +1088,6 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                   }}
                 />
 
-                {/* Minimal Non-Obstructive Center CD Spindle Ring */}
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 flex items-center justify-center pointer-events-none z-10"
@@ -362,14 +1097,13 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                   </div>
                 </div>
 
-                {/* Subtle Popover Inside Artwork Stage for RGB Details */}
                 {showRgbDetails && (
                   <div
                     onClick={(e) => {
                       e.stopPropagation();
                       setShowRgbDetails(false);
                     }}
-                    className="absolute top-6 right-5 left-5 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex flex-col gap-1 text-[10px] font-mono cursor-pointer"
+                    className="absolute top-6 right-5 left-5 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex flex-col gap-1 text-[10px] font-mono cursor-pointer text-white"
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-white/75">24-Bit TrueColor</span>
@@ -385,96 +1119,11 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 )}
               </div>
 
-              {/* Clean External Action Row Below Circular Cover (Zero Cover Obstruction) */}
-              <div
-                data-album-overlay="true"
-                className="w-full mt-2 px-1 flex items-center justify-between z-20"
-              >
-                <div className="flex items-center gap-1 bg-black/55 backdrop-blur-md px-1.5 py-0.5 rounded-full border border-white/15">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsDisliked(false);
-                      if (currentTrack && onToggleLike) {
-                        onToggleLike(currentTrack.id);
-                      }
-                    }}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                      isLiked ? 'text-emerald-400' : 'text-white/75 hover:text-white'
-                    }`}
-                    title={isLiked ? t.favoriteRemove : t.favoriteAdd}
-                    aria-label={t.likeLabel}
-                  >
-                    <ThumbsUp className="w-3.5 h-3.5" />
-                  </button>
-                  <div className="w-[1px] h-3.5 bg-white/20" />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsDisliked((d) => !d);
-                      if (isLiked && currentTrack && onToggleLike) {
-                        onToggleLike(currentTrack.id);
-                      }
-                    }}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                      isDisliked ? 'text-rose-400' : 'text-white/75 hover:text-white'
-                    }`}
-                    title={t.dislikeLabel}
-                    aria-label={t.dislikeLabel}
-                  >
-                    <ThumbsDown className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowRgbDetails((v) => !v);
-                    }}
-                    className={`w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
-                      showRgbDetails
-                        ? 'bg-amber-400/25 border-amber-400/60 text-amber-300'
-                        : 'bg-black/55 border-white/15 text-white/80 hover:text-white'
-                    }`}
-                    title={t.rgbAnalysisLabel}
-                    aria-label={t.rgbAnalysisLabel}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setViewMode('lyrics');
-                    }}
-                    className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-amber-400 flex items-center justify-center transition-colors cursor-pointer"
-                    title={t.lyrics}
-                    aria-label={t.lyrics}
-                  >
-                    <Mic2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (onOpenPlaylist) onOpenPlaylist();
-                    }}
-                    className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                    title={t.libraryTitle}
-                    aria-label={t.libraryTitle}
-                  >
-                    <ListMusic className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+              {!isIntegratedHeaderSkin && renderActionRow(false)}
             </div>
           ) : (
             <div className="relative flex items-center justify-center">
-              {designSkin === 'vinyl_hi_fi' && (
+              {isVinyl && (
                 <div
                   aria-hidden="true"
                   className={`hidden sm:flex items-center justify-center w-[min(64vw,32dvh,270px)] lg:w-[min(290px,38dvh)] aspect-square rounded-full bg-gradient-to-br from-neutral-900 via-neutral-950 to-black border border-amber-400/25 shadow-2xl absolute -right-12 lg:-right-14 z-0 transition-transform ${
@@ -495,7 +1144,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
               )}
               <div
                 data-album-overlay="true"
-                className="aura-cover-frame relative z-10 group w-[min(74vw,36dvh,310px)] lg:w-[min(330px,42dvh)] aspect-square mx-auto overflow-hidden border border-white/15 bg-black/80 shadow-2xl transition-all duration-500"
+                className="aura-cover-frame relative z-10 group w-[min(70vw,34dvh,295px)] lg:w-[min(325px,41dvh)] aspect-square mx-auto overflow-hidden border border-white/15 bg-black/80 shadow-2xl transition-all duration-500"
                 style={{
                   boxShadow:
                     isPlaying && coverAuraSync
@@ -521,14 +1170,6 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                       referrerPolicy="no-referrer"
                       className="w-40 h-40 sm:w-44 sm:h-44 object-contain drop-shadow-[0_12px_28px_rgba(245,158,11,0.28)]"
                     />
-                    <div className="flex flex-col items-center gap-0.5 max-w-full px-5 -mt-1 text-center">
-                      <span className="font-bold text-sm text-white/95 line-clamp-1">
-                        {t.brandShort} {t.brandSuffix}
-                      </span>
-                      <span className="text-[11px] font-mono tracking-wider uppercase text-amber-300/85">
-                        HI-RES AUDIO · 32-BIT DSP
-                      </span>
-                    </div>
                   </div>
                 ) : (
                   <div
@@ -556,101 +1197,22 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                   </div>
                 )}
 
-                {/* Measured Bottom Contrast Scrim */}
-                <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
+                {!isIntegratedHeaderSkin && (
+                  <>
+                    <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
+                    <div className="absolute inset-x-0 bottom-2 px-3 z-20">
+                      {renderActionRow(false)}
+                    </div>
+                  </>
+                )}
 
-                {/* Clean In-Cover Action Row */}
-                <div className="absolute inset-x-0 bottom-2.5 px-3.5 flex items-center justify-between z-20">
-                  <div className="flex items-center gap-1 bg-black/55 backdrop-blur-md px-1.5 py-0.5 rounded-full border border-white/15">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setIsDisliked(false);
-                        if (currentTrack && onToggleLike) {
-                          onToggleLike(currentTrack.id);
-                        }
-                      }}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                        isLiked ? 'text-emerald-400' : 'text-white/75 hover:text-white'
-                      }`}
-                      title={isLiked ? t.favoriteRemove : t.favoriteAdd}
-                      aria-label={t.likeLabel}
-                    >
-                      <ThumbsUp className="w-3.5 h-3.5" />
-                    </button>
-                    <div className="w-[1px] h-3.5 bg-white/20" />
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setIsDisliked((d) => !d);
-                        if (isLiked && currentTrack && onToggleLike) {
-                          onToggleLike(currentTrack.id);
-                        }
-                      }}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                        isDisliked ? 'text-rose-400' : 'text-white/75 hover:text-white'
-                      }`}
-                      title={t.dislikeLabel}
-                      aria-label={t.dislikeLabel}
-                    >
-                      <ThumbsDown className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setShowRgbDetails((v) => !v);
-                      }}
-                      className={`w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
-                        showRgbDetails
-                          ? 'bg-amber-400/25 border-amber-400/60 text-amber-300'
-                          : 'bg-black/55 border-white/15 text-white/80 hover:text-white'
-                      }`}
-                      title={t.rgbAnalysisLabel}
-                      aria-label={t.rgbAnalysisLabel}
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setViewMode('lyrics');
-                      }}
-                      className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-amber-400 flex items-center justify-center transition-colors cursor-pointer"
-                      title={t.lyrics}
-                      aria-label={t.lyrics}
-                    >
-                      <Mic2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (onOpenPlaylist) onOpenPlaylist();
-                      }}
-                      className="w-8 h-8 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                      title={t.libraryTitle}
-                      aria-label={t.libraryTitle}
-                    >
-                      <ListMusic className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Subtle Popover Inside Artwork Card for RGB Details */}
                 {showRgbDetails && (
                   <div
                     onClick={(e) => {
                       e.stopPropagation();
                       setShowRgbDetails(false);
                     }}
-                    className="absolute top-3 right-3 left-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex flex-col gap-1 text-[10px] font-mono cursor-pointer"
+                    className="absolute top-3 right-3 left-3 z-30 p-2.5 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 flex flex-col gap-1 text-[10px] font-mono cursor-pointer text-white"
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-white/75">24-Bit TrueColor</span>
@@ -668,10 +1230,9 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             </div>
           )
         ) : viewMode === 'lyrics' ? (
-          /* Lyrics Flip View */
           <div
             data-album-overlay="true"
-            className="w-[min(74vw,36dvh,310px)] lg:w-[min(330px,42dvh)] aspect-square mx-auto rounded-[26px] overflow-hidden border border-white/15 bg-black/90 backdrop-blur-xl flex flex-col p-3.5 shadow-2xl relative"
+            className="w-[min(70vw,34dvh,295px)] lg:w-[min(325px,41dvh)] aspect-square mx-auto rounded-[26px] overflow-hidden border border-white/15 bg-black/90 backdrop-blur-xl flex flex-col p-3.5 shadow-2xl relative text-white"
           >
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/10">
               <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
@@ -726,8 +1287,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             </div>
           </div>
         ) : (
-          /* Live VU Meter & FFT Analyzer View Inside Stage */
-          <div className="w-[min(86vw,38dvh,360px)] aspect-square mx-auto rounded-[26px] overflow-y-auto border border-white/15 bg-neutral-900/90 backdrop-blur-xl flex flex-col gap-2.5 p-2.5 shadow-2xl">
+          <div className="w-[min(86vw,36dvh,350px)] aspect-square mx-auto rounded-[26px] overflow-y-auto border border-white/15 bg-neutral-900/90 backdrop-blur-xl flex flex-col gap-2.5 p-2.5 shadow-2xl">
             <div className="flex items-center justify-between px-1">
               <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
                 <Activity className="w-3.5 h-3.5" />
@@ -753,279 +1313,104 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
       </div>
 
       {/* ================================================================= */}
-      {/* 2. TRACK TITLE & ARTIST (SINGLE CLEAN HIERARCHY)                  */}
+      {/* 2. ADAPTIVE MAIN PLAYER CONTROL DECK (RESTYLED PER DESIGN SKIN)   */}
       {/* ================================================================= */}
-      <div className="w-full flex flex-col items-center text-center px-2 mt-2">
-        <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight truncate max-w-full">
-          {currentTrack?.title || 'İki Deli'}
-        </h1>
-        <p className="text-xs sm:text-sm font-medium text-white/70 mt-0.5 truncate max-w-full">
-          {currentTrack?.artist || 'Hande Yener'}
-          {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
-        </p>
-      </div>
+      {isBento ? (
+        /* LAYOUT A: BENTO SPATIAL MODULAR 3-TILE CONSOLE */
+        <div className="w-full flex flex-col gap-2 mt-1.5">
+          {/* Tile 1: Editorial Left-Aligned Title + Compact Utility Actions */}
+          <div className="w-full aura-deck-surface border rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2.5">
+            <div className="min-w-0 flex-1 text-left">
+              <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight leading-tight truncate">
+                {currentTrack?.title || 'İki Deli'}
+              </h1>
+              <p className="text-xs font-medium text-white/70 truncate mt-0.5">
+                {currentTrack?.artist || 'Hande Yener'}
+                {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
+              </p>
+            </div>
+            {renderActionRow(true)}
+          </div>
 
-      {/* ================================================================= */}
-      {/* 3. SECONDARY CONTROLS ROW (ANALYZER / TIMER / REPEAT / SHUFFLE)   */}
-      {/* ================================================================= */}
-      <div className="w-full flex items-center justify-between px-2 mt-2">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              setViewMode((prev) => (prev === 'analyzer' ? 'cover' : 'analyzer'))
-            }
-            className={`w-10 h-10 rounded-full transition-all flex items-center justify-center cursor-pointer ${
-              viewMode === 'analyzer'
-                ? 'bg-amber-400 text-black font-bold'
-                : 'bg-white/10 hover:bg-white/20 text-amber-400'
-            }`}
-            title={t.vuSpectrumToggle}
-            aria-label={t.vuSpectrumToggle}
-          >
-            <Activity className="w-4 h-4" />
-          </button>
+          {/* Tile 2: Scrubber + 4-Button Utility Bar */}
+          <div className="w-full aura-deck-surface border rounded-2xl px-3 py-2 flex flex-col gap-2">
+            {renderScrubber()}
+            {renderSecondaryRow()}
+          </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenSettings && onOpenSettings('sleeptimer')}
-            className={`h-10 transition-all flex items-center justify-center gap-1.5 px-3 rounded-full cursor-pointer ${
-              sleepTimerActive
-                ? 'bg-amber-400 text-black font-mono text-xs font-bold'
-                : 'w-10 bg-white/10 hover:bg-white/20 text-white/75 hover:text-white'
-            }`}
-            title={t.sleepTimer}
-            aria-label={t.sleepTimer}
-          >
-            <Clock className="w-4 h-4 shrink-0" />
-            {sleepTimerActive && sleepTimerRemaining && (
-              <span className="text-[11px] tabular-nums">{sleepTimerRemaining}</span>
-            )}
-          </button>
+          {/* Tile 3: Full-Width Transport Capsule + Unboxed Audio Readout */}
+          <div className="w-full aura-deck-surface border rounded-2xl px-2.5 py-2 flex flex-col gap-1">
+            {renderTransportRow()}
+            {renderAudioTelemetry()}
+          </div>
         </div>
+      ) : isPureOled ? (
+        /* LAYOUT B: PURE OLED MINIMAL SWISS TYPOGRAPHY */
+        <div className="w-full flex flex-col gap-2.5 px-1 mt-1.5">
+          <div className="w-full flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 text-left">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight truncate">
+                {currentTrack?.title || 'İki Deli'}
+              </h1>
+              <p className="text-xs sm:text-sm font-medium text-white/65 truncate mt-0.5">
+                {currentTrack?.artist || 'Hande Yener'}
+                {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
+              </p>
+            </div>
+            {renderActionRow(true)}
+          </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onCycleRepeat}
-            className={`w-10 h-10 rounded-full transition-all flex items-center justify-center cursor-pointer ${
-              repeatMode !== 'off'
-                ? 'bg-white/15 text-amber-400 border border-amber-400/40'
-                : 'bg-white/10 hover:bg-white/20 text-white/60 hover:text-white'
-            }`}
-            title={`${t.repeat}: ${
-              repeatMode === 'one' ? t.repeatOne : repeatMode === 'all' ? t.repeatAll : t.repeatOff
-            }`}
-            aria-label={t.repeat}
-          >
-            {repeatMode === 'one' ? (
-              <Repeat1 className="w-4 h-4 text-amber-400" />
-            ) : (
-              <Repeat className="w-4 h-4" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleShuffle}
-            className={`w-10 h-10 rounded-full transition-all flex items-center justify-center cursor-pointer ${
-              isShuffle
-                ? 'bg-white/15 text-amber-400 border border-amber-400/40'
-                : 'bg-white/10 hover:bg-white/20 text-white/60 hover:text-white'
-            }`}
-            title={t.shuffle}
-            aria-label={t.shuffle}
-          >
-            <Shuffle className="w-4 h-4" />
-          </button>
+          {renderScrubber()}
+          {renderSecondaryRow()}
+          {renderTransportRow()}
+          {renderAudioTelemetry()}
         </div>
-      </div>
-
-      {/* ================================================================= */}
-      {/* 4. UNOBSTRUCTED SYMMETRIC MIRROR WAVEFORM SCRUBBER                */}
-      {/* ================================================================= */}
-      <div dir="ltr" className="w-full flex flex-col gap-1 px-1 mt-2">
+      ) : (
+        /* LAYOUT C: UNIFIED DECK CONSOLES (OBSIDIAN / LIQUID GLASS / VINYL / PRISM / WALKMAN) */
         <div
-          ref={waveformRef}
-          onClick={handleWaveformClick}
-          className="w-full h-11 sm:h-12 flex items-center justify-between gap-[2px] sm:gap-[3px] py-0.5 cursor-pointer group"
-          title={t.seekWaveformHint}
+          className={`w-full flex flex-col gap-2 mt-1.5 transition-all ${
+            isLiquidGlass
+              ? 'aura-deck-surface border backdrop-blur-2xl rounded-[30px] px-3.5 py-2.5 sm:p-4'
+              : isVinyl
+                ? 'aura-deck-surface border rounded-2xl px-3.5 py-2.5 sm:p-3.5'
+                : isPrism
+                  ? 'aura-deck-surface border rounded-xl px-3 py-2.5 sm:p-3.5'
+                  : isWalkman
+                    ? 'aura-deck-surface border rounded-[22px] px-3.5 py-2.5 sm:p-3.5'
+                    : 'px-1'
+          }`}
         >
-          {waveformBars.map((heightPercent, idx) => {
-            const isPlayed = idx <= currentBarIndex;
-            return (
-              <div
-                key={idx}
-                className="flex-1 h-full flex items-center justify-center"
-              >
-                <div
-                  className={`w-full rounded-full transition-all duration-100 ${
-                    isPlayed ? 'waveform-bar-played' : 'waveform-bar-unplayed'
-                  }`}
-                  style={{
-                    height: `${heightPercent}%`,
-                    minHeight: '5px',
-                  }}
-                />
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="w-full flex items-center justify-between text-[11px] font-mono-numbers tabular-nums px-1 text-white/75">
-          <span className="font-semibold">{formatTime(effectiveCurrentTime)}</span>
-          <span className="text-white/55">{formatTime(effectiveDuration)}</span>
-        </div>
-      </div>
-
-      {/* ================================================================= */}
-      {/* 5. CLEAN TACTILE TRANSPORT CONTROLS                               */}
-      {/* ================================================================= */}
-      <div className="w-full flex items-center justify-center gap-3 sm:gap-4 mt-1">
-        <button
-          type="button"
-          onClick={() => onSeek(Math.max(0, effectiveCurrentTime - 10))}
-          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
-          title={t.seekBack10}
-          aria-label={t.seekBack10}
-        >
-          <RotateCcw className="w-4 h-4" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onPrevious}
-          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/15 shadow-lg transition-transform active:scale-95 cursor-pointer"
-          title={t.prevTrack}
-          aria-label={t.prevTrack}
-        >
-          <SkipBack className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
-        </button>
-
-        <button
-          type="button"
-          data-play-btn="true"
-          onClick={onPlayPause}
-          className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-full bg-white text-black flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer"
-          title={isPlaying ? t.pause : t.play}
-          aria-label={isPlaying ? t.pause : t.play}
-        >
-          {isPlaying ? (
-            <Pause className="w-7 h-7 fill-current" />
-          ) : (
-            <Play className="w-7 h-7 fill-current ml-0.5" />
+          {/* Walkman Gold Reference Integrated Top Audio Crest */}
+          {isWalkman && (
+            <div className="w-full flex items-center justify-between text-[10px] font-mono tabular-nums uppercase tracking-wider text-amber-300/90 border-b border-amber-400/20 pb-1.5">
+              <span className="font-bold">HI-RES REFERENCE</span>
+              <span>
+                {displayRate} · {displayBits} · {formatCodecText}
+              </span>
+            </div>
           )}
-        </button>
 
-        <button
-          type="button"
-          onClick={onNext}
-          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/15 shadow-lg transition-transform active:scale-95 cursor-pointer"
-          title={t.nextTrack}
-          aria-label={t.nextTrack}
-        >
-          <SkipForward className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
-        </button>
+          {/* Track Title & Artist */}
+          <div className="w-full flex flex-col items-center text-center px-1">
+            <h1
+              className={`text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight truncate max-w-full ${
+                isVinyl ? 'tracking-wide' : ''
+              }`}
+            >
+              {currentTrack?.title || 'İki Deli'}
+            </h1>
+            <p className="text-xs sm:text-sm font-medium text-white/70 mt-0.5 truncate max-w-full">
+              {currentTrack?.artist || 'Hande Yener'}
+              {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
+            </p>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => onSeek(Math.min(effectiveDuration, effectiveCurrentTime + 10))}
-          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
-          title={t.seekForward10}
-          aria-label={t.seekForward10}
-        >
-          <RotateCw className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* ================================================================= */}
-      {/* 6. REAL AUDIO QUALITY & ACTIVE CODEC / ROUTE TELEMETRY            */}
-      {/* ================================================================= */}
-      {(() => {
-        const displayRate = realQuality?.actualSampleRateLabel || formatRateText;
-        const rateConverted =
-          realQuality &&
-          realQuality.sourceSampleRateHz > 0 &&
-          realQuality.actualSampleRateHz > 0 &&
-          realQuality.sourceSampleRateHz !== realQuality.actualSampleRateHz;
-        const displayBits = realQuality?.actualBitDepthShort || `${effectivePcmBits}-Bit`;
-        const displayDriver = realQuality?.driverLabel || 'AudioTrack';
-        const routeKind = realQuality?.routeKind || 'speaker';
-
-        const RouteIcon =
-          routeKind === 'usbdac'
-            ? Usb
-            : routeKind === 'bluetooth'
-              ? Bluetooth
-              : routeKind === 'headphones'
-                ? Headphones
-                : Speaker;
-
-        const routeAccentClass =
-          routeKind === 'usbdac'
-            ? 'text-emerald-400'
-            : routeKind === 'bluetooth'
-              ? 'text-blue-400'
-              : routeKind === 'headphones'
-                ? 'text-cyan-300'
-                : 'text-white/70';
-
-        return (
-          <button
-            type="button"
-            onClick={() => onOpenSettings && onOpenSettings('output')}
-            className="mt-1 w-full max-w-[390px] px-2.5 py-1 rounded-xl border border-white/10 bg-black/40 hover:border-amber-400/40 text-[10.5px] font-mono-numbers tabular-nums text-white/75 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
-            title={t.realOutputQualityTitle}
-          >
-            {/* Row 1: Real Sample Rate · Real Bit Depth · Driver · Track Codec */}
-            <div className="w-full flex items-center justify-center gap-1.5 truncate">
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  realQuality?.isLiveNativePlayback
-                    ? 'bg-emerald-400'
-                    : isPlaying
-                      ? 'bg-amber-400'
-                      : 'bg-white/35'
-                }`}
-              />
-              <span className="font-bold text-white">
-                {rateConverted
-                  ? `${realQuality.sourceSampleRateLabel.replace(' kHz', '')}→${displayRate}`
-                  : displayRate}
-              </span>
-              <span className="text-white/30" aria-hidden="true">·</span>
-              <span className="text-cyan-300 font-bold">{displayBits}</span>
-              <span className="text-white/30" aria-hidden="true">·</span>
-              <span className="text-white/80">{displayDriver}</span>
-              <span className="text-white/30" aria-hidden="true">·</span>
-              <span className="font-bold text-amber-400">{formatCodecText}</span>
-              <span className="hidden sm:inline text-white/50">({formatBitrateText})</span>
-            </div>
-
-            {/* Row 2: Active Bluetooth Codec or USB DAC or Analog Route */}
-            <div className="w-full flex items-center justify-center gap-1.5 text-[10px] truncate">
-              <RouteIcon className={`w-3 h-3 shrink-0 ${routeAccentClass}`} />
-              <span className={`font-bold ${routeAccentClass}`}>
-                {routeKind === 'bluetooth'
-                  ? `BT ${realQuality?.codecBadge || 'Codec'}`
-                  : routeKind === 'usbdac'
-                    ? 'USB DAC'
-                    : realQuality?.codecBadge || t.systemOutput}
-              </span>
-              <span className="text-white/30" aria-hidden="true">·</span>
-              <span className="text-white/75 truncate max-w-[130px] sm:max-w-[165px]">
-                {realQuality?.deviceName || t.internalOutput}
-              </span>
-              {realQuality?.codecSpecLine && (
-                <>
-                  <span className="text-white/30" aria-hidden="true">·</span>
-                  <span className="text-white/60 truncate">{realQuality.codecSpecLine}</span>
-                </>
-              )}
-            </div>
-          </button>
-        );
-      })()}
+          {renderSecondaryRow()}
+          {renderScrubber()}
+          {renderTransportRow()}
+          {renderAudioTelemetry()}
+        </div>
+      )}
     </div>
   );
 };

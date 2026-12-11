@@ -8,7 +8,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { ColorMode } from '../types/audio';
+import { ColorMode, DesignSkinId } from '../types/audio';
 import { SUPPORTED_LANGUAGES, useLanguage } from '../i18n/LanguageContext';
 
 interface HeaderProps {
@@ -18,6 +18,7 @@ interface HeaderProps {
   onOpenDesignStudio: () => void;
   colorMode: ColorMode;
   onToggleColorMode: () => void;
+  designSkin?: DesignSkinId;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -27,6 +28,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenDesignStudio,
   colorMode,
   onToggleColorMode,
+  designSkin = 'obsidian_studio',
 }) => {
   const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
   const [langSearch, setLangSearch] = useState('');
@@ -42,9 +44,36 @@ export const Header: React.FC<HeaderProps> = ({
     );
   });
 
+  const isLiquidGlass = designSkin === 'liquid_glass';
+  const isWalkman = designSkin === 'walkman_reference';
+  const isVinyl = designSkin === 'vinyl_hi_fi';
+  const isPrism = designSkin === 'cyber_prism';
+  const isPureOled = designSkin === 'pure_oled';
+
+  const headerBorderClass = isWalkman
+    ? 'border-b border-amber-400/25'
+    : isVinyl
+      ? 'border-b border-amber-300/20'
+      : isPrism
+        ? 'border-b border-sky-400/20'
+        : 'border-b border-white/10';
+
+  const ctrlBtnShape =
+    isLiquidGlass || isWalkman
+      ? 'rounded-full'
+      : isPrism
+        ? 'rounded-lg'
+        : 'rounded-xl';
+
+  const ctrlBtnSurface = isPureOled
+    ? 'bg-transparent border border-white/15 hover:border-amber-400/40'
+    : isLiquidGlass
+      ? 'bg-white/10 backdrop-blur-md border border-white/20 hover:border-amber-400/45'
+      : 'bg-neutral-900 border border-neutral-800 hover:border-amber-400/40';
+
   return (
     <>
-      <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 h-12 sm:h-14 border-b border-white/10 aura-chrome sticky top-0 z-40 w-full max-w-full overflow-hidden shrink-0 transition-colors">
+      <header className={`flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 h-12 sm:h-14 ${headerBorderClass} aura-chrome sticky top-0 z-40 w-full max-w-full overflow-hidden shrink-0 transition-colors`}>
         {/* Zone 1: Clean Brand Wordmark + Melody App Icon */}
         <button
           type="button"
@@ -114,7 +143,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenDesignStudio}
-            className="min-w-[38px] min-h-[36px] px-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 flex items-center justify-center gap-1.5 text-[11px] font-bold text-neutral-200 transition-colors cursor-pointer whitespace-nowrap"
+            className={`min-w-[38px] min-h-[36px] px-2.5 ${ctrlBtnShape} ${ctrlBtnSurface} border-amber-400/25 flex items-center justify-center gap-1.5 text-[11px] font-bold text-neutral-200 transition-colors cursor-pointer whitespace-nowrap`}
             title={t.designButtonTitle}
             aria-label={t.designButtonTitle}
           >
@@ -128,7 +157,7 @@ export const Header: React.FC<HeaderProps> = ({
               setLangSearch('');
               setIsLangMenuOpen((o) => !o);
             }}
-            className="min-w-[40px] min-h-[36px] px-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 text-[11px] font-bold text-neutral-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className={`min-w-[40px] min-h-[36px] px-2.5 ${ctrlBtnShape} ${ctrlBtnSurface} text-[11px] font-bold text-neutral-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap`}
             title={t.languageTitle}
             aria-label={t.languageTitle}
           >
@@ -139,7 +168,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onToggleColorMode}
-            className="min-w-[38px] min-h-[36px] px-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 flex items-center justify-center transition-colors cursor-pointer"
+            className={`min-w-[38px] min-h-[36px] px-2.5 ${ctrlBtnShape} ${ctrlBtnSurface} flex items-center justify-center transition-colors cursor-pointer`}
             title={colorMode === 'dark' ? t.themeLightTitle : t.themeDarkTitle}
             aria-label={colorMode === 'dark' ? t.themeLightTitle : t.themeDarkTitle}
           >

@@ -150,6 +150,32 @@ export const APP_DESIGN_PRESETS: AppDesignPreset[] = [
     previewAccent: '#3b82f6',
     cardRadiusClass: 'rounded-2xl',
   },
+  {
+    id: 'walkman_reference',
+    name: 'Walkman Altın Seri',
+    subtitle: 'Fırçalanmış titanyum & altın Hi-Res DAP konsolu ve çift raylı hassas çubuk',
+    badge: 'Flagship',
+    recommendedTheme: 'amber',
+    previewDarkBg: '#0e0e11',
+    previewDarkCard: '#1e1c21',
+    previewLightBg: '#f4f1ea',
+    previewLightCard: '#ffffff',
+    previewAccent: '#f59e0b',
+    cardRadiusClass: 'rounded-[22px]',
+  },
+  {
+    id: 'bento_spatial',
+    name: 'Bento Modüler Stüdyo',
+    subtitle: 'Modern modüler kart düzeni, geniş oynat kapsülü ve yüzen alt bar',
+    badge: 'Bento',
+    recommendedTheme: 'emerald',
+    previewDarkBg: '#121418',
+    previewDarkCard: '#1d2128',
+    previewLightBg: '#f3f5f8',
+    previewLightCard: '#ffffff',
+    previewAccent: '#10b981',
+    cardRadiusClass: 'rounded-2xl',
+  },
 ];
 
 
@@ -181,6 +207,10 @@ export function getLocalizedDesignPreset(
       return { name: t.skinOledName, subtitle: t.skinOledDesc, badge: t.skinOledBadge };
     case 'cyber_prism':
       return { name: t.skinPrismName, subtitle: t.skinPrismDesc, badge: t.skinPrismBadge };
+    case 'walkman_reference':
+      return { name: t.skinWalkmanName, subtitle: t.skinWalkmanDesc, badge: t.skinWalkmanBadge };
+    case 'bento_spatial':
+      return { name: t.skinBentoName, subtitle: t.skinBentoDesc, badge: t.skinBentoBadge };
     case 'obsidian_studio':
     default:
       return { name: t.skinObsidianName, subtitle: t.skinObsidianDesc, badge: t.skinObsidianBadge };

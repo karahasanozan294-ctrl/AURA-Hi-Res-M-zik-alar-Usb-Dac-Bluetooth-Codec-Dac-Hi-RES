@@ -96,29 +96,51 @@
   --skin-panel-bg: rgba(23, 23, 26, 0.92);
   --skin-border: rgba(255, 255, 255, 0.11);
   --skin-cover-radius: 26px;
+  --deck-bg: rgba(255, 255, 255, 0.03);
+  --deck-border: rgba(255, 255, 255, 0.1);
+  --deck-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+  --deck-key-bg: rgba(255, 255, 255, 0.08);
+  --deck-key-border: rgba(255, 255, 255, 0.14);
+}
+:root[data-design="obsidian_studio"][data-color-mode="light"] {
+  --deck-bg: rgba(255, 255, 255, 0.85);
+  --deck-border: rgba(17, 24, 39, 0.12);
+  --deck-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  --deck-key-bg: rgba(17, 24, 39, 0.06);
+  --deck-key-border: rgba(17, 24, 39, 0.14);
 }
 
 /* 2. Liquid Glass — Translucent Specular Frosted Glass */
 :root[data-design="liquid_glass"][data-color-mode="dark"] {
   --bg: #0b101b;
   --surface: rgba(22, 30, 48, 0.62);
-  --skin-chrome-bg: rgba(14, 20, 34, 0.68);
+  --skin-chrome-bg: rgba(14, 20, 34, 0.72);
   --skin-panel-bg: rgba(24, 34, 56, 0.58);
-  --skin-border: rgba(255, 255, 255, 0.18);
+  --skin-border: rgba(255, 255, 255, 0.2);
   --skin-blur: 24px;
   --skin-cover-radius: 32px;
+  --deck-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.11) 0%, rgba(18, 28, 48, 0.56) 100%);
+  --deck-border: rgba(255, 255, 255, 0.22);
+  --deck-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  --deck-key-bg: rgba(255, 255, 255, 0.12);
+  --deck-key-border: rgba(255, 255, 255, 0.24);
   --skin-backdrop-mesh:
     radial-gradient(circle at 18% 15%, var(--accent-soft) 0%, transparent 48%),
-    radial-gradient(circle at 82% 80%, rgba(56, 189, 248, 0.12) 0%, transparent 52%);
+    radial-gradient(circle at 82% 80%, rgba(56, 189, 248, 0.14) 0%, transparent 52%);
 }
 :root[data-design="liquid_glass"][data-color-mode="light"] {
   --bg: #eaf0f8;
   --surface: rgba(255, 255, 255, 0.72);
-  --skin-chrome-bg: rgba(246, 249, 255, 0.76);
+  --skin-chrome-bg: rgba(246, 249, 255, 0.8);
   --skin-panel-bg: rgba(255, 255, 255, 0.72);
   --skin-border: rgba(15, 23, 42, 0.12);
   --skin-blur: 24px;
   --skin-cover-radius: 32px;
+  --deck-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(235, 242, 252, 0.72) 100%);
+  --deck-border: rgba(255, 255, 255, 0.9);
+  --deck-shadow: 0 18px 46px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 1);
+  --deck-key-bg: rgba(255, 255, 255, 0.72);
+  --deck-key-border: rgba(15, 23, 42, 0.12);
   --skin-backdrop-mesh:
     radial-gradient(circle at 20% 18%, var(--accent-soft) 0%, transparent 50%),
     radial-gradient(circle at 80% 82%, rgba(59, 130, 246, 0.11) 0%, transparent 52%);
@@ -130,21 +152,31 @@
   --surface: #1e1915;
   --skin-chrome-bg: rgba(21, 18, 15, 0.94);
   --skin-panel-bg: rgba(31, 26, 22, 0.9);
-  --skin-border: rgba(245, 210, 150, 0.16);
+  --skin-border: rgba(245, 210, 150, 0.2);
   --skin-blur: 14px;
   --skin-cover-radius: 20px;
+  --deck-bg: linear-gradient(180deg, rgba(38, 30, 22, 0.92) 0%, rgba(19, 15, 11, 0.96) 100%);
+  --deck-border: rgba(245, 210, 150, 0.24);
+  --deck-shadow: 0 22px 52px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(245, 210, 150, 0.18);
+  --deck-key-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(0, 0, 0, 0.32) 100%);
+  --deck-key-border: rgba(245, 210, 150, 0.24);
   --skin-backdrop-mesh:
-    radial-gradient(circle at 50% 24%, rgba(217, 119, 6, 0.11) 0%, transparent 55%);
+    radial-gradient(circle at 50% 24%, rgba(217, 119, 6, 0.13) 0%, transparent 55%);
 }
 :root[data-design="vinyl_hi_fi"][data-color-mode="light"] {
   --bg: #f6f2ea;
   --surface: #fffdf8;
   --skin-chrome-bg: rgba(246, 242, 234, 0.92);
   --skin-panel-bg: rgba(255, 253, 248, 0.94);
-  --skin-border: rgba(120, 83, 42, 0.18);
+  --skin-border: rgba(120, 83, 42, 0.2);
   --skin-cover-radius: 20px;
+  --deck-bg: linear-gradient(180deg, #fffdf8 0%, #f1eadc 100%);
+  --deck-border: rgba(120, 83, 42, 0.22);
+  --deck-shadow: 0 16px 38px rgba(82, 54, 24, 0.1), inset 0 1px 0 #ffffff;
+  --deck-key-bg: linear-gradient(180deg, #ffffff 0%, #ebe1cf 100%);
+  --deck-key-border: rgba(120, 83, 42, 0.22);
   --skin-backdrop-mesh:
-    radial-gradient(circle at 50% 20%, rgba(217, 119, 6, 0.08) 0%, transparent 55%);
+    radial-gradient(circle at 50% 20%, rgba(217, 119, 6, 0.09) 0%, transparent 55%);
 }
 
 /* 4. Pure OLED Minimal — True Black & Crisp Gallery White */
@@ -156,6 +188,11 @@
   --skin-border: rgba(255, 255, 255, 0.1);
   --skin-blur: 8px;
   --skin-cover-radius: 16px;
+  --deck-bg: transparent;
+  --deck-border: transparent;
+  --deck-shadow: none;
+  --deck-key-bg: transparent;
+  --deck-key-border: rgba(255, 255, 255, 0.12);
 }
 :root[data-design="pure_oled"][data-color-mode="light"] {
   --bg: #ffffff;
@@ -164,6 +201,11 @@
   --skin-panel-bg: #ffffff;
   --skin-border: rgba(15, 23, 42, 0.12);
   --skin-cover-radius: 16px;
+  --deck-bg: transparent;
+  --deck-border: transparent;
+  --deck-shadow: none;
+  --deck-key-bg: transparent;
+  --deck-key-border: rgba(15, 23, 42, 0.12);
 }
 
 /* 5. Cyber Prism — Deep Sapphire Carbon Architecture */
@@ -172,22 +214,100 @@
   --surface: #0f1626;
   --skin-chrome-bg: rgba(9, 13, 22, 0.92);
   --skin-panel-bg: rgba(15, 22, 38, 0.88);
-  --skin-border: rgba(148, 163, 184, 0.18);
+  --skin-border: rgba(148, 163, 184, 0.2);
   --skin-blur: 18px;
   --skin-cover-radius: 18px;
+  --deck-bg: linear-gradient(160deg, rgba(18, 27, 48, 0.92) 0%, rgba(10, 15, 28, 0.95) 100%);
+  --deck-border: rgba(96, 165, 250, 0.26);
+  --deck-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(125, 211, 252, 0.16);
+  --deck-key-bg: rgba(30, 41, 59, 0.65);
+  --deck-key-border: rgba(148, 163, 184, 0.22);
   --skin-backdrop-mesh:
     radial-gradient(circle at 80% 12%, var(--accent-soft) 0%, transparent 45%),
-    radial-gradient(circle at 12% 85%, rgba(99, 102, 241, 0.12) 0%, transparent 45%);
+    radial-gradient(circle at 12% 85%, rgba(99, 102, 241, 0.14) 0%, transparent 45%);
 }
 :root[data-design="cyber_prism"][data-color-mode="light"] {
   --bg: #edf2fb;
   --surface: #ffffff;
   --skin-chrome-bg: rgba(237, 242, 251, 0.92);
   --skin-panel-bg: rgba(255, 255, 255, 0.92);
-  --skin-border: rgba(30, 58, 138, 0.14);
+  --skin-border: rgba(30, 58, 138, 0.16);
   --skin-cover-radius: 18px;
+  --deck-bg: rgba(255, 255, 255, 0.92);
+  --deck-border: rgba(59, 130, 246, 0.22);
+  --deck-shadow: 0 14px 34px rgba(30, 58, 138, 0.08);
+  --deck-key-bg: rgba(239, 246, 255, 0.9);
+  --deck-key-border: rgba(59, 130, 246, 0.2);
   --skin-backdrop-mesh:
     radial-gradient(circle at 80% 12%, var(--accent-soft) 0%, transparent 45%);
+}
+
+/* 6. Walkman Gold Reference — Signature Titanium & Champagne Gold DAP */
+:root[data-design="walkman_reference"][data-color-mode="dark"] {
+  --bg: #0e0e11;
+  --surface: #17161b;
+  --skin-chrome-bg: rgba(14, 14, 17, 0.96);
+  --skin-panel-bg: rgba(24, 23, 28, 0.94);
+  --skin-border: rgba(245, 196, 81, 0.24);
+  --skin-blur: 16px;
+  --skin-cover-radius: 22px;
+  --deck-bg: linear-gradient(180deg, rgba(34, 32, 39, 0.96) 0%, rgba(16, 15, 19, 0.98) 100%);
+  --deck-border: rgba(245, 196, 81, 0.3);
+  --deck-shadow: 0 24px 58px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(253, 224, 135, 0.24);
+  --deck-key-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(0, 0, 0, 0.4) 100%);
+  --deck-key-border: rgba(245, 196, 81, 0.28);
+  --skin-backdrop-mesh:
+    radial-gradient(circle at 50% 12%, rgba(245, 158, 11, 0.12) 0%, transparent 50%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, transparent 38%);
+}
+:root[data-design="walkman_reference"][data-color-mode="light"] {
+  --bg: #f4f1ea;
+  --surface: #ffffff;
+  --skin-chrome-bg: rgba(244, 241, 234, 0.95);
+  --skin-panel-bg: rgba(255, 255, 255, 0.94);
+  --skin-border: rgba(180, 128, 32, 0.24);
+  --skin-cover-radius: 22px;
+  --deck-bg: linear-gradient(180deg, #ffffff 0%, #f3ede1 100%);
+  --deck-border: rgba(180, 128, 32, 0.28);
+  --deck-shadow: 0 16px 38px rgba(120, 82, 16, 0.1), inset 0 1px 0 #ffffff;
+  --deck-key-bg: linear-gradient(180deg, #ffffff 0%, #eae1cf 100%);
+  --deck-key-border: rgba(180, 128, 32, 0.25);
+  --skin-backdrop-mesh:
+    radial-gradient(circle at 50% 14%, rgba(245, 158, 11, 0.08) 0%, transparent 48%);
+}
+
+/* 7. Bento Spatial Studio — Tactile Modular Card Architecture */
+:root[data-design="bento_spatial"][data-color-mode="dark"] {
+  --bg: #121418;
+  --surface: #1b1f26;
+  --skin-chrome-bg: rgba(21, 24, 30, 0.9);
+  --skin-panel-bg: rgba(27, 31, 38, 0.9);
+  --skin-border: rgba(255, 255, 255, 0.12);
+  --skin-blur: 18px;
+  --skin-cover-radius: 24px;
+  --deck-bg: rgba(255, 255, 255, 0.055);
+  --deck-border: rgba(255, 255, 255, 0.12);
+  --deck-shadow: 0 14px 36px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --deck-key-bg: rgba(255, 255, 255, 0.09);
+  --deck-key-border: rgba(255, 255, 255, 0.14);
+  --skin-backdrop-mesh:
+    radial-gradient(circle at 22% 18%, var(--accent-soft) 0%, transparent 46%),
+    radial-gradient(circle at 85% 88%, rgba(255, 255, 255, 0.04) 0%, transparent 42%);
+}
+:root[data-design="bento_spatial"][data-color-mode="light"] {
+  --bg: #eff2f6;
+  --surface: #ffffff;
+  --skin-chrome-bg: rgba(255, 255, 255, 0.9);
+  --skin-panel-bg: rgba(255, 255, 255, 0.94);
+  --skin-border: rgba(15, 23, 42, 0.1);
+  --skin-cover-radius: 24px;
+  --deck-bg: rgba(255, 255, 255, 0.94);
+  --deck-border: rgba(15, 23, 42, 0.09);
+  --deck-shadow: 0 10px 28px rgba(15, 23, 42, 0.06), inset 0 1px 0 #ffffff;
+  --deck-key-bg: rgba(15, 23, 42, 0.06);
+  --deck-key-border: rgba(15, 23, 42, 0.1);
+  --skin-backdrop-mesh:
+    radial-gradient(circle at 22% 18%, var(--accent-soft) 0%, transparent 48%);
 }
 
 /* Shell & Chrome Skin Bindings */
@@ -205,6 +325,12 @@
     radial-gradient(rgba(17, 24, 39, 0.09) 1px, transparent 1px);
 }
 
+:root[data-design="pure_oled"] .aura-shell,
+:root[data-design="bento_spatial"] .aura-shell,
+:root[data-design="walkman_reference"] .aura-shell {
+  background-image: var(--skin-backdrop-mesh, none);
+}
+
 :root[data-design="pure_oled"] .aura-shell {
   background-image: none;
 }
@@ -219,6 +345,17 @@
     linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
   background-size: 100% 100%, 28px 28px, 28px 28px;
+}
+
+.aura-deck-surface {
+  background: var(--deck-bg);
+  border-color: var(--deck-border);
+  box-shadow: var(--deck-shadow);
+}
+
+.aura-deck-key {
+  background: var(--deck-key-bg);
+  border-color: var(--deck-key-border);
 }
 
 .aura-chrome {
@@ -246,6 +383,14 @@
 
 :root[data-design="cyber_prism"] .aura-cover-frame {
   box-shadow: 0 20px 55px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--accent-border);
+}
+
+:root[data-design="walkman_reference"] .aura-cover-frame {
+  box-shadow: 0 22px 55px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(245, 196, 81, 0.28);
+}
+
+:root[data-design="bento_spatial"] .aura-cover-frame {
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42), 0 0 0 1px var(--skin-border);
 }
 
 .dot-grid {
