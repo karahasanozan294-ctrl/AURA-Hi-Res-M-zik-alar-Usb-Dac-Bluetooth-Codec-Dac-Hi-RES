@@ -792,9 +792,10 @@ export default function App() {
 
     let cancelled = false;
     (async () => {
-      // 1. Try native embedded picture inside local FLAC/MP3 first
-      let resolvedUrl = track.nativePath
-        ? NativeBridge.extractEmbeddedCoverDataUrl(track.nativePath)
+      // 1. Try native embedded picture inside local FLAC/MP3 first (supports file path or content:// URI)
+      const embeddedSource = track.nativePath || track.contentUri;
+      let resolvedUrl = embeddedSource
+        ? NativeBridge.extractEmbeddedCoverDataUrl(embeddedSource)
         : undefined;
       let resolvedArtist: string | undefined;
       let resolvedAlbum: string | undefined;

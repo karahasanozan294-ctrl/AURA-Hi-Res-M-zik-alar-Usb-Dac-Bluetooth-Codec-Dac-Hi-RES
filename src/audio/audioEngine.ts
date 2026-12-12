@@ -18,6 +18,18 @@ import {
   generateSubwooferTestTrack,
 } from './audioSynthesizer';
 import { convertNativeFilePathToUrl, NativeBridge, NativePlaybackState } from '../utils/nativeBridge';
+import { isUsableCoverUrl } from '../utils/metadataFetcher';
+
+function getCoverSignature(url: string): string {
+  if (!url) return 'none';
+  let h = 2166136261;
+  const step = url.length > 256 ? Math.floor(url.length / 64) : 1;
+  for (let i = 0; i < url.length; i += step) {
+    h ^= url.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${url.length}:${(h >>> 0).toString(36)}`;
+}
 
 export const EQ_FREQUENCIES = [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
@@ -882,19 +894,20 @@ class AudioEngine {
     try {
       if (this.currentTrack) {
         const rawCover = this.currentTrack.coverUrl || '';
+        const usableCover = isUsableCoverUrl(rawCover) ? rawCover : '';
         const safeCover =
-          rawCover &&
-          !rawCover.startsWith('data:image/svg') &&
-          !(rawCover.startsWith('data:image/') && rawCover.length > 80000)
-            ? rawCover
+          usableCover &&
+          !(usableCover.startsWith('data:image/') && usableCover.length > 1_200_000)
+            ? usableCover
             : '';
-        const metaKey = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.currentTrack.format}|${safeCover.length}:${safeCover.slice(0, 48)}`;
+        const metaKey = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.currentTrack.format}|${getCoverSignature(safeCover)}`;
 
         if (metaKey !== this.lastMediaMetadataKey) {
           this.lastMediaMetadataKey = metaKey;
+          const coverMime = safeCover.startsWith('data:image/png') ? 'image/png' : 'image/jpeg';
           const artworkList: MediaImage[] = safeCover
             ? [
-                { src: safeCover, sizes: '512x512', type: 'image/jpeg' },
+                { src: safeCover, sizes: '512x512', type: coverMime },
                 { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
               ]
             : [
@@ -972,12 +985,12 @@ class AudioEngine {
     if (!this.currentTrack) return;
     const dur = this.duration || this.currentTrack.duration || 0;
     const rawCover = this.currentTrack.coverUrl || '';
-    const cover = rawCover.startsWith('data:image/svg') ? '' : rawCover;
+    const cover = isUsableCoverUrl(rawCover) ? rawCover : '';
     const activeBits =
       this.isNativeDirectPlaying && this.nativeDirectState?.pcmBits
         ? String(this.nativeDirectState.pcmBits)
         : this.dacConfig.bitDepth || this.currentTrack.bitDepth;
-    const key = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${activeBits}|${this.isPlaying}|${Math.round(dur)}|${cover.length}:${cover.slice(0, 48)}`;
+    const key = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${activeBits}|${this.isPlaying}|${Math.round(dur)}|${getCoverSignature(cover)}`;
     if (key === this.lastNotificationStateKey) {
       const now = Date.now();
       if (this.isPlaying && now - this.lastPositionSyncMs >= 1000) {

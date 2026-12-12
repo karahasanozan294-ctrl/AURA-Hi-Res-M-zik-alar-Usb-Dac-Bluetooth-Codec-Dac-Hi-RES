@@ -817,6 +817,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.util.LruCache;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
@@ -858,6 +859,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class MainActivity extends BridgeActivity {
     private static final String CHANNEL_ID = "aurasub_playback_channel";
@@ -877,6 +879,7 @@ public class MainActivity extends BridgeActivity {
     public static volatile String sharedSpec = "24-Bit Lossless";
     public static volatile boolean sharedIsPlaying = false;
     public static volatile Bitmap sharedArtwork = null;
+    public static volatile String sharedCoverUrl = "";
 
     private volatile BluetoothA2dp mBluetoothA2dp = null;
     private BluetoothAdapter mBluetoothAdapter = null;
@@ -891,6 +894,8 @@ public class MainActivity extends BridgeActivity {
     private volatile String lastBtStatusReason = "";
     private volatile String cachedCoverUrl = "";
     private volatile Bitmap cachedCoverBitmap = null;
+    private final LruCache<String, Bitmap> coverBitmapCache = new LruCache<>(20);
+    private final AtomicLong notifGeneration = new AtomicLong(0);
     private final Object libraryFileLock = new Object();
     private final Object dspLock = new Object();
     private PowerManager.WakeLock playbackWakeLock = null;
@@ -1563,6 +1568,7 @@ public class MainActivity extends BridgeActivity {
         if (level >= TRIM_MEMORY_MODERATE) {
             cachedCoverBitmap = null;
             cachedCoverUrl = "";
+            coverBitmapCache.evictAll();
         }
     }
 
@@ -1807,52 +1813,125 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private Bitmap resolveArtworkBitmap(String coverUrl) {
-        if (coverUrl != null && !coverUrl.isEmpty() && coverUrl.equals(cachedCoverUrl) && cachedCoverBitmap != null) {
+    private String sanitizeNotificationCoverUrl(String coverUrl) {
+        if (coverUrl == null) return "";
+        String trimmed = coverUrl.trim();
+        if (trimmed.isEmpty()) return "";
+        if (trimmed.startsWith("data:image/svg")) return "";
+        if (trimmed.startsWith("content://media/external/audio/albumart")) return "";
+        return trimmed;
+    }
+
+    private boolean isImmediateLocalCoverSource(String coverUrl) {
+        if (coverUrl == null || coverUrl.isEmpty()) return false;
+        return coverUrl.startsWith("data:image/")
+                || coverUrl.startsWith("content://")
+                || coverUrl.startsWith("file://")
+                || coverUrl.startsWith("/")
+                || coverUrl.startsWith("https://localhost/_capacitor_file_/")
+                || coverUrl.startsWith("http://localhost/_capacitor_file_/");
+    }
+
+    private Bitmap resolveArtworkBitmapReal(String coverUrl) {
+        String cleanUrl = sanitizeNotificationCoverUrl(coverUrl);
+        if (cleanUrl.isEmpty()) return null;
+
+        Bitmap hit = coverBitmapCache.get(cleanUrl);
+        if (hit != null && !hit.isRecycled()) {
+            return hit;
+        }
+        if (cleanUrl.equals(cachedCoverUrl) && cachedCoverBitmap != null && !cachedCoverBitmap.isRecycled()) {
             return cachedCoverBitmap;
         }
+
         Bitmap loaded = null;
-        if (coverUrl != null && !coverUrl.isEmpty() && !coverUrl.startsWith("data:image/svg")) {
-            try {
-                if (coverUrl.startsWith("content://")) {
-                    try (InputStream is = getContentResolver().openInputStream(Uri.parse(coverUrl))) {
-                        loaded = decodeStreamBytesSafe(is, 6 * 1024 * 1024);
-                    }
-                } else if (coverUrl.startsWith("http://") || coverUrl.startsWith("https://")) {
-                    HttpURLConnection conn = (HttpURLConnection) new URL(coverUrl).openConnection();
-                    conn.setConnectTimeout(3000);
-                    conn.setReadTimeout(3000);
-                    conn.setDoInput(true);
-                    conn.connect();
-                    try (InputStream is = conn.getInputStream()) {
-                        loaded = decodeStreamBytesSafe(is, 6 * 1024 * 1024);
-                    }
-                    conn.disconnect();
-                } else if (coverUrl.startsWith("data:image/")) {
-                    int commaIdx = coverUrl.indexOf(',');
-                    if (commaIdx > 0 && coverUrl.length() < 4_000_000) {
-                        byte[] decoded = Base64.decode(coverUrl.substring(commaIdx + 1), Base64.DEFAULT);
-                        loaded = decodeSampledBitmapFromBytes(decoded, 512);
+        try {
+            if (cleanUrl.startsWith("content://")) {
+                try (InputStream is = getContentResolver().openInputStream(Uri.parse(cleanUrl))) {
+                    loaded = decodeStreamBytesSafe(is, 8 * 1024 * 1024);
+                }
+            } else if (cleanUrl.startsWith("https://localhost/_capacitor_file_/")
+                    || cleanUrl.startsWith("http://localhost/_capacitor_file_/")) {
+                int marker = cleanUrl.indexOf("/_capacitor_file_/");
+                String localPath = Uri.decode(cleanUrl.substring(marker + "/_capacitor_file_".length()));
+                File f = new File(localPath);
+                if (f.exists() && f.isFile()) {
+                    try (InputStream is = new FileInputStream(f)) {
+                        loaded = decodeStreamBytesSafe(is, 8 * 1024 * 1024);
                     }
                 }
-            } catch (Throwable ignored) {}
-        }
-        if (loaded == null) {
-            try {
-                loaded = BitmapFactory.decodeResource(getResources(), getApplicationInfo().icon);
-            } catch (Throwable ignored) {}
-        }
+            } else if (cleanUrl.startsWith("file://")) {
+                String localPath = Uri.decode(cleanUrl.substring("file://".length()));
+                File f = new File(localPath);
+                if (f.exists() && f.isFile()) {
+                    try (InputStream is = new FileInputStream(f)) {
+                        loaded = decodeStreamBytesSafe(is, 8 * 1024 * 1024);
+                    }
+                }
+            } else if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
+                String currentUrl = cleanUrl;
+                for (int hops = 0; hops < 3 && loaded == null; hops++) {
+                    HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setConnectTimeout(4000);
+                    conn.setReadTimeout(5000);
+                    conn.setDoInput(true);
+                    conn.setRequestProperty("User-Agent", "AuraSubPlayer/1.2 Android");
+                    conn.connect();
+                    int code = conn.getResponseCode();
+                    if (code >= 300 && code < 400) {
+                        String nextLoc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (nextLoc == null || nextLoc.isEmpty()) break;
+                        currentUrl = new URL(new URL(currentUrl), nextLoc).toString();
+                        continue;
+                    }
+                    if (code == 200) {
+                        try (InputStream is = conn.getInputStream()) {
+                            loaded = decodeStreamBytesSafe(is, 8 * 1024 * 1024);
+                        }
+                    }
+                    conn.disconnect();
+                    break;
+                }
+            } else if (cleanUrl.startsWith("data:image/")) {
+                int commaIdx = cleanUrl.indexOf(',');
+                if (commaIdx > 0 && cleanUrl.length() < 8_000_000) {
+                    byte[] decoded = Base64.decode(cleanUrl.substring(commaIdx + 1), Base64.DEFAULT);
+                    loaded = decodeSampledBitmapFromBytes(decoded, 512);
+                }
+            } else if (cleanUrl.startsWith("/")) {
+                File f = new File(cleanUrl);
+                if (f.exists() && f.isFile()) {
+                    try (InputStream is = new FileInputStream(f)) {
+                        loaded = decodeStreamBytesSafe(is, 8 * 1024 * 1024);
+                    }
+                } else {
+                    String assetPath = "public" + cleanUrl;
+                    try (InputStream is = getAssets().open(assetPath)) {
+                        loaded = decodeStreamBytesSafe(is, 6 * 1024 * 1024);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
         if (loaded != null && (loaded.getWidth() > 512 || loaded.getHeight() > 512)) {
             try {
-                Bitmap scaled = Bitmap.createScaledBitmap(loaded, 512, 512, true);
+                float scale = Math.min(512f / loaded.getWidth(), 512f / loaded.getHeight());
+                int w = Math.max(1, Math.round(loaded.getWidth() * scale));
+                int h = Math.max(1, Math.round(loaded.getHeight() * scale));
+                Bitmap scaled = Bitmap.createScaledBitmap(loaded, w, h, true);
                 if (scaled != loaded) {
                     loaded.recycle();
                 }
                 loaded = scaled;
             } catch (Throwable ignored) {}
         }
-        if (loaded != null && coverUrl != null) {
-            cachedCoverUrl = coverUrl;
+
+        // Cache ONLY real decoded cover bitmaps (never poison cache with fallback app icon!)
+        if (loaded != null && !loaded.isRecycled()) {
+            coverBitmapCache.put(cleanUrl, loaded);
+            cachedCoverUrl = cleanUrl;
             cachedCoverBitmap = loaded;
         }
         return loaded;
@@ -1988,6 +2067,34 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {}
     }
 
+    private void publishMediaSessionMetadata(
+            String safeTitle,
+            String safeArtist,
+            String safeSpec,
+            long durationMs,
+            String safeCoverUrl,
+            Bitmap artwork
+    ) {
+        if (mediaSession == null) return;
+        try {
+            String mediaId = safeTitle + "|" + safeArtist + "|" + safeCoverUrl + "|" + Math.max(0L, durationMs);
+            MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, mediaId)
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM, safeSpec)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0L, durationMs));
+            if (artwork != null && !artwork.isRecycled()) {
+                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork);
+                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, artwork);
+                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artwork);
+            }
+            mediaSession.setMetadata(metaBuilder.build());
+            mediaSession.setActive(true);
+            sharedSessionToken = mediaSession.getSessionToken();
+        } catch (Exception ignored) {}
+    }
+
     private void postMediaStyleNotification(
             String title,
             String artist,
@@ -2000,6 +2107,13 @@ public class MainActivity extends BridgeActivity {
         final String safeTitle = (title != null && !title.isEmpty()) ? title : "AURA Hi RES Müzik Çalar";
         final String safeArtist = (artist != null && !artist.isEmpty()) ? artist : "Hi-Res Audio";
         final String safeSpec = (audioSpec != null && !audioSpec.isEmpty()) ? audioSpec : "24-Bit Lossless";
+        final String safeCoverUrl = sanitizeNotificationCoverUrl(coverUrl);
+        final long gen = notifGeneration.incrementAndGet();
+
+        final boolean trackOrCoverChanged =
+                !safeTitle.equals(sharedTitle)
+                || !safeArtist.equals(sharedArtist)
+                || !safeCoverUrl.equals(sharedCoverUrl);
 
         sharedTitle = safeTitle;
         sharedArtist = safeArtist;
@@ -2008,67 +2122,61 @@ public class MainActivity extends BridgeActivity {
 
         updatePlaybackWakeLock(isPlaying);
 
-        Bitmap immediateArt = (coverUrl != null && !coverUrl.isEmpty() && coverUrl.equals(cachedCoverUrl))
-                ? cachedCoverBitmap : null;
-        if (immediateArt != null) {
+        Bitmap immediateArt = null;
+        if (!safeCoverUrl.isEmpty()) {
+            immediateArt = coverBitmapCache.get(safeCoverUrl);
+            if ((immediateArt == null || immediateArt.isRecycled()) && isImmediateLocalCoverSource(safeCoverUrl)) {
+                immediateArt = resolveArtworkBitmapReal(safeCoverUrl);
+            }
+        }
+
+        if (immediateArt != null && !immediateArt.isRecycled()) {
             sharedArtwork = immediateArt;
+            sharedCoverUrl = safeCoverUrl;
+        } else if (trackOrCoverChanged || safeCoverUrl.isEmpty()) {
+            // Never carry over the previous track's artwork onto a new song
+            sharedArtwork = null;
+            sharedCoverUrl = safeCoverUrl;
         }
 
-        if (mediaSession != null) {
+        final Bitmap syncArt = sharedArtwork;
+        final boolean needAsyncArt = !safeCoverUrl.isEmpty() && (syncArt == null || syncArt.isRecycled());
+
+        runOnUiThread(() -> {
+            if (gen != notifGeneration.get()) return;
+            publishMediaSessionMetadata(safeTitle, safeArtist, safeSpec, durationMs, safeCoverUrl, syncArt);
+            updateMediaSessionState(positionMs, durationMs, isPlaying);
+            updateForegroundPlaybackService(isPlaying, safeTitle, safeArtist, safeSpec);
+            if (!isNotificationGranted() || needAsyncArt) return;
             try {
-                MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
-                        .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
-                        .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
-                        .putString(MediaMetadata.METADATA_KEY_ALBUM, safeSpec)
-                        .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0L, durationMs));
-                if (sharedArtwork != null) {
-                    metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, sharedArtwork);
-                }
-                mediaSession.setMetadata(metaBuilder.build());
-                mediaSession.setActive(true);
-                sharedSessionToken = mediaSession.getSessionToken();
-                updateMediaSessionState(positionMs, durationMs, isPlaying);
+                Notification notif = buildPlaybackNotification(
+                        MainActivity.this, safeTitle, safeArtist, safeSpec, isPlaying, syncArt, sharedSessionToken
+                );
+                NotificationManagerCompat.from(MainActivity.this).notify(NOTIFICATION_ID, notif);
             } catch (Exception ignored) {}
-        }
-
-        updateForegroundPlaybackService(isPlaying, safeTitle, safeArtist, safeSpec);
-        if (!isNotificationGranted()) return;
-
-        // Post immediate full MediaStyle notification if cover already cached or unavailable, then refresh artwork async if needed
-        final boolean needAsyncArt = coverUrl != null && !coverUrl.isEmpty()
-                && !coverUrl.startsWith("data:image/svg")
-                && !coverUrl.equals(cachedCoverUrl);
+        });
 
         if (!needAsyncArt) {
-            runOnUiThread(() -> {
-                try {
-                    Notification notif = buildPlaybackNotification(
-                            MainActivity.this, safeTitle, safeArtist, safeSpec, isPlaying, sharedArtwork, sharedSessionToken
-                    );
-                    NotificationManagerCompat.from(MainActivity.this).notify(NOTIFICATION_ID, notif);
-                } catch (Exception ignored) {}
-            });
             return;
         }
 
         new Thread(() -> {
-            Bitmap artwork = resolveArtworkBitmap(coverUrl);
-            if (artwork != null) {
+            Bitmap artwork = resolveArtworkBitmapReal(safeCoverUrl);
+            if (gen != notifGeneration.get()) return;
+            if (artwork != null && !artwork.isRecycled()) {
                 sharedArtwork = artwork;
+                sharedCoverUrl = safeCoverUrl;
             }
+            final Bitmap finalArt = (artwork != null && !artwork.isRecycled()) ? artwork : null;
             runOnUiThread(() -> {
+                if (gen != notifGeneration.get()) return;
                 try {
-                    if (mediaSession != null && artwork != null) {
-                        MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
-                                .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
-                                .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
-                                .putString(MediaMetadata.METADATA_KEY_ALBUM, safeSpec)
-                                .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0L, durationMs))
-                                .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork);
-                        mediaSession.setMetadata(metaBuilder.build());
-                    }
+                    publishMediaSessionMetadata(safeTitle, safeArtist, safeSpec, durationMs, safeCoverUrl, finalArt);
+                    updateMediaSessionState(positionMs, durationMs, sharedIsPlaying);
+                    updateForegroundPlaybackService(sharedIsPlaying, safeTitle, safeArtist, safeSpec);
+                    if (!isNotificationGranted()) return;
                     Notification notif = buildPlaybackNotification(
-                            MainActivity.this, safeTitle, safeArtist, safeSpec, sharedIsPlaying, artwork, sharedSessionToken
+                            MainActivity.this, safeTitle, safeArtist, safeSpec, sharedIsPlaying, finalArt, sharedSessionToken
                     );
                     NotificationManagerCompat.from(MainActivity.this).notify(NOTIFICATION_ID, notif);
                 } catch (Exception ignored) {}
@@ -5498,12 +5606,16 @@ public class MainActivity extends BridgeActivity {
             MediaMetadataRetriever mmr = new MediaMetadataRetriever();
             Bitmap bmp = null;
             try {
-                try {
-                    mmr.setDataSource(filePath);
-                } catch (Exception pathEx) {
-                    String resolvedUri = resolveContentUriForPath(filePath);
-                    if (resolvedUri.isEmpty()) return "";
-                    mmr.setDataSource(MainActivity.this, Uri.parse(resolvedUri));
+                if (filePath.startsWith("content://")) {
+                    mmr.setDataSource(MainActivity.this, Uri.parse(filePath));
+                } else {
+                    try {
+                        mmr.setDataSource(filePath);
+                    } catch (Exception pathEx) {
+                        String resolvedUri = resolveContentUriForPath(filePath);
+                        if (resolvedUri.isEmpty()) return "";
+                        mmr.setDataSource(MainActivity.this, Uri.parse(resolvedUri));
+                    }
                 }
                 byte[] art = mmr.getEmbeddedPicture();
                 if (art == null || art.length == 0) return "";
