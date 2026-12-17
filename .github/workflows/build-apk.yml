@@ -84,7 +84,7 @@ jobs:
       - name: Install dependencies & build web bundle
         run: |
           npm install --legacy-peer-deps
-          npm run build
+          CAPACITOR_BUILD=true npm run build
 
       - name: Initialize Capacitor Android project
         env:

@@ -5,9 +5,10 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
-  const isElectronBuild = process.env.ELECTRON_BUILD === 'true';
-  const electronPwaStubPlugin = {
-    name: 'electron-pwa-stub',
+  const isNativeContainerBuild =
+    process.env.ELECTRON_BUILD === 'true' || process.env.CAPACITOR_BUILD === 'true';
+  const nativePwaStubPlugin = {
+    name: 'native-pwa-stub',
     resolveId(id: string) {
       if (id === 'virtual:pwa-register') return '\0virtual:pwa-register';
     },
@@ -20,8 +21,8 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      isElectronBuild
-        ? electronPwaStubPlugin
+      isNativeContainerBuild
+        ? nativePwaStubPlugin
         : VitePWA({
           registerType: 'autoUpdate',
         devOptions: {

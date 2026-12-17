@@ -445,16 +445,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
       <div className="bg-[#111113] border border-[#f2efeb]/20 rounded-2xl max-w-4xl w-full h-[90vh] max-h-[880px] shadow-2xl relative flex flex-col overflow-hidden text-[#f2efeb]">
         {/* Modal Top Bar */}
-        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-[#f2efeb]/15 bg-[#17171a]">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-400/10 border border-amber-400/30 flex items-center justify-center text-amber-400">
+        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-6 py-3.5 border-b border-[#f2efeb]/15 bg-[#17171a]">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-400/10 border border-amber-400/30 flex items-center justify-center text-amber-400 shrink-0">
               <Settings className="w-5 h-5 text-amber-400" />
             </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-[#f2efeb] flex items-center gap-2">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-[#f2efeb] truncate">
                 {t.settingsTitle}
               </h2>
-              <p className="text-[11px] text-[#f2efeb]/60">
+              <p className="text-[11px] text-[#f2efeb]/60 truncate">
                 {t.settingsSubtitle}
               </p>
             </div>
