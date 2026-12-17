@@ -158,6 +158,7 @@ export interface TranslationDict {
   tabSleepTimer: string;
   tabAppearance: string;
   tabShare: string;
+  tabAbout: string;
 
   // Language & Appearance & Design Studio
   languageSectionTitle: string;
@@ -696,4 +697,46 @@ export interface TranslationDict {
   mobileBwCliTitle: string;
   mobileCopyCmds: string;
   mobileCmdsCopied: string;
+
+  // Google Drive Integration
+  googleDriveBtn: string;
+  googleDriveTitle: string;
+  googleDriveSubtitle: string;
+  googleSignInBtn: string;
+  googleSignOutBtn: string;
+  driveMyDrive: string;
+  driveSearchPlaceholder: string;
+  driveImportSelected: string;
+  driveImportAllFolder: string;
+  drivePlayTrack: string;
+  driveLoadingFiles: string;
+  driveEmptyFolder: string;
+  driveAuthRequired: string;
+  driveTokenExpired: string;
+  driveReadOnlyNotice: string;
+  driveImportedCountMsg: string;
+  driveLoadError: string;
+
+  // About Section
+  aboutAppSummary: string;
+  aboutCapabilitiesTitle: string;
+  aboutCapDspTitle: string;
+  aboutCapDspDesc: string;
+  aboutCapSubTitle: string;
+  aboutCapSubDesc: string;
+  aboutCapOutputTitle: string;
+  aboutCapOutputDesc: string;
+  aboutCapFormatsTitle: string;
+  aboutCapFormatsDesc: string;
+  aboutInfoTitle: string;
+  aboutVersionLabel: string;
+  aboutDeveloperLabel: string;
+  aboutPackageIdLabel: string;
+  aboutPlatformsLabel: string;
+  aboutContactLabel: string;
+  aboutLanguagesLabel: string;
+  aboutPrivacyBtn: string;
+  aboutCopyInfoBtn: string;
+  aboutCopiedMsg: string;
+  aboutCopyrightNote: string;
 }

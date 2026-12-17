@@ -232,7 +232,7 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
                   </span>
 
                   {/* Remove Button (for user files) */}
-                  {track.sourceType === 'file' && (
+                  {track.sourceType !== 'demo' && (
                     <button
                       onClick={(e) => {
                         e.stopPropagation();

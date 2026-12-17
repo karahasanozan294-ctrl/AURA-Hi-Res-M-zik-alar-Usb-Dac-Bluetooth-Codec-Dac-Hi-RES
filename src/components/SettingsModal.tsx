@@ -40,6 +40,8 @@ import {
   Search,
   AlertTriangle,
   Bluetooth,
+  Info,
+  Shield,
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES } from '../i18n/translations';
@@ -87,7 +89,8 @@ export type SettingsTabId =
   | 'transitions'
   | 'sleeptimer'
   | 'theme_rgb'
-  | 'share';
+  | 'share'
+  | 'about';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -258,6 +261,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedShare, setCopiedShare] = useState(false);
+  const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
   const [audioRouting, setAudioRouting] = useState<'speaker' | 'headphones' | 'bluetooth' | 'usbdac'>('bluetooth');
 
   const publicSharedUrl = 'https://ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app';
@@ -281,6 +285,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       await navigator.clipboard.writeText(publicSharedUrl);
       setCopiedShare(true);
       setTimeout(() => setCopiedShare(false), 2500);
+    } catch {}
+  };
+
+  const handleCopyDiagnostics = async () => {
+    const activeDriver = dacConfig.outputDriver || 'audiotrack';
+    const activeRate = hardwareInfo?.nativeSampleRateHz || audioDiagnostics?.sampleRate || hardwareSampleRate;
+    const summary = [
+      `${t.brandShort} ${t.brandSuffix} v1.2.0`,
+      `Package ID: app.aurasub.hiresplayer`,
+      `Developer: Ozan Karahasan (karahasanozan294@gmail.com)`,
+      `Audio: ${activeDriver} · ${activeRate} Hz · ${dacConfig.bitDepth}-Bit · ${bluetoothConfig.codec}`,
+      `UI: ${designSkin} · ${colorMode} · ${language.toUpperCase()}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopiedDiagnostics(true);
+      setTimeout(() => setCopiedDiagnostics(false), 2400);
     } catch {}
   };
 
@@ -482,6 +503,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             <button
+              type="button"
+              onClick={() => setActiveTab('about')}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                activeTab === 'about'
+                  ? 'bg-amber-400 text-neutral-950 border-amber-400 font-bold'
+                  : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border-neutral-700'
+              }`}
+              title={t.tabAbout}
+              aria-label={t.tabAbout}
+            >
+              <Info className={`w-3.5 h-3.5 ${activeTab === 'about' ? 'text-neutral-950' : 'text-amber-400'}`} />
+              <span className="hidden md:inline">{t.tabAbout}</span>
+            </button>
+
+            <button
               onClick={onToggleFullscreen}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 transition-colors cursor-pointer"
               title={isFullscreen ? t.exitFullscreen : t.fullscreen}
@@ -629,6 +665,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <Share2 className="w-3.5 h-3.5 text-amber-400" />
             <span>{t.tabShare}</span>
+          </button>
+
+          {/* TAB: ABOUT */}
+          <button
+            onClick={() => setActiveTab('about')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'about'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
+            }`}
+          >
+            <Info className="w-3.5 h-3.5" />
+            <span>{t.tabAbout}</span>
           </button>
         </div>
 
@@ -3105,6 +3154,171 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 8. ABOUT (HAKKINDA)                                       */}
+          {/* ========================================================= */}
+          {activeTab === 'about' && (
+            <div className="flex flex-col gap-6 animate-in fade-in duration-150">
+              {/* Brand Hero */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5 pb-6 border-b border-[#f2efeb]/10">
+                <img
+                  src="/pwa-192x192.png"
+                  alt={`${t.brandShort} ${t.brandSuffix}`}
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-[#f2efeb]/15 shadow-lg shrink-0"
+                  referrerPolicy="no-referrer"
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="text-[11px] font-mono uppercase tracking-[0.16em] text-amber-400 tabular-nums">
+                    v1.2.0 · app.aurasub.hiresplayer
+                  </div>
+                  <h3 className="text-lg sm:text-xl font-bold text-[#f2efeb] tracking-tight mt-1">
+                    {t.brandShort} {t.brandSuffix}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[#f2efeb]/70 leading-relaxed mt-1.5 max-w-2xl">
+                    {t.aboutAppSummary}
+                  </p>
+                </div>
+              </div>
+
+              {/* Core Audio & Media Architecture (Zero-pill clean spec grid) */}
+              <div className="flex flex-col gap-3">
+                <h4 className="text-[11px] font-mono uppercase tracking-[0.16em] text-neutral-400">
+                  {t.aboutCapabilitiesTitle}
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-5 pt-1">
+                  <div className="flex flex-col gap-1 pb-4 border-b border-[#f2efeb]/10">
+                    <span className="text-sm font-semibold text-[#f2efeb]">
+                      {t.aboutCapDspTitle}
+                    </span>
+                    <span className="text-xs text-neutral-400 leading-relaxed tabular-nums">
+                      {t.aboutCapDspDesc}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1 pb-4 border-b border-[#f2efeb]/10">
+                    <span className="text-sm font-semibold text-[#f2efeb]">
+                      {t.aboutCapSubTitle}
+                    </span>
+                    <span className="text-xs text-neutral-400 leading-relaxed tabular-nums">
+                      {t.aboutCapSubDesc}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1 pb-4 border-b border-[#f2efeb]/10">
+                    <span className="text-sm font-semibold text-[#f2efeb]">
+                      {t.aboutCapOutputTitle}
+                    </span>
+                    <span className="text-xs text-neutral-400 leading-relaxed tabular-nums">
+                      {t.aboutCapOutputDesc}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1 pb-4 border-b border-[#f2efeb]/10">
+                    <span className="text-sm font-semibold text-[#f2efeb]">
+                      {t.aboutCapFormatsTitle}
+                    </span>
+                    <span className="text-xs text-neutral-400 leading-relaxed tabular-nums">
+                      {t.aboutCapFormatsDesc}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Application & Developer Metadata */}
+              <div className="flex flex-col gap-2">
+                <h4 className="text-[11px] font-mono uppercase tracking-[0.16em] text-neutral-400 mb-1">
+                  {t.aboutInfoTitle}
+                </h4>
+                <div className="divide-y divide-[#f2efeb]/10 border-t border-b border-[#f2efeb]/10 text-xs sm:text-sm">
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-neutral-400">{t.aboutVersionLabel}</span>
+                    <span className="font-mono font-semibold text-[#f2efeb] tabular-nums">
+                      1.2.0
+                    </span>
+                  </div>
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-neutral-400">{t.aboutDeveloperLabel}</span>
+                    <span className="font-semibold text-[#f2efeb]">Ozan Karahasan</span>
+                  </div>
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-neutral-400">{t.aboutPackageIdLabel}</span>
+                    <span className="font-mono text-[#f2efeb] select-all">
+                      app.aurasub.hiresplayer
+                    </span>
+                  </div>
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-neutral-400">{t.aboutPlatformsLabel}</span>
+                    <span className="text-[#f2efeb] text-right">
+                      Web PWA · Android APK · Windows PC (.exe)
+                    </span>
+                  </div>
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-neutral-400">{t.aboutLanguagesLabel}</span>
+                    <span className="font-mono font-semibold text-[#f2efeb] tabular-nums">
+                      {SUPPORTED_LANGUAGES.length}
+                    </span>
+                  </div>
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-neutral-400">{t.aboutContactLabel}</span>
+                    <a
+                      href="mailto:karahasanozan294@gmail.com"
+                      className="font-mono text-amber-400 hover:underline break-all text-right"
+                    >
+                      karahasanozan294@gmail.com
+                    </a>
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Bar */}
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <a
+                  href="/privacy.html"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-100 border border-neutral-700 text-xs font-semibold flex items-center gap-2 transition-colors"
+                >
+                  <Shield className="w-4 h-4 text-amber-400" />
+                  <span>{t.aboutPrivacyBtn}</span>
+                  <ExternalLink className="w-3.5 h-3.5 opacity-60" />
+                </a>
+
+                <button
+                  type="button"
+                  onClick={handleCopyDiagnostics}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-100 border border-neutral-700 text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  {copiedDiagnostics ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-400" />
+                      <span>{t.aboutCopiedMsg}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 text-amber-400" />
+                      <span>{t.aboutCopyInfoBtn}</span>
+                    </>
+                  )}
+                </button>
+
+                {onOpenMobileTest && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenMobileTest();
+                    }}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>{t.openApkPlayBtn}</span>
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[11px] text-neutral-500 pt-2 border-t border-[#f2efeb]/10">
+                {t.aboutCopyrightNote}
+              </p>
             </div>
           )}
         </div>

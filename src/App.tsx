@@ -7,6 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import { createTrackFromFile, DEFAULT_DEMO_TRACKS } from './audio/defaultTracks';
 import { AnalogVuMeters } from './components/AnalogVuMeters';
+import { GoogleDriveModal } from './components/GoogleDriveModal';
 import { Header } from './components/Header';
 import { LyricsModal } from './components/LyricsModal';
 import { MiniPlayerBar } from './components/MiniPlayerBar';
@@ -138,6 +139,9 @@ export default function App() {
     return [];
   });
   const [isLyricsOpen, setIsLyricsOpen] = useState(false);
+  const [isDriveModalOpen, setIsDriveModalOpen] = useState(false);
+  const [driveAuthReason, setDriveAuthReason] = useState<'missing' | 'expired' | null>(null);
+  const pendingDrivePlayTrackRef = React.useRef<AudioTrack | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('subwoofer');
   const [savedCount, setSavedCount] = useState(0);
@@ -277,7 +281,7 @@ export default function App() {
         const byKey = new Map<string, AudioTrack>();
 
         // Preserve any tracks the user added while IndexedDB was initializing
-        const currentUserTracks = tracksRef.current.filter((t) => t.sourceType === 'file');
+        const currentUserTracks = tracksRef.current.filter((t) => t.sourceType !== 'demo');
         for (const t of currentUserTracks) {
           byKey.set(keyFor(t), t);
         }
@@ -352,10 +356,31 @@ export default function App() {
       }
     });
 
+    // 3b. Google Drive auth prompt + async embedded cover/lyrics enrichment
+    audioEngine.setDriveHandlers({
+      onDriveAuthRequired: (track, reason) => {
+        pendingDrivePlayTrackRef.current = track;
+        setDriveAuthReason(reason);
+        setIsDriveModalOpen(true);
+      },
+      onTrackMetadataEnriched: (trackId, patch) => {
+        setTracks((prev) =>
+          prev.map((item) => (item.id === trackId ? { ...item, ...patch } : item))
+        );
+        setCurrentTrack((prev) =>
+          prev && prev.id === trackId ? { ...prev, ...patch } : prev
+        );
+        const found = tracksRef.current.find((item) => item.id === trackId);
+        if (found && found.sourceType !== 'demo') {
+          void MusicDatabase.saveTracks([{ ...found, ...patch }]);
+        }
+      },
+    });
+
     // Flush library metadata snapshot if app moves to background
     const handleBackgroundFlush = () => {
       if (document.hidden) {
-        const fileTracks = tracksRef.current.filter((t) => t.sourceType === 'file');
+        const fileTracks = tracksRef.current.filter((t) => t.sourceType !== 'demo');
         if (fileTracks.length > 0) {
           MusicDatabase.saveTracks(fileTracks);
         }
@@ -881,9 +906,44 @@ export default function App() {
       }
 
       setTracks(nextList);
-      setSavedCount(nextList.filter((t) => t.sourceType === 'file').length);
+      setSavedCount(nextList.filter((t) => t.sourceType !== 'demo').length);
       await MusicDatabase.saveTracks(newTracks);
       handleSelectTrack(newTracks[0]);
+    }
+  };
+
+  const handleDriveTracksImported = async (
+    importedTracks: AudioTrack[],
+    playFirst = false
+  ) => {
+    if (importedTracks.length === 0) return;
+    userModifiedLibraryRef.current = true;
+    const keyFor = (t: AudioTrack) =>
+      (t.nativePath || t.driveFileId || t.id).toLowerCase();
+    const currentTracks = tracksRef.current;
+    const byKey = new Map<string, AudioTrack>();
+    const nextList: AudioTrack[] = [];
+
+    for (const nt of importedTracks) {
+      const k = keyFor(nt);
+      if (!byKey.has(k)) {
+        byKey.set(k, nt);
+        nextList.push(nt);
+      }
+    }
+    for (const existing of currentTracks) {
+      const k = keyFor(existing);
+      if (!byKey.has(k)) {
+        byKey.set(k, existing);
+        nextList.push(existing);
+      }
+    }
+
+    setTracks(nextList);
+    setSavedCount(nextList.filter((t) => t.sourceType !== 'demo').length);
+    await MusicDatabase.saveTracks(importedTracks);
+    if (playFirst && importedTracks[0]) {
+      await handleSelectTrack(importedTracks[0]);
     }
   };
 
@@ -948,7 +1008,7 @@ export default function App() {
     }
 
     setTracks(nextList);
-    const fileTracks = nextList.filter((t) => t.sourceType === 'file');
+    const fileTracks = nextList.filter((t) => t.sourceType !== 'demo');
     setSavedCount(fileTracks.length);
 
     if (options?.replaceExisting) {
@@ -975,7 +1035,7 @@ export default function App() {
     await MusicDatabase.removeTrack(trackId);
     const remaining = tracksRef.current.filter((t) => t.id !== trackId);
     setTracks(remaining);
-    setSavedCount(remaining.filter((t) => t.sourceType === 'file').length);
+    setSavedCount(remaining.filter((t) => t.sourceType !== 'demo').length);
     if (currentTrack?.id === trackId && remaining.length > 0) {
       handleSelectTrack(remaining[0]);
     }
@@ -1028,7 +1088,7 @@ export default function App() {
       audioEngine.updateCurrentTrackMetadata(trackId, { coverUrl });
     }
     const target = updated.find((t) => t.id === trackId);
-    if (target && target.sourceType === 'file') {
+    if (target && target.sourceType !== 'demo') {
       await MusicDatabase.saveTracks([target]);
     }
   };
@@ -1216,6 +1276,10 @@ export default function App() {
               setScannerInitialMode('folderPicker');
               setIsScannerOpen(true);
             }}
+            onOpenGoogleDrive={() => {
+              setDriveAuthReason(null);
+              setIsDriveModalOpen(true);
+            }}
             selectedFolders={selectedMusicFolders}
             onShufflePlayAll={handleShufflePlaySubset}
           />
@@ -1351,6 +1415,26 @@ export default function App() {
               setCurrentTrack(found);
               audioEngine.updateCurrentTrackMetadata(found.id, found);
             }
+          }
+        }}
+      />
+
+      {/* Google Drive Cloud Audio Browser & Streaming Modal */}
+      <GoogleDriveModal
+        isOpen={isDriveModalOpen}
+        onClose={() => {
+          setIsDriveModalOpen(false);
+          setDriveAuthReason(null);
+        }}
+        authPromptReason={driveAuthReason}
+        onImportTracks={handleDriveTracksImported}
+        onAuthRestored={() => {
+          const pending = pendingDrivePlayTrackRef.current;
+          pendingDrivePlayTrackRef.current = null;
+          setDriveAuthReason(null);
+          if (pending) {
+            setIsDriveModalOpen(false);
+            void handleSelectTrack(pending);
           }
         }}
       />

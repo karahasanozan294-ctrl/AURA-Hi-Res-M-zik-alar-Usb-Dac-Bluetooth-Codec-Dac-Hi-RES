@@ -194,7 +194,7 @@ export async function batchEnrichTracksMetadata(
         if (onProgress) {
           onProgress(i + 1, enrichedTracks.length, track.title, true);
         }
-        if (track.sourceType === 'file') {
+        if (track.sourceType !== 'demo') {
           await MusicDatabase.saveTracks([track]);
         }
         continue;
@@ -239,7 +239,7 @@ export async function batchEnrichTracksMetadata(
           }
 
           // Persist enriched track to IndexedDB
-          if (track.sourceType === 'file') {
+          if (track.sourceType !== 'demo') {
             await MusicDatabase.saveTracks([track]);
           }
         }

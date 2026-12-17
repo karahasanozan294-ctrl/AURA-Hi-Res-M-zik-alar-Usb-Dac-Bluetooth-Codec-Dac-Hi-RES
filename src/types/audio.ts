@@ -44,11 +44,15 @@ export interface AudioTrack {
   sampleRate: number; // e.g. 48000, 96000, 192000
   bitDepth: BitDepth;
   bitrateKbps: number;
-  sourceType: 'demo' | 'file';
+  sourceType: 'demo' | 'file' | 'gdrive';
   file?: File;
   objectUrl?: string;
   nativePath?: string; // Absolute device storage path for native Android AudioTrack Direct Bypass
   contentUri?: string; // Android MediaStore content:// URI for reliable Scoped Storage access
+  driveFileId?: string; // Google Drive file ID for authenticated streaming
+  driveMimeType?: string; // Original MIME type reported by Google Drive
+  driveSizeBytes?: number; // Byte size in Google Drive
+  driveFolderName?: string; // Parent folder name in Google Drive for library grouping
   buffer?: AudioBuffer;
   coverColor?: string;
   coverUrl?: string; // Album cover image (base64 data URL, blob URL, or embedded ID3 art)

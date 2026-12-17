@@ -321,7 +321,7 @@ export async function matchLyricFilesToLibrary(
         // Persist separate lyric file for this track
         await MusicDatabase.saveTrackLyric(matchedTrack.id, lrcText, lrcFile.name);
 
-        if (matchedTrack.sourceType === 'file') {
+        if (matchedTrack.sourceType !== 'demo') {
           await MusicDatabase.saveTracks([matchedTrack]);
         }
       }

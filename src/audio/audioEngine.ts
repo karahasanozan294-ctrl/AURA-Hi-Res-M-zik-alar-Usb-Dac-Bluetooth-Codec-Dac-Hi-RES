@@ -19,6 +19,8 @@ import {
 } from './audioSynthesizer';
 import { convertNativeFilePathToUrl, NativeBridge, NativePlaybackState } from '../utils/nativeBridge';
 import { isUsableCoverUrl } from '../utils/metadataFetcher';
+import { extractMetadataFromFile, parseLrcLyrics } from '../utils/lyricsParser';
+import { DriveAuthError, fetchDriveFileBlob, getDriveAccessTokenSync } from '../utils/googleDrive';
 
 function getCoverSignature(url: string): string {
   if (!url) return 'none';
@@ -257,6 +259,13 @@ class AudioEngine {
   private cachedNativeTelemetry: ReturnType<typeof NativeBridge.getNativeMeterTelemetry> = null;
   private cachedNativeTelemetryMs = 0;
   public configVersion = 0;
+
+  // Google Drive streaming cache & cancellation guard
+  private driveObjectUrlCache = new Map<string, string>();
+  private driveInflightFetches = new Map<string, Promise<string>>();
+  private currentSetTrackSeq = 0;
+  private onDriveAuthRequiredCb?: (track: AudioTrack, reason: 'missing' | 'expired') => void;
+  private onTrackMetadataEnrichedCb?: (trackId: string, patch: Partial<AudioTrack>) => void;
 
   // Pre-allocated scratch buffers for 60fps analyzers (zero per-frame GC allocation)
   private subExcursionBuf: Uint8Array<ArrayBuffer> | null = null;
@@ -847,6 +856,111 @@ class AudioEngine {
     this.attachMediaSessionHandlers();
   }
 
+  public setDriveHandlers(handlers: {
+    onDriveAuthRequired?: (track: AudioTrack, reason: 'missing' | 'expired') => void;
+    onTrackMetadataEnriched?: (trackId: string, patch: Partial<AudioTrack>) => void;
+  }) {
+    this.onDriveAuthRequiredCb = handlers.onDriveAuthRequired;
+    this.onTrackMetadataEnrichedCb = handlers.onTrackMetadataEnriched;
+  }
+
+  private async resolveDriveTrackUrl(
+    track: AudioTrack,
+    silentPreload = false
+  ): Promise<string> {
+    if (track.sourceType !== 'gdrive' || !track.driveFileId) {
+      return track.objectUrl || '';
+    }
+
+    const cached = track.objectUrl || this.driveObjectUrlCache.get(track.driveFileId);
+    if (cached) {
+      track.objectUrl = cached;
+      return cached;
+    }
+
+    if (!getDriveAccessTokenSync()) {
+      if (!silentPreload) {
+        this.onDriveAuthRequiredCb?.(track, 'missing');
+      }
+      return '';
+    }
+
+    const fileId = track.driveFileId;
+    const inflight = this.driveInflightFetches.get(fileId);
+    if (inflight) {
+      try {
+        const url = await inflight;
+        if (url) track.objectUrl = url;
+        return url;
+      } catch (err) {
+        if (!silentPreload && err instanceof DriveAuthError) {
+          this.onDriveAuthRequiredCb?.(
+            track,
+            err.code === 'TOKEN_EXPIRED' ? 'expired' : 'missing'
+          );
+        }
+        return '';
+      }
+    }
+
+    const fetchPromise = (async () => {
+      const blob = await fetchDriveFileBlob(
+        fileId,
+        track.driveMimeType || 'audio/mpeg'
+      );
+      const ext = (track.format || 'mp3').toLowerCase();
+      const safeFileName = track.title
+        ? `${track.title}.${ext}`
+        : `drive-track.${ext}`;
+      const memFile = new File([blob], safeFileName, {
+        type: blob.type || track.driveMimeType || 'audio/mpeg',
+      });
+      const objectUrl = URL.createObjectURL(memFile);
+      this.driveObjectUrlCache.set(fileId, objectUrl);
+      track.file = memFile;
+      track.objectUrl = objectUrl;
+
+      // Opportunistically extract embedded cover art & embedded lyrics asynchronously
+      void extractMetadataFromFile(memFile)
+        .then((meta) => {
+          const patch: Partial<AudioTrack> = {};
+          if (meta.coverUrl) {
+            patch.coverUrl = meta.coverUrl;
+          }
+          if (meta.lyrics && !track.lyrics) {
+            patch.lyrics = meta.lyrics;
+            patch.syncedLyrics = parseLrcLyrics(meta.lyrics);
+          }
+          if (Object.keys(patch).length > 0) {
+            this.updateCurrentTrackMetadata(track.id, patch);
+            this.onTrackMetadataEnrichedCb?.(track.id, patch);
+          }
+        })
+        .catch(() => {});
+
+      return objectUrl;
+    })();
+
+    this.driveInflightFetches.set(fileId, fetchPromise);
+    try {
+      return await fetchPromise;
+    } catch (err) {
+      if (!silentPreload) {
+        if (err instanceof DriveAuthError) {
+          this.onDriveAuthRequiredCb?.(
+            track,
+            err.code === 'TOKEN_EXPIRED' ? 'expired' : 'missing'
+          );
+        } else {
+          console.warn('Google Drive track fetch failed:', err);
+        }
+      }
+      return '';
+    } finally {
+      this.driveInflightFetches.delete(fileId);
+    }
+  }
+
   private attachMediaSessionHandlers() {
     if (typeof window === 'undefined' || !('mediaSession' in navigator)) return;
 
@@ -1342,6 +1456,34 @@ class AudioEngine {
         this.nextBuffer = this.getOrCreateDemoBuffer(track.id, this.ctx);
         this.isNextTrackBuffered = true;
       }
+    } else if (track.sourceType === 'gdrive' && track.driveFileId && standbyEl) {
+      const existingUrl =
+        track.objectUrl || this.driveObjectUrlCache.get(track.driveFileId) || '';
+      if (existingUrl) {
+        track.objectUrl = existingUrl;
+        if (standbyEl.src !== existingUrl) {
+          this.applyAudioSrcSafely(standbyEl, existingUrl);
+          standbyEl.preload = 'auto';
+          standbyEl.load();
+        }
+        this.isNextTrackBuffered = true;
+      } else if (getDriveAccessTokenSync()) {
+        void this.resolveDriveTrackUrl(track, true).then((resolvedUrl) => {
+          if (
+            resolvedUrl &&
+            this.nextTrack?.id === track.id &&
+            this.standbyAudioElement
+          ) {
+            const el = this.standbyAudioElement;
+            if (el.src !== resolvedUrl) {
+              this.applyAudioSrcSafely(el, resolvedUrl);
+              el.preload = 'auto';
+              el.load();
+            }
+            this.isNextTrackBuffered = true;
+          }
+        });
+      }
     } else if (standbyEl) {
       // Native direct tracks are decoded natively in Java; skip HTMLAudio preloading so huge FLAC files aren't read twice
       if (NativeBridge.nativeSupportsDirectAudioTrack() && (track.nativePath || track.contentUri)) {
@@ -1567,14 +1709,21 @@ class AudioEngine {
       this.isBufferPlaying = false;
       this.currentBuffer = null;
       if (incomingElement) {
-        const srcUrl = incomingTrack.objectUrl || (incomingTrack.file ? URL.createObjectURL(incomingTrack.file) : '');
+        let srcUrl =
+          incomingTrack.objectUrl ||
+          (incomingTrack.file ? URL.createObjectURL(incomingTrack.file) : '');
+        if (!srcUrl && incomingTrack.sourceType === 'gdrive') {
+          srcUrl = await this.resolveDriveTrackUrl(incomingTrack, true);
+        }
         if (srcUrl && incomingElement.src !== srcUrl) {
           this.applyAudioSrcSafely(incomingElement, srcUrl);
           incomingElement.load();
         }
         incomingElement.currentTime = 0;
         try {
-          await incomingElement.play();
+          if (srcUrl) {
+            await incomingElement.play();
+          }
         } catch (e) {
           console.warn('Incoming deck play error:', e);
         }
@@ -1645,7 +1794,9 @@ class AudioEngine {
   // --- Track Selection & Playback Controls ---
 
   public async setTrack(track: AudioTrack, options?: { crossfade?: boolean }) {
+    const seq = ++this.currentSetTrackSeq;
     await this.initContext();
+    if (seq !== this.currentSetTrackSeq) return;
 
     if (this.transitionTimer) {
       clearTimeout(this.transitionTimer);
@@ -1678,6 +1829,17 @@ class AudioEngine {
       this.isBufferPlaying = true;
       this.currentBuffer = this.getOrCreateDemoBuffer(track.id, this.ctx!);
       this.duration = this.currentBuffer.duration;
+    } else if (track.sourceType === 'gdrive') {
+      this.isNativeDirectPlaying = false;
+      this.isBufferPlaying = false;
+      this.currentBuffer = null;
+      this.duration = track.duration || 0;
+      const driveUrl = await this.resolveDriveTrackUrl(track, false);
+      if (seq !== this.currentSetTrackSeq) return;
+      if (driveUrl && activeEl) {
+        this.applyAudioSrcSafely(activeEl, driveUrl);
+        activeEl.load();
+      }
     } else if (
       NativeBridge.nativeSupportsDirectAudioTrack() &&
       (track.nativePath || track.contentUri)
@@ -1730,6 +1892,25 @@ class AudioEngine {
 
   public async play() {
     await this.initContext();
+
+    if (
+      this.currentTrack?.sourceType === 'gdrive' &&
+      !this.currentTrack.objectUrl &&
+      this.currentTrack.driveFileId
+    ) {
+      const targetId = this.currentTrack.id;
+      const driveUrl = await this.resolveDriveTrackUrl(this.currentTrack, false);
+      if (!driveUrl || this.currentTrack?.id !== targetId) {
+        this.isPlaying = false;
+        this.notify();
+        return;
+      }
+      const activeEl = this.activeAudioElement;
+      if (activeEl && activeEl.src !== driveUrl) {
+        this.applyAudioSrcSafely(activeEl, driveUrl);
+        activeEl.load();
+      }
+    }
 
     if (this.isNativeDirectPlaying && (this.currentTrack?.nativePath || this.currentTrack?.contentUri)) {
       if (this.nativeLoadedTrackId === this.currentTrack.id) {

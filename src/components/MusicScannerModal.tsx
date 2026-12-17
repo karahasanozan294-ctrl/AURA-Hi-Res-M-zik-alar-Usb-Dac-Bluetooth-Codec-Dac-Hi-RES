@@ -551,7 +551,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
           track.album = meta.album;
         }
 
-        if (track.sourceType === 'file') {
+        if (track.sourceType !== 'demo') {
           await MusicDatabase.saveTracks([track]);
         }
         if (onUpdateTracks) {

@@ -18,10 +18,15 @@ interface StoredTrackRecord {
   sampleRate: number;
   bitDepth: string;
   bitrateKbps: number;
+  sourceType?: 'file' | 'gdrive';
   fileBlob?: Blob;
   fileName?: string;
   nativePath?: string;
   contentUri?: string;
+  driveFileId?: string;
+  driveMimeType?: string;
+  driveSizeBytes?: number;
+  driveFolderName?: string;
   objectUrl?: string;
   coverColor?: string;
   coverUrl?: string;
@@ -133,10 +138,20 @@ export class MusicDatabase {
     }
 
     for (const track of tracks) {
-      if (track.sourceType !== 'file') continue;
-      if (!track.nativePath && !track.contentUri && !track.file) continue;
+      if (track.sourceType === 'demo') continue;
+      if (
+        track.sourceType === 'file' &&
+        !track.nativePath &&
+        !track.contentUri &&
+        !track.file
+      ) {
+        continue;
+      }
+      if (track.sourceType === 'gdrive' && !track.driveFileId) {
+        continue;
+      }
 
-      const key = (track.nativePath || track.id).toLowerCase();
+      const key = (track.nativePath || track.driveFileId || track.id).toLowerCase();
       const prev = byKey.get(key);
       const coverCandidate = compactCoverForJson(track.coverUrl) || prev?.coverUrl;
 
@@ -150,9 +165,14 @@ export class MusicDatabase {
         sampleRate: track.sampleRate,
         bitDepth: track.bitDepth,
         bitrateKbps: track.bitrateKbps,
+        sourceType: track.sourceType === 'gdrive' ? 'gdrive' : 'file',
         fileName: track.file?.name || track.nativePath?.split(/[\\/]/).pop() || prev?.fileName,
         nativePath: track.nativePath || prev?.nativePath,
         contentUri: track.contentUri || prev?.contentUri,
+        driveFileId: track.driveFileId || prev?.driveFileId,
+        driveMimeType: track.driveMimeType || prev?.driveMimeType,
+        driveSizeBytes: track.driveSizeBytes ?? prev?.driveSizeBytes,
+        driveFolderName: track.driveFolderName || prev?.driveFolderName,
         coverColor: track.coverColor || prev?.coverColor,
         coverUrl: coverCandidate,
         lyrics: includeLyrics ? (track.lyrics || prev?.lyrics) : undefined,
@@ -184,8 +204,13 @@ export class MusicDatabase {
 
     let added = false;
     for (const track of tracks) {
-      if (track.sourceType === 'file' && (!!track.nativePath || !!track.contentUri || !!track.file)) {
-        const key = (track.nativePath || track.id).toLowerCase();
+      const isPersistableFile =
+        track.sourceType === 'file' &&
+        (!!track.nativePath || !!track.contentUri || !!track.file);
+      const isPersistableDrive =
+        track.sourceType === 'gdrive' && !!track.driveFileId;
+      if (isPersistableFile || isPersistableDrive) {
+        const key = (track.nativePath || track.driveFileId || track.id).toLowerCase();
         this.pendingBackupTracks.set(key, track);
         added = true;
       }
@@ -237,7 +262,9 @@ export class MusicDatabase {
   private static syncNativeBackup(tracks: AudioTrack[]): void {
     if (typeof window === 'undefined') return;
     const fileTracks = tracks.filter(
-      (t) => t.sourceType === 'file' && (!!t.nativePath || !!t.contentUri || !!t.file)
+      (t) =>
+        (t.sourceType === 'file' && (!!t.nativePath || !!t.contentUri || !!t.file)) ||
+        (t.sourceType === 'gdrive' && !!t.driveFileId)
     );
     if (fileTracks.length === 0) return;
 
@@ -270,7 +297,9 @@ export class MusicDatabase {
     try {
       const existingRaw = localStorage.getItem(NATIVE_BACKUP_KEY);
       const existingList: StoredTrackRecord[] = existingRaw ? JSON.parse(existingRaw) : [];
-      const nativeOnly = fileTracks.filter((t) => !!t.nativePath || !!t.contentUri);
+      const nativeOnly = fileTracks.filter(
+        (t) => !!t.nativePath || !!t.contentUri || (t.sourceType === 'gdrive' && !!t.driveFileId)
+      );
       if (nativeOnly.length === 0) return;
 
       const compact = this.serializeTrackCatalog(nativeOnly, existingList, false, 1500);
@@ -304,7 +333,11 @@ export class MusicDatabase {
   }
 
   private static async putTrackResilient(db: IDBDatabase, track: AudioTrack): Promise<void> {
-    if (track.sourceType !== 'file' || (!track.file && !track.nativePath && !track.contentUri)) {
+    if (track.sourceType === 'demo') return;
+    if (track.sourceType === 'file' && !track.file && !track.nativePath && !track.contentUri) {
+      return;
+    }
+    if (track.sourceType === 'gdrive' && !track.driveFileId) {
       return;
     }
 
@@ -324,8 +357,11 @@ export class MusicDatabase {
       ? track.coverUrl
       : existingRecord?.coverUrl;
 
-    // On Android native tracks, playback reads directly from nativePath/contentUri — avoid duplicating giant audio blobs
-    const blobToStore = track.nativePath ? undefined : (track.file || existingRecord?.fileBlob);
+    // On Android native & Google Drive tracks, avoid duplicating giant audio blobs in IndexedDB
+    const blobToStore =
+      track.sourceType === 'gdrive' || track.nativePath
+        ? undefined
+        : track.file || existingRecord?.fileBlob;
 
     const record: StoredTrackRecord = {
       id: track.id,
@@ -337,10 +373,15 @@ export class MusicDatabase {
       sampleRate: track.sampleRate,
       bitDepth: track.bitDepth,
       bitrateKbps: track.bitrateKbps,
+      sourceType: track.sourceType === 'gdrive' ? 'gdrive' : 'file',
       fileBlob: blobToStore,
       fileName: track.file?.name || track.nativePath?.split(/[\\/]/).pop() || existingRecord?.fileName,
       nativePath: track.nativePath || existingRecord?.nativePath,
       contentUri: track.contentUri || existingRecord?.contentUri,
+      driveFileId: track.driveFileId || existingRecord?.driveFileId,
+      driveMimeType: track.driveMimeType || existingRecord?.driveMimeType,
+      driveSizeBytes: track.driveSizeBytes ?? existingRecord?.driveSizeBytes,
+      driveFolderName: track.driveFolderName || existingRecord?.driveFolderName,
       coverColor: track.coverColor || existingRecord?.coverColor,
       coverUrl: safeCover,
       lyrics: track.lyrics || existingRecord?.lyrics,
@@ -385,7 +426,10 @@ export class MusicDatabase {
     try {
       const db = await this.getDB();
       for (const track of tracks) {
-        if (track.sourceType === 'file' && (track.file || track.nativePath || track.contentUri)) {
+        if (
+          (track.sourceType === 'file' && (track.file || track.nativePath || track.contentUri)) ||
+          (track.sourceType === 'gdrive' && track.driveFileId)
+        ) {
           await this.putTrackResilient(db, track);
         }
       }
@@ -464,14 +508,18 @@ export class MusicDatabase {
     const safeStoredObjectUrl =
       r.objectUrl && !r.objectUrl.startsWith('blob:') ? r.objectUrl : '';
 
-    if (!r.fileBlob && !r.nativePath && !r.contentUri && !safeStoredObjectUrl) {
+    const isDrive = r.sourceType === 'gdrive' || !!r.driveFileId;
+
+    if (!isDrive && !r.fileBlob && !r.nativePath && !r.contentUri && !safeStoredObjectUrl) {
       return null;
     }
 
     let file: File | undefined;
     let objectUrl = '';
 
-    if (r.fileBlob) {
+    if (isDrive) {
+      objectUrl = '';
+    } else if (r.fileBlob) {
       file = new File([r.fileBlob], r.fileName || `${r.title}.${(r.format || 'mp3').toLowerCase()}`, {
         type: r.fileBlob.type || 'audio/*',
       });
@@ -499,10 +547,14 @@ export class MusicDatabase {
       sampleRate: r.sampleRate,
       bitDepth: r.bitDepth as AudioTrack['bitDepth'],
       bitrateKbps: r.bitrateKbps,
-      sourceType: 'file',
+      sourceType: isDrive ? 'gdrive' : 'file',
       file,
       nativePath: r.nativePath,
       contentUri: r.contentUri,
+      driveFileId: r.driveFileId,
+      driveMimeType: r.driveMimeType,
+      driveSizeBytes: r.driveSizeBytes,
+      driveFolderName: r.driveFolderName,
       objectUrl,
       coverColor: r.coverColor || '#d97706',
       coverUrl: safeCover,

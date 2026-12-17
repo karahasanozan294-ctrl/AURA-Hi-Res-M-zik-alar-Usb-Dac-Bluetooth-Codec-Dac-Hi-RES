@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUpDown,
   ChevronRight,
+  Cloud,
   Disc,
   Disc3,
   FileAudio,
@@ -50,6 +51,7 @@ interface MusicLibraryProps {
   onAddFiles: (files: FileList) => void;
   onOpenScanner: () => void;
   onOpenFolderPicker?: () => void;
+  onOpenGoogleDrive?: () => void;
   selectedFolders?: string[];
   onShufflePlayAll: (subset?: AudioTrack[]) => void;
 }
@@ -91,6 +93,11 @@ const getTrackFolderPath = (
   if (track.sourceType === 'demo') {
     return `/${studioFolder}`;
   }
+  if (track.sourceType === 'gdrive') {
+    return track.driveFolderName
+      ? `/Google Drive/${track.driveFolderName}`
+      : '/Google Drive';
+  }
   return `/${localFolder}`;
 };
 
@@ -110,6 +117,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
   onAddFiles,
   onOpenScanner,
   onOpenFolderPicker,
+  onOpenGoogleDrive,
   selectedFolders = [],
   onShufflePlayAll,
 }) => {
@@ -409,6 +417,11 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
 
         {/* Right Specs & Actions (Clean Unboxed Tabular Text) */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 font-mono-numbers text-xs">
+          {track.sourceType === 'gdrive' && (
+            <span title="Google Drive" className="text-sky-400 flex items-center">
+              <Cloud className="w-3.5 h-3.5" />
+            </span>
+          )}
           <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-neutral-400">
             <span
               className={
@@ -446,7 +459,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
             <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
           </button>
 
-          {track.sourceType === 'file' && (
+          {track.sourceType !== 'demo' && (
             <button
               type="button"
               onClick={(e) => {
@@ -671,6 +684,17 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
             <Plus className="w-4 h-4 text-amber-400" />
             <span>{t.addFileBtn}</span>
           </button>
+          {onOpenGoogleDrive && (
+            <button
+              type="button"
+              onClick={onOpenGoogleDrive}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              title={t.googleDriveBtn}
+            >
+              <Cloud className="w-4 h-4 text-sky-400" />
+              <span>{t.googleDriveBtn}</span>
+            </button>
+          )}
         </div>
       </div>
 
