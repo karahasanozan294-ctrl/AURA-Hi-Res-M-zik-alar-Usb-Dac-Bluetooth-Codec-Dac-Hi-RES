@@ -739,4 +739,33 @@ export interface TranslationDict {
   aboutCopyInfoBtn: string;
   aboutCopiedMsg: string;
   aboutCopyrightNote: string;
+
+  // Dolby Audio
+  tabDolby: string;
+  dolbyTitle: string;
+  dolbyDesc: string;
+  dolbyOn: string;
+  dolbyOff: string;
+  dolbyProfilesTitle: string;
+  dolbyProfileDynamic: string;
+  dolbyProfileDynamicDesc: string;
+  dolbyProfileMovie: string;
+  dolbyProfileMovieDesc: string;
+  dolbyProfileMusic: string;
+  dolbyProfileMusicDesc: string;
+  dolbyProfileGame: string;
+  dolbyProfileGameDesc: string;
+  dolbyProfileVoice: string;
+  dolbyProfileVoiceDesc: string;
+  dolbyProfileCustom: string;
+  dolbySurroundLabel: string;
+  dolbySurroundDesc: string;
+  dolbyDialogueLabel: string;
+  dolbyDialogueDesc: string;
+  dolbyBassLabel: string;
+  dolbyBassDesc: string;
+  dolbyVolumeLevelerTitle: string;
+  dolbyVolumeLevelerDesc: string;
+  dolbyIntelligentEqTitle: string;
+  dolbyIntelligentEqDesc: string;
 }

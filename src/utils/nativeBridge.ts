@@ -130,6 +130,13 @@ export interface NativeDspConfig {
   targetSampleRate?: number;
   pipeline64Bit?: string;
   eqGains: number[];
+  dolbyEnabled?: boolean;
+  dolbyProfile?: string;
+  dolbySurroundVirtualizer?: number;
+  dolbyDialogueEnhancer?: number;
+  dolbyBassEnhancer?: number;
+  dolbyVolumeLeveler?: boolean;
+  dolbyIntelligentEq?: boolean;
 }
 
 export interface DeviceMusicFolderInfo {

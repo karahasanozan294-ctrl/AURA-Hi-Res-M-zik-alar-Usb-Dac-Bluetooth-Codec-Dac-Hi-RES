@@ -16,6 +16,18 @@ export type BluetoothCodec = 'LDAC' | 'LHDC' | 'APTX_LOSSLESS' | 'APTX_HD' | 'AA
 
 export type DynamicBassMode = 'subtle' | 'punch' | 'club' | 'seismic';
 
+export type DolbyAudioProfile = 'dynamic' | 'movie' | 'music' | 'game' | 'voice' | 'custom';
+
+export interface DolbyAudioConfig {
+  enabled: boolean;
+  profile: DolbyAudioProfile;
+  surroundVirtualizer: number; // 0 to 100% (Mid/Side stereo expansion & spatial field)
+  dialogueEnhancer: number; // 0 to 100% (Vocal clarity boost around 1.8-3.2 kHz)
+  bassEnhancer: number; // 0 to 100% (Acoustic sub-warmth contour around 75 Hz)
+  volumeLeveler: boolean; // Broadcast dynamics leveling for consistent loudness
+  intelligentEq: boolean; // Profile-tuned acoustic EQ contour
+}
+
 export interface UsbDacDevice {
   id: string;
   name: string;

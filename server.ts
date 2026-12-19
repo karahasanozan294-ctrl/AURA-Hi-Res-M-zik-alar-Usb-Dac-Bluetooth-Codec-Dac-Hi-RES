@@ -21,6 +21,35 @@ app.use((req, res, next) => {
   next();
 });
 
+const resolveBaseUrl = (req: express.Request) => {
+  const configured = process.env.APP_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  const host = req.get('x-forwarded-host') || req.get('host');
+  const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+  return host
+    ? `${proto}://${host}`
+    : 'https://ais-pre-p2mj6ujiauv62ctqrhicfj-978613712952.europe-west2.run.app';
+};
+
+// Search Engine Discovery endpoints (placed before static middleware so APP_URL/host stays dynamic)
+app.get('/robots.txt', (req, res) => {
+  const baseUrl = resolveBaseUrl(req);
+  res.type('text/plain; charset=utf-8').send(
+    `User-agent: *\nAllow: /\n\nSitemap: ${baseUrl}/sitemap.xml\n`
+  );
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const baseUrl = resolveBaseUrl(req);
+  res.type('application/xml; charset=utf-8').send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      `  <url>\n    <loc>${baseUrl}/</loc>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>\n  </url>\n` +
+      `  <url>\n    <loc>${baseUrl}/privacy.html</loc>\n    <changefreq>monthly</changefreq>\n    <priority>0.4</priority>\n  </url>\n` +
+      `</urlset>\n`
+  );
+});
+
 // Serve static assets from Vite build (allow .well-known dotfiles)
 app.use(express.static(distPath, { dotfiles: 'allow' }));
 

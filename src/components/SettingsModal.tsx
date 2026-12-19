@@ -42,6 +42,7 @@ import {
   Bluetooth,
   Info,
   Shield,
+  Volume2,
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES } from '../i18n/translations';
@@ -53,6 +54,8 @@ import {
   ColorMode,
   DacConfig,
   DesignSkinId,
+  DolbyAudioConfig,
+  DolbyAudioProfile,
   EqualizerBand,
   Pipeline64Mode,
   PlaybackTransitionConfig,
@@ -70,7 +73,7 @@ import {
   getLocalizedDesignPreset,
   getLocalizedThemeName,
 } from '../utils/appDesigns';
-import { audioEngine, EQ_PRESETS } from '../audio/audioEngine';
+import { audioEngine, DOLBY_PROFILES, EQ_PRESETS } from '../audio/audioEngine';
 import {
   AudioHardwareInfo,
   NativeBridge,
@@ -83,6 +86,7 @@ export { APP_THEMES };
 export type SettingsTabId =
   | 'subwoofer'
   | 'dynamicbass'
+  | 'dolby'
   | 'output'
   | 'hardware'
   | 'equalizer'
@@ -109,6 +113,10 @@ interface SettingsModalProps {
   onToggleFullscreen: () => void;
   subConfig: SubwooferConfig;
   onSubConfigChange: (updates: Partial<SubwooferConfig>) => void;
+  dolbyConfig?: DolbyAudioConfig;
+  onDolbyConfigChange?: (updates: Partial<DolbyAudioConfig>) => void;
+  onApplyDolbyProfile?: (profile: Exclude<DolbyAudioProfile, 'custom'>) => void;
+  onResetDolby?: () => void;
   dacConfig: DacConfig;
   onDacConfigChange: (updates: Partial<DacConfig>) => void;
   bluetoothConfig: BluetoothCodecConfig;
@@ -158,6 +166,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleFullscreen,
   subConfig,
   onSubConfigChange,
+  dolbyConfig = audioEngine.dolbyConfig,
+  onDolbyConfigChange = (updates) => audioEngine.setDolbyConfig(updates),
+  onApplyDolbyProfile = (profile) => audioEngine.applyDolbyProfile(profile),
+  onResetDolby = () => audioEngine.resetDolbyConfig(),
   dacConfig,
   onDacConfigChange,
   bluetoothConfig,
@@ -296,6 +308,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       `Package ID: app.aurasub.hiresplayer`,
       `Developer: Ozan Karahasan (karahasanozan294@gmail.com)`,
       `Audio: ${activeDriver} · ${activeRate} Hz · ${dacConfig.bitDepth}-Bit · ${bluetoothConfig.codec}`,
+      `Dolby Audio: ${dolbyConfig.enabled ? `${dolbyConfig.profile} (Surround ${dolbyConfig.surroundVirtualizer}%, Dialogue ${dolbyConfig.dialogueEnhancer}%)` : 'Off'}`,
       `UI: ${designSkin} · ${colorMode} · ${language.toUpperCase()}`,
     ].join('\n');
     try {
@@ -571,6 +584,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>{t.tabDynamicBass}</span>
+          </button>
+
+          {/* TAB: DOLBY AUDIO */}
+          <button
+            onClick={() => setActiveTab('dolby')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'dolby'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
+            }`}
+          >
+            <Volume2 className={`w-3.5 h-3.5 ${activeTab === 'dolby' ? 'text-neutral-950' : dolbyConfig.enabled ? 'text-sky-400' : ''}`} />
+            <span>{t.tabDolby}</span>
           </button>
 
           {/* TAB: ALL AUDIO OUTPUTS */}
@@ -956,6 +982,242 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <span className="text-[9px] font-mono text-amber-400 mt-1">{preset.cutoff} Hz</span>
                     </button>
                   ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 2b. DOLBY AUDIO AKUSTİK SES MOTORU                        */}
+          {/* ========================================================= */}
+          {activeTab === 'dolby' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* Dolby Audio Master Power Card */}
+              <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-sky-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                    <Volume2 className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>{t.dolbyTitle}</span>
+                  </h3>
+                  <p className="text-xs text-[#f2efeb]/65 mt-1 leading-relaxed">
+                    {t.dolbyDesc}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onDolbyConfigChange({ enabled: !dolbyConfig.enabled })}
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      dolbyConfig.enabled
+                        ? 'bg-sky-400 text-neutral-950 shadow-md shadow-sky-500/20'
+                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700 hover:text-white'
+                    }`}
+                  >
+                    {dolbyConfig.enabled ? t.dolbyOn : t.dolbyOff}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onResetDolby}
+                    className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 border border-neutral-700 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    title={t.resetLabel}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{t.resetLabel}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Dolby Audio Acoustic Profiles */}
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                    {t.dolbyProfilesTitle}
+                  </span>
+                  {dolbyConfig.profile === 'custom' && (
+                    <span className="text-xs font-mono text-sky-400 font-semibold">
+                      {t.dolbyProfileCustom}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {(
+                    [
+                      { id: 'dynamic', title: t.dolbyProfileDynamic, desc: t.dolbyProfileDynamicDesc },
+                      { id: 'movie', title: t.dolbyProfileMovie, desc: t.dolbyProfileMovieDesc },
+                      { id: 'music', title: t.dolbyProfileMusic, desc: t.dolbyProfileMusicDesc },
+                      { id: 'game', title: t.dolbyProfileGame, desc: t.dolbyProfileGameDesc },
+                      { id: 'voice', title: t.dolbyProfileVoice, desc: t.dolbyProfileVoiceDesc },
+                    ] as const
+                  ).map((item) => {
+                    const isSelected = dolbyConfig.enabled && dolbyConfig.profile === item.id;
+                    const presetVals = DOLBY_PROFILES[item.id];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onApplyDolbyProfile(item.id)}
+                        className={`min-h-[68px] p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-1 cursor-pointer ${
+                          isSelected
+                            ? 'bg-sky-400 text-neutral-950 border-sky-300 font-bold shadow-md shadow-sky-500/20'
+                            : 'bg-neutral-900 border-neutral-800 text-neutral-200 hover:border-sky-400/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-bold truncate">{item.title}</span>
+                          {isSelected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-neutral-950" />}
+                        </div>
+                        <span
+                          className={`text-[10px] leading-tight ${
+                            isSelected ? 'text-neutral-900/80 font-medium' : 'text-neutral-400'
+                          }`}
+                        >
+                          {item.desc}
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono tabular-nums ${
+                            isSelected ? 'text-neutral-950/80' : 'text-sky-400/90'
+                          }`}
+                        >
+                          {presetVals.surroundVirtualizer}% · {presetVals.dialogueEnhancer}%
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Acoustic Shaping Sliders */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Surround Virtualizer */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex justify-between text-xs font-mono tabular-nums">
+                    <span className="font-semibold text-neutral-200">{t.dolbySurroundLabel}</span>
+                    <span className="font-bold text-sky-400 text-sm">{dolbyConfig.surroundVirtualizer}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={dolbyConfig.surroundVirtualizer}
+                    onChange={(e) =>
+                      onDolbyConfigChange({
+                        enabled: true,
+                        surroundVirtualizer: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-sky-400 cursor-pointer"
+                  />
+                  <span className="text-[11px] text-neutral-400 leading-relaxed">
+                    {t.dolbySurroundDesc}
+                  </span>
+                </div>
+
+                {/* Dialogue Enhancer */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex justify-between text-xs font-mono tabular-nums">
+                    <span className="font-semibold text-neutral-200">{t.dolbyDialogueLabel}</span>
+                    <span className="font-bold text-amber-400 text-sm">{dolbyConfig.dialogueEnhancer}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={dolbyConfig.dialogueEnhancer}
+                    onChange={(e) =>
+                      onDolbyConfigChange({
+                        enabled: true,
+                        dialogueEnhancer: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-amber-400 cursor-pointer"
+                  />
+                  <span className="text-[11px] text-neutral-400 leading-relaxed">
+                    {t.dolbyDialogueDesc}
+                  </span>
+                </div>
+
+                {/* Dolby Bass Enhancer */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex justify-between text-xs font-mono tabular-nums">
+                    <span className="font-semibold text-neutral-200">{t.dolbyBassLabel}</span>
+                    <span className="font-bold text-purple-400 text-sm">{dolbyConfig.bassEnhancer}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={dolbyConfig.bassEnhancer}
+                    onChange={(e) =>
+                      onDolbyConfigChange({
+                        enabled: true,
+                        bassEnhancer: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-purple-500 cursor-pointer"
+                  />
+                  <span className="text-[11px] text-neutral-400 leading-relaxed">
+                    {t.dolbyBassDesc}
+                  </span>
+                </div>
+              </div>
+
+              {/* Volume Leveler & Intelligent Acoustic EQ Toggles */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-neutral-100">
+                      {t.dolbyVolumeLevelerTitle}
+                    </div>
+                    <p className="text-[11px] text-neutral-400 mt-1 leading-relaxed">
+                      {t.dolbyVolumeLevelerDesc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onDolbyConfigChange({
+                        enabled: true,
+                        volumeLeveler: !dolbyConfig.volumeLeveler,
+                      })
+                    }
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+                      dolbyConfig.enabled && dolbyConfig.volumeLeveler
+                        ? 'bg-emerald-500 text-neutral-950'
+                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                    }`}
+                  >
+                    {dolbyConfig.enabled && dolbyConfig.volumeLeveler ? t.activeShort : t.offShort}
+                  </button>
+                </div>
+
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-neutral-100">
+                      {t.dolbyIntelligentEqTitle}
+                    </div>
+                    <p className="text-[11px] text-neutral-400 mt-1 leading-relaxed">
+                      {t.dolbyIntelligentEqDesc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onDolbyConfigChange({
+                        enabled: true,
+                        intelligentEq: !dolbyConfig.intelligentEq,
+                      })
+                    }
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+                      dolbyConfig.enabled && dolbyConfig.intelligentEq
+                        ? 'bg-sky-400 text-neutral-950'
+                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                    }`}
+                  >
+                    {dolbyConfig.enabled && dolbyConfig.intelligentEq ? t.activeShort : t.offShort}
+                  </button>
                 </div>
               </div>
             </div>

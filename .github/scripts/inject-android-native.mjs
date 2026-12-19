@@ -997,14 +997,25 @@ public class MainActivity extends BridgeActivity {
     private volatile double dspDynamicThresholdDb = -18.0;
     private volatile double dspPreAmpDb = 0.0;
     private volatile boolean dspLimiterEnabled = true;
+    private volatile boolean dspDolbyEnabled = false;
+    private volatile String dspDolbyProfile = "music";
+    private volatile double dspDolbySurround = 55.0;
+    private volatile double dspDolbyDialogue = 25.0;
+    private volatile double dspDolbyBass = 60.0;
+    private volatile boolean dspDolbyVolumeLeveler = false;
+    private volatile boolean dspDolbyIntelligentEq = true;
     private final double[] dspEqGains = new double[10];
     private volatile boolean dspDirty = true;
 
     private int dspLastSampleRate = 0;
     private final Biquad dspSubLp1 = new Biquad();
     private final Biquad dspSubLp2 = new Biquad();
+    private final Biquad dspDolbyBassShelf = new Biquad();
+    private final Biquad dspDolbyDialoguePeak = new Biquad();
+    private final Biquad dspDolbyAirShelf = new Biquad();
     private final Biquad[] dspEqBiquads = new Biquad[10];
     private double dspDynEnv = 0.0;
+    private double dspDolbyLevelerEnv = 0.0;
 
     // 4-Point Hermite Cubic Resampler Continuity State
     private final double[] resampPrev = new double[8];
@@ -1118,10 +1129,14 @@ public class MainActivity extends BridgeActivity {
         synchronized (dspLock) {
             dspSubLp1.reset();
             dspSubLp2.reset();
+            dspDolbyBassShelf.reset();
+            dspDolbyDialoguePeak.reset();
+            dspDolbyAirShelf.reset();
             for (Biquad bq : dspEqBiquads) {
                 bq.reset();
             }
             dspDynEnv = 0.0;
+            dspDolbyLevelerEnv = 0.0;
             lastSubBranchRms = 0f;
             java.util.Arrays.fill(resampPrev, 0.0);
             resampPhase = 0.0;
@@ -1136,6 +1151,34 @@ public class MainActivity extends BridgeActivity {
             double sr = Math.max(8000.0, (double) sampleRate);
             dspSubLp1.setLowPass(sr, dspCutoffHz, dspResonanceQ);
             dspSubLp2.setLowPass(sr, dspCutoffHz, dspResonanceQ);
+            if (dspDolbyEnabled) {
+                double bassNorm = Math.max(0.0, Math.min(100.0, dspDolbyBass)) / 100.0;
+                double dlgNorm = Math.max(0.0, Math.min(100.0, dspDolbyDialogue)) / 100.0;
+                double surroundNorm = Math.max(0.0, Math.min(100.0, dspDolbySurround)) / 100.0;
+                double contourBass = 0.0;
+                double contourMid = 0.0;
+                double contourAir = 0.0;
+                if (dspDolbyIntelligentEq) {
+                    if ("movie".equals(dspDolbyProfile)) {
+                        contourBass = 2.0; contourMid = 1.4; contourAir = 2.6;
+                    } else if ("music".equals(dspDolbyProfile)) {
+                        contourBass = 1.6; contourMid = 0.4; contourAir = 3.0;
+                    } else if ("game".equals(dspDolbyProfile)) {
+                        contourBass = 1.8; contourMid = 1.0; contourAir = 3.4;
+                    } else if ("voice".equals(dspDolbyProfile)) {
+                        contourBass = -2.2; contourMid = 2.4; contourAir = 1.2;
+                    } else {
+                        contourBass = 1.4; contourMid = 0.9; contourAir = 2.4;
+                    }
+                }
+                dspDolbyBassShelf.setLowShelf(sr, 78.0, contourBass + bassNorm * 4.5);
+                dspDolbyDialoguePeak.setPeaking(sr, 2400.0, 1.05, contourMid + dlgNorm * 5.2);
+                dspDolbyAirShelf.setHighShelf(sr, 10500.0, contourAir + surroundNorm * 1.4);
+            } else {
+                dspDolbyBassShelf.setLowShelf(sr, 78.0, 0.0);
+                dspDolbyDialoguePeak.setPeaking(sr, 2400.0, 1.05, 0.0);
+                dspDolbyAirShelf.setHighShelf(sr, 10500.0, 0.0);
+            }
             for (int i = 0; i < 10; i++) {
                 double gainDb = dspEqGains[i];
                 if (i == 0) {
@@ -1277,6 +1320,16 @@ public class MainActivity extends BridgeActivity {
         final double attCoeff = 1.0 - Math.exp(-1.0 / (0.004 * sr));
         final double relCoeff = 1.0 - Math.exp(-1.0 / (0.090 * sr));
 
+        final boolean dolbyOn = dspDolbyEnabled;
+        final double dolbySurroundNorm = dolbyOn ? (Math.max(0.0, Math.min(100.0, dspDolbySurround)) / 100.0) : 0.0;
+        final double dolbyWidth = dolbySurroundNorm * 0.42;
+        final boolean dolbyLevelerOn = dolbyOn && dspDolbyVolumeLeveler;
+        final double dolbyLvlThreshold = Math.pow(10.0, -21.0 / 20.0);
+        final double dolbyLvlRatio = 3.2;
+        final double dolbyLvlMakeup = 1.24;
+        final double dolbyAttCoeff = 1.0 - Math.exp(-1.0 / (0.015 * sr));
+        final double dolbyRelCoeff = 1.0 - Math.exp(-1.0 / (0.220 * sr));
+
         double subSqSum = 0.0;
         double leftSq = 0.0;
         double rightSq = 0.0;
@@ -1339,6 +1392,31 @@ public class MainActivity extends BridgeActivity {
 
                 outL += subOutL;
                 outR += subOutR;
+            }
+
+            if (dolbyOn) {
+                outL = dspDolbyAirShelf.processL(dspDolbyDialoguePeak.processL(dspDolbyBassShelf.processL(outL)));
+                outR = dspDolbyAirShelf.processR(dspDolbyDialoguePeak.processR(dspDolbyBassShelf.processR(outR)));
+
+                if (dolbyWidth > 0.001 && channels > 1) {
+                    double wideL = (1.0 + dolbyWidth) * outL - dolbyWidth * outR;
+                    double wideR = (1.0 + dolbyWidth) * outR - dolbyWidth * outL;
+                    outL = wideL;
+                    outR = wideR;
+                }
+
+                if (dolbyLevelerOn) {
+                    double lvlIn = Math.max(Math.abs(outL), Math.abs(outR));
+                    dspDolbyLevelerEnv += (lvlIn > dspDolbyLevelerEnv ? dolbyAttCoeff : dolbyRelCoeff) * (lvlIn - dspDolbyLevelerEnv);
+                    double lvlGain = 1.0;
+                    if (dspDolbyLevelerEnv > dolbyLvlThreshold && dspDolbyLevelerEnv > 1e-6) {
+                        double overDb = 20.0 * Math.log10(dspDolbyLevelerEnv / dolbyLvlThreshold);
+                        double reducedDb = overDb * (1.0 - 1.0 / dolbyLvlRatio);
+                        lvlGain = Math.pow(10.0, -reducedDb / 20.0);
+                    }
+                    outL *= lvlGain * dolbyLvlMakeup;
+                    outR *= lvlGain * dolbyLvlMakeup;
+                }
             }
 
             if (limiterOn) {
@@ -4428,6 +4506,18 @@ public class MainActivity extends BridgeActivity {
                         dspEqGains[i] = eqArr.optDouble(i, 0.0);
                     }
                 }
+
+                dspDolbyEnabled = cfg.optBoolean("dolbyEnabled", false);
+                String reqDolbyProf = cfg.optString("dolbyProfile", dspDolbyProfile);
+                if (reqDolbyProf != null && !reqDolbyProf.isEmpty()) {
+                    dspDolbyProfile = reqDolbyProf;
+                }
+                dspDolbySurround = cfg.optDouble("dolbySurroundVirtualizer", 55.0);
+                dspDolbyDialogue = cfg.optDouble("dolbyDialogueEnhancer", 25.0);
+                dspDolbyBass = cfg.optDouble("dolbyBassEnhancer", 60.0);
+                dspDolbyVolumeLeveler = cfg.optBoolean("dolbyVolumeLeveler", false);
+                dspDolbyIntelligentEq = cfg.optBoolean("dolbyIntelligentEq", true);
+
                 dspDirty = true;
                 syncFallbackAudioEffects();
             } catch (Exception ignored) {}

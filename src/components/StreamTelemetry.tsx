@@ -1,9 +1,10 @@
 import React from 'react';
-import { Bluetooth, Headphones, Layers, ShieldCheck, Speaker, Usb } from 'lucide-react';
+import { Bluetooth, Headphones, Layers, ShieldCheck, Speaker, Usb, Volume2 } from 'lucide-react';
 import {
   AudioTrack,
   BluetoothCodecConfig,
   DacConfig,
+  DolbyAudioConfig,
   PlaybackTransitionConfig,
   SubwooferConfig,
 } from '../types/audio';
@@ -14,23 +15,27 @@ interface StreamTelemetryProps {
   currentTrack: AudioTrack | null;
   dacConfig: DacConfig;
   subConfig: SubwooferConfig;
+  dolbyConfig?: DolbyAudioConfig;
   bluetoothConfig?: BluetoothCodecConfig;
   transitionConfig?: PlaybackTransitionConfig;
   hardwareSampleRate: number;
   limiterEnabled: boolean;
   realQuality?: RealAudioQualitySnapshot;
   onOpenSettings?: () => void;
+  onOpenDolbySettings?: () => void;
 }
 
 export const StreamTelemetry: React.FC<StreamTelemetryProps> = ({
   currentTrack,
   dacConfig,
   subConfig,
+  dolbyConfig,
   transitionConfig,
   hardwareSampleRate,
   limiterEnabled,
   realQuality,
   onOpenSettings,
+  onOpenDolbySettings,
 }) => {
   const { t } = useLanguage();
   const formatLabel = currentTrack ? currentTrack.format : 'FLAC';
@@ -57,6 +62,19 @@ export const StreamTelemetry: React.FC<StreamTelemetryProps> = ({
     realQuality?.actualSampleRateLabel || formatSampleRateKhz(hardwareSampleRate);
 
   const routeKind = realQuality?.routeKind || (dacConfig.usbDacMode ? 'usbdac' : 'speaker');
+
+  const dolbyProfileLabel =
+    dolbyConfig?.profile === 'movie'
+      ? t.dolbyProfileMovie
+      : dolbyConfig?.profile === 'music'
+        ? t.dolbyProfileMusic
+        : dolbyConfig?.profile === 'game'
+          ? t.dolbyProfileGame
+          : dolbyConfig?.profile === 'voice'
+            ? t.dolbyProfileVoice
+            : dolbyConfig?.profile === 'custom'
+              ? t.dolbyProfileCustom
+              : t.dolbyProfileDynamic;
 
   return (
     <div className="w-full max-w-full overflow-hidden bg-neutral-900/90 border border-neutral-800 rounded-xl px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-y-1.5 gap-x-3 sm:gap-x-5 text-[10px] sm:text-xs font-mono-numbers">
@@ -160,6 +178,25 @@ export const StreamTelemetry: React.FC<StreamTelemetryProps> = ({
           <span className="text-neutral-500">{t.disabledLabel}</span>
         )}
       </div>
+
+      {/* Dolby Audio Button / Readout */}
+      {dolbyConfig && (
+        <button
+          type="button"
+          onClick={onOpenDolbySettings || onOpenSettings}
+          className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+            dolbyConfig.enabled
+              ? 'bg-sky-500/15 border-sky-400/35 text-sky-300 hover:bg-sky-500/25'
+              : 'bg-neutral-800/60 border-neutral-700 text-neutral-400 hover:text-neutral-200'
+          }`}
+          title={t.dolbyTitle}
+        >
+          <Volume2 className="w-3 h-3 shrink-0" />
+          <span>
+            {t.tabDolby}: {dolbyConfig.enabled ? dolbyProfileLabel : t.offShort}
+          </span>
+        </button>
+      )}
 
       {/* Gapless & Crossfade Badge */}
       {transitionConfig && (

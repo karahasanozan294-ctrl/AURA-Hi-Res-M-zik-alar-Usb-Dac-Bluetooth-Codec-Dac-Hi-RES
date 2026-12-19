@@ -28,12 +28,12 @@ export default defineConfig(() => {
         devOptions: {
           enabled: true,
         },
-        includeAssets: ['apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+        includeAssets: ['apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'favicon.ico', 'robots.txt', 'sitemap.xml'],
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/\.well-known\//, /^\/privacy\.html$/, /^\/privacy$/],
+          navigateFallbackDenylist: [/^\/\.well-known\//, /^\/privacy\.html$/, /^\/privacy$/, /^\/robots\.txt$/, /^\/sitemap\.xml$/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

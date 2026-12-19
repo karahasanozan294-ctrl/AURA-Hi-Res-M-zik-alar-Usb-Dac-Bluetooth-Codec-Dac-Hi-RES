@@ -4,6 +4,8 @@ import {
   BluetoothCodec,
   BluetoothCodecConfig,
   DacConfig,
+  DolbyAudioConfig,
+  DolbyAudioProfile,
   DynamicBassAnalysis,
   DynamicBassMode,
   EqualizerBand,
@@ -46,8 +48,50 @@ export const EQ_PRESETS = [
   { id: 'night', name: 'Gece Dinleme (Loudness)', gains: [5, 4, 2, 0, 0, 1, 2, 3, 4, 3] },
 ];
 
+export const DOLBY_PROFILES: Record<
+  Exclude<DolbyAudioProfile, 'custom'>,
+  Omit<DolbyAudioConfig, 'enabled' | 'profile'>
+> = {
+  dynamic: {
+    surroundVirtualizer: 65,
+    dialogueEnhancer: 45,
+    bassEnhancer: 50,
+    volumeLeveler: true,
+    intelligentEq: true,
+  },
+  movie: {
+    surroundVirtualizer: 90,
+    dialogueEnhancer: 75,
+    bassEnhancer: 70,
+    volumeLeveler: true,
+    intelligentEq: true,
+  },
+  music: {
+    surroundVirtualizer: 55,
+    dialogueEnhancer: 25,
+    bassEnhancer: 60,
+    volumeLeveler: false,
+    intelligentEq: true,
+  },
+  game: {
+    surroundVirtualizer: 95,
+    dialogueEnhancer: 55,
+    bassEnhancer: 65,
+    volumeLeveler: true,
+    intelligentEq: true,
+  },
+  voice: {
+    surroundVirtualizer: 15,
+    dialogueEnhancer: 95,
+    bassEnhancer: 10,
+    volumeLeveler: true,
+    intelligentEq: true,
+  },
+};
+
 const STORAGE_KEYS = {
   SUBWOOFER: 'aurasub_sub_config',
+  DOLBY: 'aurasub_dolby_config',
   DAC: 'aurasub_dac_config',
   BLUETOOTH: 'aurasub_bluetooth_config',
   TRANSITION: 'aurasub_transition_config',
@@ -123,8 +167,24 @@ class AudioEngine {
   // Main Branch
   private mainBranchGain: GainNode | null = null;
   
-  // Master Chain
+  // Master Chain & Dolby Audio DSP Branch
   private sumNode: GainNode | null = null;
+  private dolbyBassShelf: BiquadFilterNode | null = null;
+  private dolbyDialoguePeak: BiquadFilterNode | null = null;
+  private dolbyAirShelf: BiquadFilterNode | null = null;
+  private dolbySplitter: ChannelSplitterNode | null = null;
+  private dolbyMerger: ChannelMergerNode | null = null;
+  private dolbyDirectGainL: GainNode | null = null;
+  private dolbyDirectGainR: GainNode | null = null;
+  private dolbyCrossGainRtoL: GainNode | null = null;
+  private dolbyCrossGainLtoR: GainNode | null = null;
+  private dolbySpatialBandpass: BiquadFilterNode | null = null;
+  private dolbyDelayL: DelayNode | null = null;
+  private dolbyDelayR: DelayNode | null = null;
+  private dolbySpatialWetL: GainNode | null = null;
+  private dolbySpatialWetR: GainNode | null = null;
+  private dolbyLeveler: DynamicsCompressorNode | null = null;
+  private dolbyMakeupGain: GainNode | null = null;
   private limiterNode: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
 
@@ -191,6 +251,20 @@ class AudioEngine {
       dynamicThresholdDb: -18,
       resonanceQ: 1.1,
       phaseInvert: false,
+    }
+  );
+
+  // Dolby Audio Acoustic DSP Configuration (Persisted)
+  public dolbyConfig: DolbyAudioConfig = loadStoredConfig<DolbyAudioConfig>(
+    STORAGE_KEYS.DOLBY,
+    {
+      enabled: false,
+      profile: 'music',
+      surroundVirtualizer: 55,
+      dialogueEnhancer: 25,
+      bassEnhancer: 60,
+      volumeLeveler: false,
+      intelligentEq: true,
     }
   );
 
@@ -1299,11 +1373,78 @@ class AudioEngine {
     this.subDynamicLevelGain.connect(this.subGain);
     this.subGain.connect(this.subAnalyser);
 
-    // 6. Summing Node
+    // 6. Summing Node -> Dolby Audio Acoustic DSP Chain -> Master Limiter
     this.sumNode = this.ctx.createGain();
     this.sumNode.gain.value = 1.0;
     this.mainBranchGain.connect(this.sumNode);
     this.subGain.connect(this.sumNode);
+
+    // 6b. Dolby Audio Intelligent Acoustic EQ (Bass Contour + Dialogue Enhancer + High Air)
+    this.dolbyBassShelf = this.ctx.createBiquadFilter();
+    this.dolbyBassShelf.type = 'lowshelf';
+    this.dolbyBassShelf.frequency.value = 78;
+
+    this.dolbyDialoguePeak = this.ctx.createBiquadFilter();
+    this.dolbyDialoguePeak.type = 'peaking';
+    this.dolbyDialoguePeak.frequency.value = 2400;
+    this.dolbyDialoguePeak.Q.value = 1.05;
+
+    this.dolbyAirShelf = this.ctx.createBiquadFilter();
+    this.dolbyAirShelf.type = 'highshelf';
+    this.dolbyAirShelf.frequency.value = 10500;
+
+    // 6c. Dolby Audio Surround Virtualizer (True M/S Stereo Width + Filtered Cross-Spatial Field)
+    this.dolbySplitter = this.ctx.createChannelSplitter(2);
+    this.dolbyMerger = this.ctx.createChannelMerger(2);
+    this.dolbyDirectGainL = this.ctx.createGain();
+    this.dolbyDirectGainR = this.ctx.createGain();
+    this.dolbyCrossGainRtoL = this.ctx.createGain();
+    this.dolbyCrossGainLtoR = this.ctx.createGain();
+
+    this.dolbySpatialBandpass = this.ctx.createBiquadFilter();
+    this.dolbySpatialBandpass.type = 'bandpass';
+    this.dolbySpatialBandpass.frequency.value = 1650;
+    this.dolbySpatialBandpass.Q.value = 0.55;
+
+    this.dolbyDelayL = this.ctx.createDelay(0.05);
+    this.dolbyDelayL.delayTime.value = 0.011;
+    this.dolbyDelayR = this.ctx.createDelay(0.05);
+    this.dolbyDelayR.delayTime.value = 0.015;
+    this.dolbySpatialWetL = this.ctx.createGain();
+    this.dolbySpatialWetR = this.ctx.createGain();
+
+    // 6d. Dolby Audio Volume Leveler (Broadcast Loudness Normalizer + Makeup Gain)
+    this.dolbyLeveler = this.ctx.createDynamicsCompressor();
+    this.dolbyMakeupGain = this.ctx.createGain();
+
+    this.sumNode.connect(this.dolbyBassShelf);
+    this.dolbyBassShelf.connect(this.dolbyDialoguePeak);
+    this.dolbyDialoguePeak.connect(this.dolbyAirShelf);
+    this.dolbyAirShelf.connect(this.dolbySplitter);
+
+    // Direct + M/S cross-feed wiring
+    this.dolbySplitter.connect(this.dolbyDirectGainL, 0);
+    this.dolbyDirectGainL.connect(this.dolbyMerger, 0, 0);
+    this.dolbySplitter.connect(this.dolbyDirectGainR, 1);
+    this.dolbyDirectGainR.connect(this.dolbyMerger, 0, 1);
+
+    this.dolbySplitter.connect(this.dolbyCrossGainRtoL, 1);
+    this.dolbyCrossGainRtoL.connect(this.dolbyMerger, 0, 0);
+    this.dolbySplitter.connect(this.dolbyCrossGainLtoR, 0);
+    this.dolbyCrossGainLtoR.connect(this.dolbyMerger, 0, 1);
+
+    // Spatial acoustic reflection wiring
+    this.dolbyAirShelf.connect(this.dolbySpatialBandpass);
+    this.dolbySpatialBandpass.connect(this.dolbyDelayL);
+    this.dolbyDelayL.connect(this.dolbySpatialWetL);
+    this.dolbySpatialWetL.connect(this.dolbyMerger, 0, 0);
+
+    this.dolbySpatialBandpass.connect(this.dolbyDelayR);
+    this.dolbyDelayR.connect(this.dolbySpatialWetR);
+    this.dolbySpatialWetR.connect(this.dolbyMerger, 0, 1);
+
+    this.dolbyMerger.connect(this.dolbyLeveler);
+    this.dolbyLeveler.connect(this.dolbyMakeupGain);
 
     // 7. Master Brickwall Limiter
     this.limiterNode = this.ctx.createDynamicsCompressor();
@@ -1317,8 +1458,9 @@ class AudioEngine {
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = this.isMuted ? 0 : Math.pow(this.volume, 2);
 
-    this.sumNode.connect(this.limiterNode);
+    this.dolbyMakeupGain.connect(this.limiterNode);
     this.limiterNode.connect(this.masterGain);
+    this.applyDolbyDspToNodes(true);
 
     // 9. Stereo Splitter & Analysers
     this.splitterNode = this.ctx.createChannelSplitter(2);
@@ -1384,6 +1526,13 @@ class AudioEngine {
       targetSampleRate: this.dacConfig.targetSampleRate,
       pipeline64Bit: this.dacConfig.pipeline64Bit || 'enabled',
       eqGains: this.eqBands.map((b) => b.gain),
+      dolbyEnabled: this.dolbyConfig.enabled,
+      dolbyProfile: this.dolbyConfig.profile,
+      dolbySurroundVirtualizer: this.dolbyConfig.surroundVirtualizer,
+      dolbyDialogueEnhancer: this.dolbyConfig.dialogueEnhancer,
+      dolbyBassEnhancer: this.dolbyConfig.bassEnhancer,
+      dolbyVolumeLeveler: this.dolbyConfig.volumeLeveler,
+      dolbyIntelligentEq: this.dolbyConfig.intelligentEq,
     });
   }
 
@@ -2371,6 +2520,134 @@ class AudioEngine {
     this.configVersion++;
     this.syncNativeDspConfig();
     this.notify();
+  }
+
+  private getDolbyAcousticGains(): { bassDb: number; dialogueDb: number; airDb: number } {
+    if (!this.dolbyConfig.enabled) {
+      return { bassDb: 0, dialogueDb: 0, airDb: 0 };
+    }
+    const bassNorm = Math.max(0, Math.min(100, this.dolbyConfig.bassEnhancer)) / 100;
+    const dlgNorm = Math.max(0, Math.min(100, this.dolbyConfig.dialogueEnhancer)) / 100;
+
+    let contourBass = 0;
+    let contourMid = 0;
+    let contourAir = 0;
+
+    if (this.dolbyConfig.intelligentEq) {
+      switch (this.dolbyConfig.profile) {
+        case 'movie':
+          contourBass = 2.0;
+          contourMid = 1.4;
+          contourAir = 2.6;
+          break;
+        case 'music':
+          contourBass = 1.6;
+          contourMid = 0.4;
+          contourAir = 3.0;
+          break;
+        case 'game':
+          contourBass = 1.8;
+          contourMid = 1.0;
+          contourAir = 3.4;
+          break;
+        case 'voice':
+          contourBass = -2.2;
+          contourMid = 2.4;
+          contourAir = 1.2;
+          break;
+        case 'dynamic':
+        default:
+          contourBass = 1.4;
+          contourMid = 0.9;
+          contourAir = 2.4;
+          break;
+      }
+    }
+
+    return {
+      bassDb: contourBass + bassNorm * 4.5,
+      dialogueDb: contourMid + dlgNorm * 5.2,
+      airDb: contourAir + (this.dolbyConfig.surroundVirtualizer / 100) * 1.4,
+    };
+  }
+
+  private applyDolbyDspToNodes(immediate = false) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const setParam = (param: AudioParam | undefined, value: number) => {
+      if (!param) return;
+      if (immediate) {
+        param.value = value;
+      } else {
+        param.setTargetAtTime(value, t, 0.025);
+      }
+    };
+
+    const { bassDb, dialogueDb, airDb } = this.getDolbyAcousticGains();
+    setParam(this.dolbyBassShelf?.gain, bassDb);
+    setParam(this.dolbyDialoguePeak?.gain, dialogueDb);
+    setParam(this.dolbyAirShelf?.gain, airDb);
+
+    const surroundNorm = this.dolbyConfig.enabled
+      ? Math.max(0, Math.min(100, this.dolbyConfig.surroundVirtualizer)) / 100
+      : 0;
+    const width = surroundNorm * 0.42;
+    const wet = surroundNorm * 0.14;
+
+    setParam(this.dolbyDirectGainL?.gain, 1.0 + width);
+    setParam(this.dolbyDirectGainR?.gain, 1.0 + width);
+    setParam(this.dolbyCrossGainRtoL?.gain, -width);
+    setParam(this.dolbyCrossGainLtoR?.gain, -width);
+    setParam(this.dolbySpatialWetL?.gain, wet);
+    setParam(this.dolbySpatialWetR?.gain, -wet);
+
+    const levelerActive = this.dolbyConfig.enabled && this.dolbyConfig.volumeLeveler;
+    setParam(this.dolbyLeveler?.threshold, levelerActive ? -21 : 0);
+    setParam(this.dolbyLeveler?.knee, levelerActive ? 16 : 0);
+    setParam(this.dolbyLeveler?.ratio, levelerActive ? 3.2 : 1);
+    setParam(this.dolbyLeveler?.attack, 0.015);
+    setParam(this.dolbyLeveler?.release, 0.22);
+    setParam(this.dolbyMakeupGain?.gain, levelerActive ? 1.24 : 1.0);
+  }
+
+  public setDolbyConfig(updates: Partial<DolbyAudioConfig>) {
+    const isTuningSliders =
+      updates.surroundVirtualizer !== undefined ||
+      updates.dialogueEnhancer !== undefined ||
+      updates.bassEnhancer !== undefined;
+    this.dolbyConfig = {
+      ...this.dolbyConfig,
+      ...updates,
+      profile:
+        updates.profile !== undefined
+          ? updates.profile
+          : isTuningSliders
+            ? 'custom'
+            : this.dolbyConfig.profile,
+    };
+    saveStoredConfig(STORAGE_KEYS.DOLBY, this.dolbyConfig);
+    this.applyDolbyDspToNodes(false);
+    this.configVersion++;
+    this.syncNativeDspConfig();
+    this.notify();
+  }
+
+  public applyDolbyProfile(profile: Exclude<DolbyAudioProfile, 'custom'>) {
+    const preset = DOLBY_PROFILES[profile];
+    if (!preset) return;
+    this.setDolbyConfig({
+      enabled: true,
+      profile,
+      ...preset,
+    });
+  }
+
+  public resetDolbyConfig() {
+    this.setDolbyConfig({
+      enabled: false,
+      profile: 'music',
+      ...DOLBY_PROFILES.music,
+    });
   }
 
   public setDacConfig(updates: Partial<DacConfig>) {

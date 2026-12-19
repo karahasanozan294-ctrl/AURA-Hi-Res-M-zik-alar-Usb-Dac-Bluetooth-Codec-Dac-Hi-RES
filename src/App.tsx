@@ -28,6 +28,7 @@ import {
   ColorMode,
   DacConfig,
   DesignSkinId,
+  DolbyAudioConfig,
   PlaybackTransitionConfig,
   SleepTimerConfig,
   SubwooferConfig,
@@ -44,6 +45,24 @@ import { useLanguage } from './i18n/LanguageContext';
 
 export default function App() {
   const { t } = useLanguage();
+
+  // Keep canonical and OpenGraph URL aligned with the active public web origin
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (
+      window.location.protocol === 'app:' ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1'
+    ) {
+      return;
+    }
+    const currentUrl = window.location.origin + window.location.pathname;
+    const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (canonical) canonical.href = currentUrl;
+    const ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (ogUrl) ogUrl.content = currentUrl;
+  }, []);
+
   const [tracks, setTracks] = useState<AudioTrack[]>(DEFAULT_DEMO_TRACKS);
   const [currentTrack, setCurrentTrack] = useState<AudioTrack | null>(DEFAULT_DEMO_TRACKS[0]);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -86,6 +105,7 @@ export default function App() {
   const [powerSaveReason, setPowerSaveReason] = useState(t.sleepCompletedReason);
 
   const [subConfig, setSubConfig] = useState<SubwooferConfig>(audioEngine.subConfig);
+  const [dolbyConfig, setDolbyConfig] = useState<DolbyAudioConfig>(audioEngine.dolbyConfig);
   const [dacConfig, setDacConfig] = useState<DacConfig>(audioEngine.dacConfig);
   const [bluetoothConfig, setBluetoothConfig] = useState<BluetoothCodecConfig>(audioEngine.bluetoothConfig);
   const [transitionConfig, setTransitionConfig] = useState<PlaybackTransitionConfig>(audioEngine.transitionConfig);
@@ -349,6 +369,7 @@ export default function App() {
         setPreAmpDb(audioEngine.preAmpGainDb);
         setLimiterEnabled(audioEngine.limiterEnabled);
         setSubConfig({ ...audioEngine.subConfig });
+        setDolbyConfig({ ...audioEngine.dolbyConfig });
         setDacConfig({ ...audioEngine.dacConfig });
         setBluetoothConfig({ ...audioEngine.bluetoothConfig });
         setTransitionConfig({ ...audioEngine.transitionConfig });
@@ -1160,12 +1181,14 @@ export default function App() {
                 currentTrack={currentTrack}
                 dacConfig={dacConfig}
                 subConfig={subConfig}
+                dolbyConfig={dolbyConfig}
                 bluetoothConfig={bluetoothConfig}
                 transitionConfig={transitionConfig}
                 hardwareSampleRate={hardwareSampleRate}
                 limiterEnabled={limiterEnabled}
                 realQuality={realAudioQuality}
                 onOpenSettings={() => handleOpenSettingsWithTab('output')}
+                onOpenDolbySettings={() => handleOpenSettingsWithTab('dolby')}
               />
             </div>
 
@@ -1344,6 +1367,10 @@ export default function App() {
         onToggleFullscreen={handleToggleFullscreen}
         subConfig={subConfig}
         onSubConfigChange={(updates) => audioEngine.setSubwooferConfig(updates)}
+        dolbyConfig={dolbyConfig}
+        onDolbyConfigChange={(updates) => audioEngine.setDolbyConfig(updates)}
+        onApplyDolbyProfile={(profile) => audioEngine.applyDolbyProfile(profile)}
+        onResetDolby={() => audioEngine.resetDolbyConfig()}
         dacConfig={dacConfig}
         onDacConfigChange={(updates) => audioEngine.setDacConfig(updates)}
         bluetoothConfig={bluetoothConfig}
