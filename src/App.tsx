@@ -5,7 +5,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
-import { createTrackFromFile, DEFAULT_DEMO_TRACKS } from './audio/defaultTracks';
+import { createTrackFromFile } from './audio/defaultTracks';
 import { AnalogVuMeters } from './components/AnalogVuMeters';
 import { GoogleDriveModal } from './components/GoogleDriveModal';
 import { Header } from './components/Header';
@@ -64,8 +64,8 @@ export default function App() {
     if (ogUrl) ogUrl.content = currentUrl;
   }, []);
 
-  const [tracks, setTracks] = useState<AudioTrack[]>(DEFAULT_DEMO_TRACKS);
-  const [currentTrack, setCurrentTrack] = useState<AudioTrack | null>(DEFAULT_DEMO_TRACKS[0]);
+  const [tracks, setTracks] = useState<AudioTrack[]>([]);
+  const [currentTrack, setCurrentTrack] = useState<AudioTrack | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(0.85);
   const [isMuted, setIsMuted] = useState(false);
@@ -293,12 +293,10 @@ export default function App() {
 
   // Sync state with audioEngine & check offline / IndexedDB
   useEffect(() => {
-    // 1. Initialize default track in audioEngine
-    audioEngine.setTrack(DEFAULT_DEMO_TRACKS[0]);
-
-    // 2. Load saved offline music library from phone's IndexedDB + native backup
+    // Load saved offline music library from phone's IndexedDB + native backup (excluding any legacy demo tracks)
     MusicDatabase.loadSavedTracks().then((savedTracks) => {
-      if (savedTracks.length > 0) {
+      const userSavedTracks = savedTracks.filter((t) => t.sourceType !== 'demo');
+      if (userSavedTracks.length > 0) {
         const keyFor = (t: AudioTrack) => (t.nativePath || t.id).toLowerCase();
         const byKey = new Map<string, AudioTrack>();
 
@@ -307,7 +305,7 @@ export default function App() {
         for (const t of currentUserTracks) {
           byKey.set(keyFor(t), t);
         }
-        for (const s of savedTracks) {
+        for (const s of userSavedTracks) {
           const k = keyFor(s);
           if (!byKey.has(k)) {
             byKey.set(k, s);
@@ -315,14 +313,14 @@ export default function App() {
         }
 
         const recoveredFileTracks = Array.from(byKey.values());
-        const merged = [...recoveredFileTracks, ...DEFAULT_DEMO_TRACKS];
         setSavedCount(recoveredFileTracks.length);
-        setTracks(merged);
+        setTracks(recoveredFileTracks);
 
         if (!userModifiedLibraryRef.current) {
           const lastId = MusicDatabase.getLastTrackId();
           const resumedTrack =
-            (lastId ? merged.find((t) => t.id === lastId) : undefined) || recoveredFileTracks[0];
+            (lastId ? recoveredFileTracks.find((t) => t.id === lastId) : undefined) ||
+            recoveredFileTracks[0];
           setCurrentTrack(resumedTrack);
           audioEngine.setTrack(resumedTrack);
         }
@@ -518,7 +516,7 @@ export default function App() {
   const handlePlayPause = async () => {
     if (audioEngine.isPlaying) {
       audioEngine.pause();
-    } else {
+    } else if (currentTrack) {
       await audioEngine.play();
     }
   };
@@ -1050,8 +1048,9 @@ export default function App() {
     } catch {}
     await MusicDatabase.clearAll();
     setSavedCount(0);
-    setTracks(DEFAULT_DEMO_TRACKS);
-    handleSelectTrack(DEFAULT_DEMO_TRACKS[0]);
+    setTracks([]);
+    setCurrentTrack(null);
+    audioEngine.clearTrack();
   };
 
   const handleRemoveTrack = async (trackId: string) => {
@@ -1060,8 +1059,13 @@ export default function App() {
     const remaining = tracksRef.current.filter((t) => t.id !== trackId);
     setTracks(remaining);
     setSavedCount(remaining.filter((t) => t.sourceType !== 'demo').length);
-    if (currentTrack?.id === trackId && remaining.length > 0) {
-      handleSelectTrack(remaining[0]);
+    if (currentTrack?.id === trackId) {
+      if (remaining.length > 0) {
+        handleSelectTrack(remaining[0]);
+      } else {
+        setCurrentTrack(null);
+        audioEngine.clearTrack();
+      }
     }
   };
 

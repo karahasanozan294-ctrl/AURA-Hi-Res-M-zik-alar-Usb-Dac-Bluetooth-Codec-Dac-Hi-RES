@@ -1322,10 +1322,10 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           <div className="w-full aura-deck-surface border rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2.5">
             <div className="min-w-0 flex-1 text-left">
               <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight leading-tight truncate">
-                {currentTrack?.title || 'İki Deli'}
+                {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
               </h1>
               <p className="text-xs font-medium text-white/70 truncate mt-0.5">
-                {currentTrack?.artist || 'Hande Yener'}
+                {currentTrack?.artist || t.emptyNoMatchesHint}
                 {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
               </p>
             </div>
@@ -1350,10 +1350,10 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           <div className="w-full flex items-center justify-between gap-2">
             <div className="min-w-0 flex-1 text-left">
               <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight truncate">
-                {currentTrack?.title || 'İki Deli'}
+                {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
               </h1>
               <p className="text-xs sm:text-sm font-medium text-white/65 truncate mt-0.5">
-                {currentTrack?.artist || 'Hande Yener'}
+                {currentTrack?.artist || t.emptyNoMatchesHint}
                 {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
               </p>
             </div>
@@ -1397,10 +1397,10 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                 isVinyl ? 'tracking-wide' : ''
               }`}
             >
-              {currentTrack?.title || 'İki Deli'}
+              {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
             </h1>
             <p className="text-xs sm:text-sm font-medium text-white/70 mt-0.5 truncate max-w-full">
-              {currentTrack?.artist || 'Hande Yener'}
+              {currentTrack?.artist || t.emptyNoMatchesHint}
               {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
             </p>
           </div>

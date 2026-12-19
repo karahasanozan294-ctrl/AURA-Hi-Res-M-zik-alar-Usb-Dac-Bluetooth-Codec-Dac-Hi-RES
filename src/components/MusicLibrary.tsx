@@ -887,23 +887,25 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
           )}
 
           {/* Quick Track List Preview + Drag & Drop Box */}
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between px-1">
-              <h3 className="text-sm font-bold text-neutral-200 tracking-tight">
-                {t.allSongs} ({tracks.length})
-              </h3>
-              <button
-                type="button"
-                onClick={() => handleOpenCategory('all')}
-                className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer"
-              >
-                {t.seeAll}
-              </button>
+          {tracks.length > 0 && (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-sm font-bold text-neutral-200 tracking-tight">
+                  {t.allSongs} ({tracks.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => handleOpenCategory('all')}
+                  className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer"
+                >
+                  {t.seeAll}
+                </button>
+              </div>
+              <div className="flex flex-col gap-2">
+                {tracks.slice(0, 6).map(renderTrackRow)}
+              </div>
             </div>
-            <div className="flex flex-col gap-2">
-              {tracks.slice(0, 6).map(renderTrackRow)}
-            </div>
-          </div>
+          )}
 
           {/* Drag & Drop Quick Add Card */}
           <button

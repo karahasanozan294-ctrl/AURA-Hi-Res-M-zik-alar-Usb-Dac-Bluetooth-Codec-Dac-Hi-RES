@@ -408,10 +408,10 @@ class AudioEngine {
   public subConfig: SubwooferConfig = loadStoredConfig<SubwooferConfig>(
     STORAGE_KEYS.SUBWOOFER,
     {
-      enabled: true,
+      enabled: false,
       gainDb: 8,
       cutoffHz: 80,
-      dynamicBassEnabled: true,
+      dynamicBassEnabled: false,
       dynamicBassPunch: 65,
       dynamicBassLevel: 6,
       dynamicBassMode: 'punch',
@@ -440,8 +440,17 @@ class AudioEngine {
     STORAGE_KEYS.VIPER,
     {
       enabled: false,
-      profile: 'audiophile',
+      profile: 'custom',
       ...VIPER_PROFILES.audiophile,
+      convolverEnabled: false,
+      viperBassEnabled: false,
+      viperClarityEnabled: false,
+      fieldSurroundEnabled: false,
+      differentialSurroundEnabled: false,
+      dynamicSystemEnabled: false,
+      tubeSimulatorEnabled: false,
+      cureTechEnabled: false,
+      viperDynamicBassEnabled: false,
     }
   );
 
@@ -453,13 +462,13 @@ class AudioEngine {
       targetSampleRate: 96000,
       dither: 'tpdf',
       oversamplingFactor: 2,
-      hardwareBypassEnabled: true,
-      usbDacMode: true,
-      bitPerfectTransfer: true,
+      hardwareBypassEnabled: false,
+      usbDacMode: false,
+      bitPerfectTransfer: false,
       outputDriver: 'audiotrack',
       sampleFormatMode: 'auto',
       sampleRateMode: 'follow',
-      pipeline64Bit: 'enabled',
+      pipeline64Bit: 'disabled',
       selectedUsbDac: {
         id: 'usb-dac-reference',
         name: 'USB Audio Class 2.0 DAC (Direct Asynchronous)',
@@ -468,7 +477,7 @@ class AudioEngine {
         supportedRates: [44100, 48000, 88200, 96000, 176400, 192000, 384000, 748000],
         supportedBits: ['16', '24', '32'],
         isConnected: true,
-        isExclusiveDirect: true,
+        isExclusiveDirect: false,
         dsdSupport: true,
         clockJitterPicoSec: 0.8,
       },
@@ -483,7 +492,7 @@ class AudioEngine {
       sampleRate: 96000,
       bitDepth: '24',
       bitrateKbps: 990,
-      isHardwareBypassed: true,
+      isHardwareBypassed: false,
       adaptiveBitrate: false,
     }
   );
@@ -529,6 +538,10 @@ class AudioEngine {
     this.createAudioElements();
     this.attachNativeMediaCommandListener();
     this.attachDeviceChangeListener();
+    // Immediately push persisted DSP & driver configuration to native bridge on startup
+    try {
+      this.syncNativeDspConfig();
+    } catch {}
   }
 
   private isRefreshingOutput = false;
@@ -1818,7 +1831,7 @@ class AudioEngine {
       sampleFormatMode: this.dacConfig.sampleFormatMode || 'auto',
       sampleRateMode: this.dacConfig.sampleRateMode || 'follow',
       targetSampleRate: this.dacConfig.targetSampleRate,
-      pipeline64Bit: this.dacConfig.pipeline64Bit || 'enabled',
+      pipeline64Bit: this.dacConfig.pipeline64Bit || 'disabled',
       eqGains: this.eqBands.map((b) => b.gain),
       dolbyEnabled: this.dolbyConfig.enabled,
       dolbyProfile: this.dolbyConfig.profile,
@@ -2359,6 +2372,7 @@ class AudioEngine {
   }
 
   public async play() {
+    if (!this.currentTrack) return;
     await this.initContext();
 
     if (
@@ -2659,6 +2673,21 @@ class AudioEngine {
 
   public stop() {
     this.stopAllAudio();
+    this.notify();
+  }
+
+  public clearTrack() {
+    this.currentSetTrackSeq++;
+    this.stopAllAudio();
+    this.currentTrack = null;
+    this.nextTrack = null;
+    this.currentBuffer = null;
+    this.nextBuffer = null;
+    this.isBufferPlaying = false;
+    this.isNativeDirectPlaying = false;
+    this.isNextTrackBuffered = false;
+    this.duration = 0;
+    this.currentTime = 0;
     this.notify();
   }
 
