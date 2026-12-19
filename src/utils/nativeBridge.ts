@@ -137,6 +137,27 @@ export interface NativeDspConfig {
   dolbyBassEnhancer?: number;
   dolbyVolumeLeveler?: boolean;
   dolbyIntelligentEq?: boolean;
+  viperEnabled?: boolean;
+  viperProfile?: string;
+  viperConvolverEnabled?: boolean;
+  viperConvolverPreset?: string;
+  viperConvolverMix?: number;
+  viperBassEnabled?: boolean;
+  viperBassMode?: string;
+  viperBassFreqHz?: number;
+  viperBassGainDb?: number;
+  viperClarityEnabled?: boolean;
+  viperClarityMode?: string;
+  viperClarityGainDb?: number;
+  viperFieldSurroundEnabled?: boolean;
+  viperFieldSurroundDepth?: number;
+  viperFieldSurroundMidImage?: number;
+  viperDiffSurroundEnabled?: boolean;
+  viperDiffDelayMs?: number;
+  viperDynamicSystemEnabled?: boolean;
+  viperDynamicSystemStrength?: number;
+  viperTubeSimulatorEnabled?: boolean;
+  viperCureTechEnabled?: boolean;
 }
 
 export interface DeviceMusicFolderInfo {

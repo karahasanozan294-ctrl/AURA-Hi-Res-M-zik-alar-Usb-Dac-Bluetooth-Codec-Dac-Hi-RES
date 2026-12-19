@@ -28,6 +28,47 @@ export interface DolbyAudioConfig {
   intelligentEq: boolean; // Profile-tuned acoustic EQ contour
 }
 
+export type ViperProfile =
+  | 'audiophile'
+  | 'basshead'
+  | 'vocal_tube'
+  | 'stage_3d'
+  | 'balanced'
+  | 'custom';
+
+export type ViperBassMode = 'natural' | 'pure' | 'subwoofer';
+export type ViperClarityMode = 'natural' | 'ozone' | 'xhifi';
+export type ViperConvolverPreset =
+  | 'studio_monitor'
+  | 'tube_preamp'
+  | 'concert_hall'
+  | 'club_rig'
+  | 'vinyl_master';
+
+export interface ViperConfig {
+  enabled: boolean;
+  profile: ViperProfile;
+  convolverEnabled: boolean;
+  convolverPreset: ViperConvolverPreset;
+  convolverMix: number; // 0 to 100%
+  viperBassEnabled: boolean;
+  viperBassMode: ViperBassMode;
+  viperBassFreqHz: number; // 40 to 100 Hz
+  viperBassGainDb: number; // 0 to 16 dB
+  viperClarityEnabled: boolean;
+  viperClarityMode: ViperClarityMode;
+  viperClarityGainDb: number; // 0 to 14 dB
+  fieldSurroundEnabled: boolean;
+  fieldSurroundDepth: number; // 0 to 100%
+  fieldSurroundMidImage: number; // 0 to 100%
+  differentialSurroundEnabled: boolean;
+  differentialDelayMs: number; // 2 to 20 ms
+  dynamicSystemEnabled: boolean;
+  dynamicSystemStrength: number; // 0 to 100%
+  tubeSimulatorEnabled: boolean;
+  cureTechEnabled: boolean;
+}
+
 export interface UsbDacDevice {
   id: string;
   name: string;

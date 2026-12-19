@@ -13,6 +13,11 @@ import {
   SubwooferConfig,
   TargetSampleRate,
   UsbDacDevice,
+  ViperBassMode,
+  ViperClarityMode,
+  ViperConfig,
+  ViperConvolverPreset,
+  ViperProfile,
 } from '../types/audio';
 import {
   generateAcousticBassTrack,
@@ -89,9 +94,121 @@ export const DOLBY_PROFILES: Record<
   },
 };
 
+export const VIPER_PROFILES: Record<
+  Exclude<ViperProfile, 'custom'>,
+  Omit<ViperConfig, 'enabled' | 'profile'>
+> = {
+  balanced: {
+    convolverEnabled: true,
+    convolverPreset: 'studio_monitor',
+    convolverMix: 25,
+    viperBassEnabled: true,
+    viperBassMode: 'natural',
+    viperBassFreqHz: 60,
+    viperBassGainDb: 4,
+    viperClarityEnabled: true,
+    viperClarityMode: 'natural',
+    viperClarityGainDb: 4,
+    fieldSurroundEnabled: true,
+    fieldSurroundDepth: 40,
+    fieldSurroundMidImage: 55,
+    differentialSurroundEnabled: false,
+    differentialDelayMs: 5,
+    dynamicSystemEnabled: true,
+    dynamicSystemStrength: 45,
+    tubeSimulatorEnabled: false,
+    cureTechEnabled: false,
+  },
+  audiophile: {
+    convolverEnabled: true,
+    convolverPreset: 'studio_monitor',
+    convolverMix: 35,
+    viperBassEnabled: true,
+    viperBassMode: 'pure',
+    viperBassFreqHz: 55,
+    viperBassGainDb: 5,
+    viperClarityEnabled: true,
+    viperClarityMode: 'xhifi',
+    viperClarityGainDb: 6,
+    fieldSurroundEnabled: true,
+    fieldSurroundDepth: 50,
+    fieldSurroundMidImage: 65,
+    differentialSurroundEnabled: true,
+    differentialDelayMs: 5,
+    dynamicSystemEnabled: true,
+    dynamicSystemStrength: 60,
+    tubeSimulatorEnabled: false,
+    cureTechEnabled: true,
+  },
+  basshead: {
+    convolverEnabled: true,
+    convolverPreset: 'club_rig',
+    convolverMix: 40,
+    viperBassEnabled: true,
+    viperBassMode: 'subwoofer',
+    viperBassFreqHz: 52,
+    viperBassGainDb: 11,
+    viperClarityEnabled: true,
+    viperClarityMode: 'ozone',
+    viperClarityGainDb: 5,
+    fieldSurroundEnabled: true,
+    fieldSurroundDepth: 65,
+    fieldSurroundMidImage: 45,
+    differentialSurroundEnabled: true,
+    differentialDelayMs: 8,
+    dynamicSystemEnabled: true,
+    dynamicSystemStrength: 80,
+    tubeSimulatorEnabled: true,
+    cureTechEnabled: false,
+  },
+  vocal_tube: {
+    convolverEnabled: true,
+    convolverPreset: 'tube_preamp',
+    convolverMix: 45,
+    viperBassEnabled: true,
+    viperBassMode: 'natural',
+    viperBassFreqHz: 65,
+    viperBassGainDb: 3,
+    viperClarityEnabled: true,
+    viperClarityMode: 'xhifi',
+    viperClarityGainDb: 7,
+    fieldSurroundEnabled: true,
+    fieldSurroundDepth: 35,
+    fieldSurroundMidImage: 80,
+    differentialSurroundEnabled: false,
+    differentialDelayMs: 4,
+    dynamicSystemEnabled: true,
+    dynamicSystemStrength: 35,
+    tubeSimulatorEnabled: true,
+    cureTechEnabled: true,
+  },
+  stage_3d: {
+    convolverEnabled: true,
+    convolverPreset: 'concert_hall',
+    convolverMix: 55,
+    viperBassEnabled: true,
+    viperBassMode: 'pure',
+    viperBassFreqHz: 60,
+    viperBassGainDb: 6,
+    viperClarityEnabled: true,
+    viperClarityMode: 'ozone',
+    viperClarityGainDb: 6,
+    fieldSurroundEnabled: true,
+    fieldSurroundDepth: 90,
+    fieldSurroundMidImage: 55,
+    differentialSurroundEnabled: true,
+    differentialDelayMs: 12,
+    dynamicSystemEnabled: true,
+    dynamicSystemStrength: 70,
+    tubeSimulatorEnabled: false,
+    cureTechEnabled: true,
+  },
+};
+
 const STORAGE_KEYS = {
   SUBWOOFER: 'aurasub_sub_config',
   DOLBY: 'aurasub_dolby_config',
+  VIPER: 'aurasub_viper_config',
   DAC: 'aurasub_dac_config',
   BLUETOOTH: 'aurasub_bluetooth_config',
   TRANSITION: 'aurasub_transition_config',
@@ -185,6 +302,31 @@ class AudioEngine {
   private dolbySpatialWetR: GainNode | null = null;
   private dolbyLeveler: DynamicsCompressorNode | null = null;
   private dolbyMakeupGain: GainNode | null = null;
+
+  // ViPER4Android FX DSP Branch
+  private viperBassShelf: BiquadFilterNode | null = null;
+  private viperBassPunchPeak: BiquadFilterNode | null = null;
+  private viperClarityFilter: BiquadFilterNode | null = null;
+  private viperClarityAirFilter: BiquadFilterNode | null = null;
+  private viperDynamicLowShelf: BiquadFilterNode | null = null;
+  private viperDynamicHighShelf: BiquadFilterNode | null = null;
+  private viperCureFilter: BiquadFilterNode | null = null;
+  private viperTubeShaper: WaveShaperNode | null = null;
+  private viperDryGain: GainNode | null = null;
+  private viperConvolver: ConvolverNode | null = null;
+  private viperWetGain: GainNode | null = null;
+  private viperConvSum: GainNode | null = null;
+  private viperSplitter: ChannelSplitterNode | null = null;
+  private viperMerger: ChannelMergerNode | null = null;
+  private viperDirectGainL: GainNode | null = null;
+  private viperDirectGainR: GainNode | null = null;
+  private viperCrossGainRtoL: GainNode | null = null;
+  private viperCrossGainLtoR: GainNode | null = null;
+  private viperDiffDelayR: DelayNode | null = null;
+  private viperOutGain: GainNode | null = null;
+  private activeViperConvolverPreset: ViperConvolverPreset | '' = '';
+  private activeViperConvolverSr = 0;
+
   private limiterNode: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
 
@@ -265,6 +407,16 @@ class AudioEngine {
       bassEnhancer: 60,
       volumeLeveler: false,
       intelligentEq: true,
+    }
+  );
+
+  // ViPER4Android FX DSP Configuration (Persisted)
+  public viperConfig: ViperConfig = loadStoredConfig<ViperConfig>(
+    STORAGE_KEYS.VIPER,
+    {
+      enabled: false,
+      profile: 'audiophile',
+      ...VIPER_PROFILES.audiophile,
     }
   );
 
@@ -568,6 +720,7 @@ class AudioEngine {
         await this.ctx.close();
       } catch {}
       this.ctx = null;
+      this.activeViperConvolverSr = 0;
     }
     this.mediaSourceA = null;
     this.mediaSourceB = null;
@@ -1446,6 +1599,92 @@ class AudioEngine {
     this.dolbyMerger.connect(this.dolbyLeveler);
     this.dolbyLeveler.connect(this.dolbyMakeupGain);
 
+    // 6e. ViPER4Android FX DSP Engine (VIPER Bass, Clarity, Dynamic System, 6N1J Tube, Convolver IR, Field/Diff Surround, Cure Tech+)
+    this.viperBassShelf = this.ctx.createBiquadFilter();
+    this.viperBassShelf.type = 'lowshelf';
+    this.viperBassShelf.frequency.value = this.viperConfig.viperBassFreqHz;
+
+    this.viperBassPunchPeak = this.ctx.createBiquadFilter();
+    this.viperBassPunchPeak.type = 'peaking';
+    this.viperBassPunchPeak.frequency.value = this.viperConfig.viperBassFreqHz;
+    this.viperBassPunchPeak.Q.value = 1.45;
+
+    this.viperClarityFilter = this.ctx.createBiquadFilter();
+    this.viperClarityFilter.type = 'peaking';
+    this.viperClarityFilter.frequency.value = 3400;
+    this.viperClarityFilter.Q.value = 1.1;
+
+    this.viperClarityAirFilter = this.ctx.createBiquadFilter();
+    this.viperClarityAirFilter.type = 'highshelf';
+    this.viperClarityAirFilter.frequency.value = 9500;
+
+    this.viperDynamicLowShelf = this.ctx.createBiquadFilter();
+    this.viperDynamicLowShelf.type = 'lowshelf';
+    this.viperDynamicLowShelf.frequency.value = 85;
+
+    this.viperDynamicHighShelf = this.ctx.createBiquadFilter();
+    this.viperDynamicHighShelf.type = 'highshelf';
+    this.viperDynamicHighShelf.frequency.value = 8200;
+
+    this.viperCureFilter = this.ctx.createBiquadFilter();
+    this.viperCureFilter.type = 'peaking';
+    this.viperCureFilter.frequency.value = 4600;
+    this.viperCureFilter.Q.value = 1.2;
+
+    this.viperTubeShaper = this.ctx.createWaveShaper();
+    this.viperTubeShaper.oversample = '2x';
+    this.updateViperTubeCurve();
+
+    this.viperDryGain = this.ctx.createGain();
+    this.viperConvolver = this.ctx.createConvolver();
+    this.viperConvolver.normalize = true;
+    this.viperWetGain = this.ctx.createGain();
+    this.viperConvSum = this.ctx.createGain();
+    this.viperConvSum.gain.value = 1.0;
+
+    this.viperSplitter = this.ctx.createChannelSplitter(2);
+    this.viperMerger = this.ctx.createChannelMerger(2);
+    this.viperDirectGainL = this.ctx.createGain();
+    this.viperDirectGainR = this.ctx.createGain();
+    this.viperCrossGainRtoL = this.ctx.createGain();
+    this.viperCrossGainLtoR = this.ctx.createGain();
+    this.viperDiffDelayR = this.ctx.createDelay(0.05);
+    this.viperOutGain = this.ctx.createGain();
+    this.viperOutGain.gain.value = 1.0;
+
+    // Wire ViPER serial stages -> Convolver Dry/Wet -> Spatial Matrix -> Master Limiter
+    this.dolbyMakeupGain.connect(this.viperBassShelf);
+    this.viperBassShelf.connect(this.viperBassPunchPeak);
+    this.viperBassPunchPeak.connect(this.viperClarityFilter);
+    this.viperClarityFilter.connect(this.viperClarityAirFilter);
+    this.viperClarityAirFilter.connect(this.viperDynamicLowShelf);
+    this.viperDynamicLowShelf.connect(this.viperDynamicHighShelf);
+    this.viperDynamicHighShelf.connect(this.viperCureFilter);
+    this.viperCureFilter.connect(this.viperTubeShaper);
+
+    this.viperTubeShaper.connect(this.viperDryGain);
+    this.viperDryGain.connect(this.viperConvSum);
+
+    this.viperTubeShaper.connect(this.viperConvolver);
+    this.viperConvolver.connect(this.viperWetGain);
+    this.viperWetGain.connect(this.viperConvSum);
+
+    this.viperConvSum.connect(this.viperSplitter);
+    this.viperSplitter.connect(this.viperDirectGainL, 0);
+    this.viperDirectGainL.connect(this.viperMerger, 0, 0);
+
+    this.viperSplitter.connect(this.viperDirectGainR, 1);
+    this.viperDirectGainR.connect(this.viperDiffDelayR);
+    this.viperDiffDelayR.connect(this.viperMerger, 0, 1);
+
+    this.viperSplitter.connect(this.viperCrossGainRtoL, 1);
+    this.viperCrossGainRtoL.connect(this.viperMerger, 0, 0);
+
+    this.viperSplitter.connect(this.viperCrossGainLtoR, 0);
+    this.viperCrossGainLtoR.connect(this.viperMerger, 0, 1);
+
+    this.viperMerger.connect(this.viperOutGain);
+
     // 7. Master Brickwall Limiter
     this.limiterNode = this.ctx.createDynamicsCompressor();
     this.limiterNode.threshold.value = this.limiterEnabled ? -0.4 : 0;
@@ -1458,9 +1697,10 @@ class AudioEngine {
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = this.isMuted ? 0 : Math.pow(this.volume, 2);
 
-    this.dolbyMakeupGain.connect(this.limiterNode);
+    this.viperOutGain.connect(this.limiterNode);
     this.limiterNode.connect(this.masterGain);
     this.applyDolbyDspToNodes(true);
+    this.applyViperDspToNodes(true);
 
     // 9. Stereo Splitter & Analysers
     this.splitterNode = this.ctx.createChannelSplitter(2);
@@ -1533,6 +1773,27 @@ class AudioEngine {
       dolbyBassEnhancer: this.dolbyConfig.bassEnhancer,
       dolbyVolumeLeveler: this.dolbyConfig.volumeLeveler,
       dolbyIntelligentEq: this.dolbyConfig.intelligentEq,
+      viperEnabled: this.viperConfig.enabled,
+      viperProfile: this.viperConfig.profile,
+      viperConvolverEnabled: this.viperConfig.convolverEnabled,
+      viperConvolverPreset: this.viperConfig.convolverPreset,
+      viperConvolverMix: this.viperConfig.convolverMix,
+      viperBassEnabled: this.viperConfig.viperBassEnabled,
+      viperBassMode: this.viperConfig.viperBassMode,
+      viperBassFreqHz: this.viperConfig.viperBassFreqHz,
+      viperBassGainDb: this.viperConfig.viperBassGainDb,
+      viperClarityEnabled: this.viperConfig.viperClarityEnabled,
+      viperClarityMode: this.viperConfig.viperClarityMode,
+      viperClarityGainDb: this.viperConfig.viperClarityGainDb,
+      viperFieldSurroundEnabled: this.viperConfig.fieldSurroundEnabled,
+      viperFieldSurroundDepth: this.viperConfig.fieldSurroundDepth,
+      viperFieldSurroundMidImage: this.viperConfig.fieldSurroundMidImage,
+      viperDiffSurroundEnabled: this.viperConfig.differentialSurroundEnabled,
+      viperDiffDelayMs: this.viperConfig.differentialDelayMs,
+      viperDynamicSystemEnabled: this.viperConfig.dynamicSystemEnabled,
+      viperDynamicSystemStrength: this.viperConfig.dynamicSystemStrength,
+      viperTubeSimulatorEnabled: this.viperConfig.tubeSimulatorEnabled,
+      viperCureTechEnabled: this.viperConfig.cureTechEnabled,
     });
   }
 
@@ -2647,6 +2908,270 @@ class AudioEngine {
       enabled: false,
       profile: 'music',
       ...DOLBY_PROFILES.music,
+    });
+  }
+
+  private updateViperTubeCurve() {
+    if (!this.viperTubeShaper) return;
+    const n = 2048;
+    const curve = new Float32Array(n);
+    const tubeOn = this.viperConfig.enabled && this.viperConfig.tubeSimulatorEnabled;
+    if (!tubeOn) {
+      for (let i = 0; i < n; i++) {
+        curve[i] = (i * 2) / n - 1;
+      }
+      this.viperTubeShaper.curve = curve;
+      return;
+    }
+
+    // 6N1J Triode Vacuum Tube asymmetric even+odd warm saturation
+    const normFactor = Math.tanh(1.45);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      const triode = Math.tanh(x * 1.45 + 0.14 * x * x - 0.04 * x * x * x) / normFactor;
+      curve[i] = Math.max(-1, Math.min(1, triode));
+    }
+    this.viperTubeShaper.curve = curve;
+  }
+
+  private ensureViperConvolverBuffer() {
+    if (!this.ctx || !this.viperConvolver) return;
+    const preset = this.viperConfig.convolverPreset;
+    const sr = this.ctx.sampleRate || 48000;
+    if (this.activeViperConvolverPreset === preset && this.activeViperConvolverSr === sr) {
+      return;
+    }
+    this.activeViperConvolverPreset = preset;
+    this.activeViperConvolverSr = sr;
+
+    const durationSec =
+      preset === 'concert_hall'
+        ? 0.24
+        : preset === 'club_rig'
+          ? 0.11
+          : preset === 'studio_monitor'
+            ? 0.032
+            : 0.022;
+    const len = Math.max(256, Math.floor(sr * durationSec));
+    const ir = this.ctx.createBuffer(2, len, sr);
+    const L = ir.getChannelData(0);
+    const R = ir.getChannelData(1);
+
+    // Deterministic pseudo-random generator for reproducible acoustic IR tails
+    let seed = 1337;
+    const nextRand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return ((seed - 1) / 2147483646) * 2 - 1;
+    };
+
+    L[0] = 0.85;
+    R[0] = 0.85;
+
+    let lpL = 0;
+    let lpR = 0;
+    const damp =
+      preset === 'tube_preamp'
+        ? 0.35
+        : preset === 'vinyl_master'
+          ? 0.42
+          : preset === 'concert_hall'
+            ? 0.52
+            : 0.68;
+
+    for (let i = 1; i < len; i++) {
+      const t = i / sr;
+      const progress = i / len;
+      let env = Math.exp(-progress * (preset === 'concert_hall' ? 5.2 : 7.5));
+      if (preset === 'club_rig') {
+        env *= 0.85 + 0.15 * Math.cos(2 * Math.PI * 62 * t);
+      } else if (preset === 'tube_preamp') {
+        env *= 0.9 + 0.1 * Math.sin(2 * Math.PI * 140 * t);
+      }
+
+      const rawL = nextRand();
+      const rawR = nextRand();
+      lpL = lpL + damp * (rawL - lpL);
+      lpR = lpR + damp * (rawR - lpR);
+
+      let tapL = lpL * env * 0.16;
+      let tapR = lpR * env * 0.16;
+
+      // Distinct early reflection peaks for acoustic realism
+      if (i === Math.floor(sr * 0.0045)) tapL += 0.28;
+      if (i === Math.floor(sr * 0.0062)) tapR += 0.26;
+      if (len > Math.floor(sr * 0.015) && i === Math.floor(sr * 0.012)) tapL += 0.15;
+      if (len > Math.floor(sr * 0.018) && i === Math.floor(sr * 0.015)) tapR += 0.14;
+
+      L[i] = tapL;
+      R[i] = tapR;
+    }
+
+    this.viperConvolver.buffer = ir;
+  }
+
+  private applyViperDspToNodes(immediate = false) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const setParam = (param: AudioParam | undefined, value: number) => {
+      if (!param) return;
+      if (immediate) {
+        param.value = value;
+      } else {
+        param.setTargetAtTime(value, t, 0.025);
+      }
+    };
+
+    const on = this.viperConfig.enabled;
+
+    // 1. VIPER Bass (Natural / Pure / Subwoofer)
+    const bassOn = on && this.viperConfig.viperBassEnabled;
+    const bassFreq = Math.max(40, Math.min(100, this.viperConfig.viperBassFreqHz));
+    const bassGain = bassOn ? Math.max(0, Math.min(16, this.viperConfig.viperBassGainDb)) : 0;
+    const bassMode: ViperBassMode = this.viperConfig.viperBassMode;
+
+    setParam(this.viperBassShelf?.frequency, bassFreq);
+    setParam(this.viperBassPunchPeak?.frequency, bassMode === 'pure' ? bassFreq * 1.15 : bassFreq * 0.92);
+
+    if (!bassOn) {
+      setParam(this.viperBassShelf?.gain, 0);
+      setParam(this.viperBassPunchPeak?.gain, 0);
+    } else if (bassMode === 'natural') {
+      setParam(this.viperBassShelf?.gain, bassGain * 0.72);
+      setParam(this.viperBassPunchPeak?.gain, bassGain * 0.25);
+    } else if (bassMode === 'pure') {
+      setParam(this.viperBassShelf?.gain, bassGain * 0.45);
+      setParam(this.viperBassPunchPeak?.gain, bassGain * 0.65);
+    } else {
+      // subwoofer mode: heavy sub shelf + resonant punch peak
+      setParam(this.viperBassShelf?.gain, bassGain * 0.92);
+      setParam(this.viperBassPunchPeak?.gain, bassGain * 0.42);
+    }
+
+    // 2. VIPER Clarity (Natural / OZone+ / XHiFi)
+    const clarityOn = on && this.viperConfig.viperClarityEnabled;
+    const clarityDb = clarityOn ? Math.max(0, Math.min(14, this.viperConfig.viperClarityGainDb)) : 0;
+    const clarityMode: ViperClarityMode = this.viperConfig.viperClarityMode;
+    if (!clarityOn) {
+      setParam(this.viperClarityFilter?.gain, 0);
+      setParam(this.viperClarityAirFilter?.gain, 0);
+    } else if (clarityMode === 'natural') {
+      setParam(this.viperClarityFilter?.frequency, 3600);
+      setParam(this.viperClarityFilter?.gain, clarityDb * 0.35);
+      setParam(this.viperClarityAirFilter?.frequency, 9000);
+      setParam(this.viperClarityAirFilter?.gain, clarityDb * 0.55);
+    } else if (clarityMode === 'ozone') {
+      setParam(this.viperClarityFilter?.frequency, 5200);
+      setParam(this.viperClarityFilter?.gain, clarityDb * 0.45);
+      setParam(this.viperClarityAirFilter?.frequency, 11500);
+      setParam(this.viperClarityAirFilter?.gain, clarityDb * 0.75);
+    } else {
+      // xhifi
+      setParam(this.viperClarityFilter?.frequency, 2900);
+      setParam(this.viperClarityFilter?.gain, clarityDb * 0.62);
+      setParam(this.viperClarityAirFilter?.frequency, 10000);
+      setParam(this.viperClarityAirFilter?.gain, clarityDb * 0.58);
+    }
+
+    // 3. Dynamic System (Psychoacoustic Headphone Contour)
+    const dynStrength = on && this.viperConfig.dynamicSystemEnabled
+      ? Math.max(0, Math.min(100, this.viperConfig.dynamicSystemStrength)) / 100
+      : 0;
+    setParam(this.viperDynamicLowShelf?.gain, dynStrength * 3.8);
+    setParam(this.viperDynamicHighShelf?.gain, dynStrength * 3.2);
+
+    // 4. Cure Tech+ Ear Fatigue Relief + Binaural Crossfeed
+    const cureOn = on && this.viperConfig.cureTechEnabled;
+    setParam(this.viperCureFilter?.gain, cureOn ? -1.8 : 0);
+
+    // 5. 6N1J Tube Simulator
+    this.updateViperTubeCurve();
+
+    // 6. Convolver (IRS Dry/Wet Matrix)
+    if (on && this.viperConfig.convolverEnabled) {
+      this.ensureViperConvolverBuffer();
+      const mix = Math.max(0, Math.min(100, this.viperConfig.convolverMix)) / 100;
+      setParam(this.viperDryGain?.gain, 1.0 - mix * 0.32);
+      setParam(this.viperWetGain?.gain, mix * 0.58);
+    } else {
+      setParam(this.viperDryGain?.gain, 1.0);
+      setParam(this.viperWetGain?.gain, 0.0);
+    }
+
+    // 7. Field Surround (M/S Matrix) + Differential Surround (Haas Delay) + Cure Tech+ Crossfeed
+    const fieldOn = on && this.viperConfig.fieldSurroundEnabled;
+    const width = fieldOn ? (Math.max(0, Math.min(100, this.viperConfig.fieldSurroundDepth)) / 100) * 0.45 : 0;
+    const midScale = fieldOn ? 0.75 + (Math.max(0, Math.min(100, this.viperConfig.fieldSurroundMidImage)) / 100) * 0.45 : 1.0;
+    const crossfeed = cureOn ? 0.14 : 0;
+
+    const gDirect = 0.5 * (midScale + 1.0 + width) * (1.0 - crossfeed * 0.45);
+    const gCross = 0.5 * (midScale - 1.0 - width) + crossfeed * 0.45;
+
+    setParam(this.viperDirectGainL?.gain, gDirect);
+    setParam(this.viperDirectGainR?.gain, gDirect);
+    setParam(this.viperCrossGainRtoL?.gain, gCross);
+    setParam(this.viperCrossGainLtoR?.gain, gCross);
+
+    const diffDelaySec =
+      on && this.viperConfig.differentialSurroundEnabled
+        ? Math.max(2, Math.min(20, this.viperConfig.differentialDelayMs)) / 1000
+        : 0;
+    setParam(this.viperDiffDelayR?.delayTime, diffDelaySec);
+  }
+
+  public setViperConfig(updates: Partial<ViperConfig>) {
+    const isTuningModules =
+      updates.convolverEnabled !== undefined ||
+      updates.convolverPreset !== undefined ||
+      updates.convolverMix !== undefined ||
+      updates.viperBassEnabled !== undefined ||
+      updates.viperBassMode !== undefined ||
+      updates.viperBassFreqHz !== undefined ||
+      updates.viperBassGainDb !== undefined ||
+      updates.viperClarityEnabled !== undefined ||
+      updates.viperClarityMode !== undefined ||
+      updates.viperClarityGainDb !== undefined ||
+      updates.fieldSurroundEnabled !== undefined ||
+      updates.fieldSurroundDepth !== undefined ||
+      updates.fieldSurroundMidImage !== undefined ||
+      updates.differentialSurroundEnabled !== undefined ||
+      updates.differentialDelayMs !== undefined ||
+      updates.dynamicSystemEnabled !== undefined ||
+      updates.dynamicSystemStrength !== undefined ||
+      updates.tubeSimulatorEnabled !== undefined ||
+      updates.cureTechEnabled !== undefined;
+
+    this.viperConfig = {
+      ...this.viperConfig,
+      ...updates,
+      profile:
+        updates.profile !== undefined
+          ? updates.profile
+          : isTuningModules
+            ? 'custom'
+            : this.viperConfig.profile,
+    };
+    saveStoredConfig(STORAGE_KEYS.VIPER, this.viperConfig);
+    this.applyViperDspToNodes(false);
+    this.configVersion++;
+    this.syncNativeDspConfig();
+    this.notify();
+  }
+
+  public applyViperProfile(profile: Exclude<ViperProfile, 'custom'>) {
+    const preset = VIPER_PROFILES[profile];
+    if (!preset) return;
+    this.setViperConfig({
+      enabled: true,
+      profile,
+      ...preset,
+    });
+  }
+
+  public resetViperConfig() {
+    this.setViperConfig({
+      enabled: false,
+      profile: 'audiophile',
+      ...VIPER_PROFILES.audiophile,
     });
   }
 

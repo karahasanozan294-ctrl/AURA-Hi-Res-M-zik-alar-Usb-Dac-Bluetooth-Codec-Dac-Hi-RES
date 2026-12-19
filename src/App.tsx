@@ -34,6 +34,7 @@ import {
   SubwooferConfig,
   ThemeId,
   UsbDacDevice,
+  ViperConfig,
 } from './types/audio';
 import { getDesignPreset } from './utils/appDesigns';
 import { MusicDatabase } from './utils/musicDatabase';
@@ -106,6 +107,7 @@ export default function App() {
 
   const [subConfig, setSubConfig] = useState<SubwooferConfig>(audioEngine.subConfig);
   const [dolbyConfig, setDolbyConfig] = useState<DolbyAudioConfig>(audioEngine.dolbyConfig);
+  const [viperConfig, setViperConfig] = useState<ViperConfig>(audioEngine.viperConfig);
   const [dacConfig, setDacConfig] = useState<DacConfig>(audioEngine.dacConfig);
   const [bluetoothConfig, setBluetoothConfig] = useState<BluetoothCodecConfig>(audioEngine.bluetoothConfig);
   const [transitionConfig, setTransitionConfig] = useState<PlaybackTransitionConfig>(audioEngine.transitionConfig);
@@ -370,6 +372,7 @@ export default function App() {
         setLimiterEnabled(audioEngine.limiterEnabled);
         setSubConfig({ ...audioEngine.subConfig });
         setDolbyConfig({ ...audioEngine.dolbyConfig });
+        setViperConfig({ ...audioEngine.viperConfig });
         setDacConfig({ ...audioEngine.dacConfig });
         setBluetoothConfig({ ...audioEngine.bluetoothConfig });
         setTransitionConfig({ ...audioEngine.transitionConfig });
@@ -1182,6 +1185,7 @@ export default function App() {
                 dacConfig={dacConfig}
                 subConfig={subConfig}
                 dolbyConfig={dolbyConfig}
+                viperConfig={viperConfig}
                 bluetoothConfig={bluetoothConfig}
                 transitionConfig={transitionConfig}
                 hardwareSampleRate={hardwareSampleRate}
@@ -1189,6 +1193,7 @@ export default function App() {
                 realQuality={realAudioQuality}
                 onOpenSettings={() => handleOpenSettingsWithTab('output')}
                 onOpenDolbySettings={() => handleOpenSettingsWithTab('dolby')}
+                onOpenViperSettings={() => handleOpenSettingsWithTab('viper')}
               />
             </div>
 
@@ -1371,6 +1376,10 @@ export default function App() {
         onDolbyConfigChange={(updates) => audioEngine.setDolbyConfig(updates)}
         onApplyDolbyProfile={(profile) => audioEngine.applyDolbyProfile(profile)}
         onResetDolby={() => audioEngine.resetDolbyConfig()}
+        viperConfig={viperConfig}
+        onViperConfigChange={(updates) => audioEngine.setViperConfig(updates)}
+        onApplyViperProfile={(profile) => audioEngine.applyViperProfile(profile)}
+        onResetViper={() => audioEngine.resetViperConfig()}
         dacConfig={dacConfig}
         onDacConfigChange={(updates) => audioEngine.setDacConfig(updates)}
         bluetoothConfig={bluetoothConfig}

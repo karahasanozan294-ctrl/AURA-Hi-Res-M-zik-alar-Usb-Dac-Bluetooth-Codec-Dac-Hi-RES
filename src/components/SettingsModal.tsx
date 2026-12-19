@@ -66,6 +66,11 @@ import {
   TargetSampleRate,
   ThemeId,
   UsbDacDevice,
+  ViperBassMode,
+  ViperClarityMode,
+  ViperConfig,
+  ViperConvolverPreset,
+  ViperProfile,
 } from '../types/audio';
 import {
   APP_DESIGN_PRESETS,
@@ -73,7 +78,7 @@ import {
   getLocalizedDesignPreset,
   getLocalizedThemeName,
 } from '../utils/appDesigns';
-import { audioEngine, DOLBY_PROFILES, EQ_PRESETS } from '../audio/audioEngine';
+import { audioEngine, DOLBY_PROFILES, EQ_PRESETS, VIPER_PROFILES } from '../audio/audioEngine';
 import {
   AudioHardwareInfo,
   NativeBridge,
@@ -87,6 +92,7 @@ export type SettingsTabId =
   | 'subwoofer'
   | 'dynamicbass'
   | 'dolby'
+  | 'viper'
   | 'output'
   | 'hardware'
   | 'equalizer'
@@ -117,6 +123,10 @@ interface SettingsModalProps {
   onDolbyConfigChange?: (updates: Partial<DolbyAudioConfig>) => void;
   onApplyDolbyProfile?: (profile: Exclude<DolbyAudioProfile, 'custom'>) => void;
   onResetDolby?: () => void;
+  viperConfig?: ViperConfig;
+  onViperConfigChange?: (updates: Partial<ViperConfig>) => void;
+  onApplyViperProfile?: (profile: Exclude<ViperProfile, 'custom'>) => void;
+  onResetViper?: () => void;
   dacConfig: DacConfig;
   onDacConfigChange: (updates: Partial<DacConfig>) => void;
   bluetoothConfig: BluetoothCodecConfig;
@@ -170,6 +180,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDolbyConfigChange = (updates) => audioEngine.setDolbyConfig(updates),
   onApplyDolbyProfile = (profile) => audioEngine.applyDolbyProfile(profile),
   onResetDolby = () => audioEngine.resetDolbyConfig(),
+  viperConfig = audioEngine.viperConfig,
+  onViperConfigChange = (updates) => audioEngine.setViperConfig(updates),
+  onApplyViperProfile = (profile) => audioEngine.applyViperProfile(profile),
+  onResetViper = () => audioEngine.resetViperConfig(),
   dacConfig,
   onDacConfigChange,
   bluetoothConfig,
@@ -309,6 +323,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       `Developer: Ozan Karahasan (karahasanozan294@gmail.com)`,
       `Audio: ${activeDriver} · ${activeRate} Hz · ${dacConfig.bitDepth}-Bit · ${bluetoothConfig.codec}`,
       `Dolby Audio: ${dolbyConfig.enabled ? `${dolbyConfig.profile} (Surround ${dolbyConfig.surroundVirtualizer}%, Dialogue ${dolbyConfig.dialogueEnhancer}%)` : 'Off'}`,
+      `ViPER4Android FX: ${viperConfig.enabled ? `${viperConfig.profile} (Bass +${viperConfig.viperBassGainDb}dB, Clarity +${viperConfig.viperClarityGainDb}dB, Tube ${viperConfig.tubeSimulatorEnabled ? 'On' : 'Off'})` : 'Off'}`,
       `UI: ${designSkin} · ${colorMode} · ${language.toUpperCase()}`,
     ].join('\n');
     try {
@@ -597,6 +612,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <Volume2 className={`w-3.5 h-3.5 ${activeTab === 'dolby' ? 'text-neutral-950' : dolbyConfig.enabled ? 'text-sky-400' : ''}`} />
             <span>{t.tabDolby}</span>
+          </button>
+
+          {/* TAB: VIPER4ANDROID FX */}
+          <button
+            onClick={() => setActiveTab('viper')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl whitespace-nowrap transition-all ${
+              activeTab === 'viper'
+                ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
+            }`}
+          >
+            <Zap className={`w-3.5 h-3.5 ${activeTab === 'viper' ? 'text-neutral-950' : viperConfig.enabled ? 'text-emerald-400' : ''}`} />
+            <span>{t.tabViper}</span>
           </button>
 
           {/* TAB: ALL AUDIO OUTPUTS */}
@@ -1217,6 +1245,582 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }`}
                   >
                     {dolbyConfig.enabled && dolbyConfig.intelligentEq ? t.activeShort : t.offShort}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 2c. VIPER4ANDROID FX STÜDYO SES MOTORU                    */}
+          {/* ========================================================= */}
+          {activeTab === 'viper' && (
+            <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {/* ViPER Master Power Header */}
+              <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>{t.viperTitle}</span>
+                  </h3>
+                  <p className="text-xs text-[#f2efeb]/65 mt-1 leading-relaxed">
+                    {t.viperDesc}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onViperConfigChange({ enabled: !viperConfig.enabled })}
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      viperConfig.enabled
+                        ? 'bg-emerald-400 text-neutral-950 shadow-md shadow-emerald-500/20'
+                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700 hover:text-white'
+                    }`}
+                  >
+                    {viperConfig.enabled ? t.viperOn : t.viperOff}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onResetViper}
+                    className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 border border-neutral-700 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    title={t.resetLabel}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{t.resetLabel}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* V4A Acoustic Profiles */}
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+                    {t.viperProfilesTitle}
+                  </span>
+                  {viperConfig.profile === 'custom' && (
+                    <span className="text-xs font-mono text-emerald-400 font-semibold">
+                      {t.viperProfileCustom}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {(
+                    [
+                      { id: 'balanced', title: t.viperProfileBalanced },
+                      { id: 'audiophile', title: t.viperProfileAudiophile },
+                      { id: 'basshead', title: t.viperProfileBasshead },
+                      { id: 'vocal_tube', title: t.viperProfileVocalTube },
+                      { id: 'stage_3d', title: t.viperProfileStage3d },
+                    ] as const
+                  ).map((item) => {
+                    const isSelected = viperConfig.enabled && viperConfig.profile === item.id;
+                    const preset = VIPER_PROFILES[item.id];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onApplyViperProfile(item.id)}
+                        className={`min-h-[60px] p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-1.5 cursor-pointer ${
+                          isSelected
+                            ? 'bg-emerald-400 text-neutral-950 border-emerald-300 font-bold shadow-md shadow-emerald-500/20'
+                            : 'bg-neutral-900 border-neutral-800 text-neutral-200 hover:border-emerald-400/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-bold truncate">{item.title}</span>
+                          {isSelected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-neutral-950" />}
+                        </div>
+                        <span
+                          className={`text-[10px] font-mono tabular-nums ${
+                            isSelected ? 'text-neutral-950/80' : 'text-emerald-400/90'
+                          }`}
+                        >
+                          +{preset.viperBassGainDb}dB · +{preset.viperClarityGainDb}dB · {preset.fieldSurroundDepth}%
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Convolver (Impulse Response / IRS) */}
+              <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-neutral-100">{t.viperConvolverTitle}</div>
+                    <p className="text-[11px] text-neutral-400 mt-0.5 leading-relaxed">
+                      {t.viperConvolverDesc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onViperConfigChange({
+                        enabled: true,
+                        convolverEnabled: !viperConfig.convolverEnabled,
+                      })
+                    }
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+                      viperConfig.enabled && viperConfig.convolverEnabled
+                        ? 'bg-emerald-400 text-neutral-950'
+                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                    }`}
+                  >
+                    {viperConfig.enabled && viperConfig.convolverEnabled ? t.activeShort : t.offShort}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {(
+                    [
+                      { id: 'studio_monitor', label: t.viperIrStudio },
+                      { id: 'tube_preamp', label: t.viperIrTube },
+                      { id: 'concert_hall', label: t.viperIrConcert },
+                      { id: 'club_rig', label: t.viperIrClub },
+                      { id: 'vinyl_master', label: t.viperIrVinyl },
+                    ] as Array<{ id: ViperConvolverPreset; label: string }>
+                  ).map((ir) => {
+                    const active =
+                      viperConfig.enabled &&
+                      viperConfig.convolverEnabled &&
+                      viperConfig.convolverPreset === ir.id;
+                    return (
+                      <button
+                        key={ir.id}
+                        type="button"
+                        onClick={() =>
+                          onViperConfigChange({
+                            enabled: true,
+                            convolverEnabled: true,
+                            convolverPreset: ir.id,
+                          })
+                        }
+                        className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                          active
+                            ? 'bg-emerald-400/20 border-emerald-400 text-emerald-300 font-bold'
+                            : 'bg-neutral-900 border-neutral-800 text-neutral-300 hover:border-neutral-700'
+                        }`}
+                      >
+                        {ir.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-col gap-1.5 pt-1">
+                  <div className="flex justify-between text-xs font-mono tabular-nums">
+                    <span className="text-neutral-300">{t.viperConvolverMixLabel}</span>
+                    <span className="text-emerald-400 font-bold">{viperConfig.convolverMix}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={viperConfig.convolverMix}
+                    onChange={(e) =>
+                      onViperConfigChange({
+                        enabled: true,
+                        convolverEnabled: true,
+                        convolverMix: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-emerald-400 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {/* VIPER Bass & VIPER Clarity */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* VIPER Bass */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-neutral-100">{t.viperBassTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onViperConfigChange({
+                          enabled: true,
+                          viperBassEnabled: !viperConfig.viperBassEnabled,
+                        })
+                      }
+                      className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        viperConfig.enabled && viperConfig.viperBassEnabled
+                          ? 'bg-purple-500 text-white'
+                          : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                      }`}
+                    >
+                      {viperConfig.enabled && viperConfig.viperBassEnabled ? t.activeShort : t.offShort}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] text-neutral-400">{t.viperBassModeLabel}</span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'natural', label: t.viperBassNatural },
+                          { id: 'pure', label: t.viperBassPure },
+                          { id: 'subwoofer', label: t.viperBassSub },
+                        ] as Array<{ id: ViperBassMode; label: string }>
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            onViperConfigChange({
+                              enabled: true,
+                              viperBassEnabled: true,
+                              viperBassMode: m.id,
+                            })
+                          }
+                          className={`min-h-[44px] px-2 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer truncate ${
+                            viperConfig.viperBassMode === m.id
+                              ? 'bg-purple-500/20 border-purple-400 text-purple-300'
+                              : 'bg-neutral-900 border-neutral-800 text-neutral-300'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-neutral-300">{t.viperBassFreqLabel}</span>
+                      <span className="text-purple-400 font-bold">{viperConfig.viperBassFreqHz} Hz</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={40}
+                      max={100}
+                      step={2}
+                      value={viperConfig.viperBassFreqHz}
+                      onChange={(e) =>
+                        onViperConfigChange({
+                          enabled: true,
+                          viperBassEnabled: true,
+                          viperBassFreqHz: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-purple-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-neutral-300">{t.viperBassGainLabel}</span>
+                      <span className="text-purple-400 font-bold">+{viperConfig.viperBassGainDb} dB</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={16}
+                      step={0.5}
+                      value={viperConfig.viperBassGainDb}
+                      onChange={(e) =>
+                        onViperConfigChange({
+                          enabled: true,
+                          viperBassEnabled: true,
+                          viperBassGainDb: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-purple-500 cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* VIPER Clarity */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-neutral-100">{t.viperClarityTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onViperConfigChange({
+                          enabled: true,
+                          viperClarityEnabled: !viperConfig.viperClarityEnabled,
+                        })
+                      }
+                      className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        viperConfig.enabled && viperConfig.viperClarityEnabled
+                          ? 'bg-cyan-400 text-neutral-950'
+                          : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                      }`}
+                    >
+                      {viperConfig.enabled && viperConfig.viperClarityEnabled ? t.activeShort : t.offShort}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] text-neutral-400">{t.viperClarityModeLabel}</span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'natural', label: t.viperClarityNatural },
+                          { id: 'ozone', label: t.viperClarityOzone },
+                          { id: 'xhifi', label: t.viperClarityXhifi },
+                        ] as Array<{ id: ViperClarityMode; label: string }>
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            onViperConfigChange({
+                              enabled: true,
+                              viperClarityEnabled: true,
+                              viperClarityMode: m.id,
+                            })
+                          }
+                          className={`min-h-[44px] px-2 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer truncate ${
+                            viperConfig.viperClarityMode === m.id
+                              ? 'bg-cyan-400/20 border-cyan-400 text-cyan-300'
+                              : 'bg-neutral-900 border-neutral-800 text-neutral-300'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-neutral-300">{t.viperClarityGainLabel}</span>
+                      <span className="text-cyan-400 font-bold">+{viperConfig.viperClarityGainDb} dB</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={14}
+                      step={0.5}
+                      value={viperConfig.viperClarityGainDb}
+                      onChange={(e) =>
+                        onViperConfigChange({
+                          enabled: true,
+                          viperClarityEnabled: true,
+                          viperClarityGainDb: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-cyan-400 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Field Surround & Differential Surround + Dynamic System */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Field Surround */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-neutral-100">{t.viperFieldSurroundTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onViperConfigChange({
+                          enabled: true,
+                          fieldSurroundEnabled: !viperConfig.fieldSurroundEnabled,
+                        })
+                      }
+                      className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        viperConfig.enabled && viperConfig.fieldSurroundEnabled
+                          ? 'bg-sky-400 text-neutral-950'
+                          : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                      }`}
+                    >
+                      {viperConfig.enabled && viperConfig.fieldSurroundEnabled ? t.activeShort : t.offShort}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-neutral-300">{t.viperFieldDepthLabel}</span>
+                      <span className="text-sky-400 font-bold">{viperConfig.fieldSurroundDepth}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={viperConfig.fieldSurroundDepth}
+                      onChange={(e) =>
+                        onViperConfigChange({
+                          enabled: true,
+                          fieldSurroundEnabled: true,
+                          fieldSurroundDepth: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-neutral-300">{t.viperFieldMidLabel}</span>
+                      <span className="text-sky-400 font-bold">{viperConfig.fieldSurroundMidImage}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={viperConfig.fieldSurroundMidImage}
+                      onChange={(e) =>
+                        onViperConfigChange({
+                          enabled: true,
+                          fieldSurroundEnabled: true,
+                          fieldSurroundMidImage: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* Differential Surround + Dynamic System */}
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-neutral-100">{t.viperDiffSurroundTitle}</div>
+                      <p className="text-[11px] text-neutral-400 leading-snug">{t.viperDiffSurroundDesc}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onViperConfigChange({
+                          enabled: true,
+                          differentialSurroundEnabled: !viperConfig.differentialSurroundEnabled,
+                        })
+                      }
+                      className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+                        viperConfig.enabled && viperConfig.differentialSurroundEnabled
+                          ? 'bg-amber-400 text-neutral-950'
+                          : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                      }`}
+                    >
+                      {viperConfig.enabled && viperConfig.differentialSurroundEnabled ? t.activeShort : t.offShort}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-neutral-300">{t.viperDiffDelayLabel}</span>
+                      <span className="text-amber-400 font-bold">{viperConfig.differentialDelayMs} ms</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={20}
+                      step={1}
+                      value={viperConfig.differentialDelayMs}
+                      onChange={(e) =>
+                        onViperConfigChange({
+                          enabled: true,
+                          differentialSurroundEnabled: true,
+                          differentialDelayMs: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-amber-400 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="pt-2 border-t border-neutral-800 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-neutral-100">{t.viperDynamicSystemTitle}</div>
+                        <p className="text-[11px] text-neutral-400 leading-snug">{t.viperDynamicSystemDesc}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onViperConfigChange({
+                            enabled: true,
+                            dynamicSystemEnabled: !viperConfig.dynamicSystemEnabled,
+                          })
+                        }
+                        className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+                          viperConfig.enabled && viperConfig.dynamicSystemEnabled
+                            ? 'bg-emerald-400 text-neutral-950'
+                            : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                        }`}
+                      >
+                        {viperConfig.enabled && viperConfig.dynamicSystemEnabled ? t.activeShort : t.offShort}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={viperConfig.dynamicSystemStrength}
+                        onChange={(e) =>
+                          onViperConfigChange({
+                            enabled: true,
+                            dynamicSystemEnabled: true,
+                            dynamicSystemStrength: Number(e.target.value),
+                          })
+                        }
+                        className="flex-1 accent-emerald-400 cursor-pointer"
+                      />
+                      <span className="text-xs font-mono tabular-nums text-emerald-400 font-bold w-10 text-right">
+                        {viperConfig.dynamicSystemStrength}%
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 6N1J Tube Sound Simulator & Cure Tech+ */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-neutral-100">{t.viperTubeTitle}</div>
+                    <p className="text-[11px] text-neutral-400 mt-1 leading-relaxed">
+                      {t.viperTubeDesc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onViperConfigChange({
+                        enabled: true,
+                        tubeSimulatorEnabled: !viperConfig.tubeSimulatorEnabled,
+                      })
+                    }
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+                      viperConfig.enabled && viperConfig.tubeSimulatorEnabled
+                        ? 'bg-amber-400 text-neutral-950'
+                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                    }`}
+                  >
+                    {viperConfig.enabled && viperConfig.tubeSimulatorEnabled ? t.activeShort : t.offShort}
+                  </button>
+                </div>
+
+                <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-neutral-100">{t.viperCureTechTitle}</div>
+                    <p className="text-[11px] text-neutral-400 mt-1 leading-relaxed">
+                      {t.viperCureTechDesc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onViperConfigChange({
+                        enabled: true,
+                        cureTechEnabled: !viperConfig.cureTechEnabled,
+                      })
+                    }
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+                      viperConfig.enabled && viperConfig.cureTechEnabled
+                        ? 'bg-emerald-400 text-neutral-950'
+                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                    }`}
+                  >
+                    {viperConfig.enabled && viperConfig.cureTechEnabled ? t.activeShort : t.offShort}
                   </button>
                 </div>
               </div>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bluetooth, Headphones, Layers, ShieldCheck, Speaker, Usb, Volume2 } from 'lucide-react';
+import { Bluetooth, Headphones, Layers, ShieldCheck, Speaker, Usb, Volume2, Zap } from 'lucide-react';
 import {
   AudioTrack,
   BluetoothCodecConfig,
@@ -7,6 +7,7 @@ import {
   DolbyAudioConfig,
   PlaybackTransitionConfig,
   SubwooferConfig,
+  ViperConfig,
 } from '../types/audio';
 import { formatSampleRateKhz, RealAudioQualitySnapshot } from '../utils/audioQuality';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -16,6 +17,7 @@ interface StreamTelemetryProps {
   dacConfig: DacConfig;
   subConfig: SubwooferConfig;
   dolbyConfig?: DolbyAudioConfig;
+  viperConfig?: ViperConfig;
   bluetoothConfig?: BluetoothCodecConfig;
   transitionConfig?: PlaybackTransitionConfig;
   hardwareSampleRate: number;
@@ -23,6 +25,7 @@ interface StreamTelemetryProps {
   realQuality?: RealAudioQualitySnapshot;
   onOpenSettings?: () => void;
   onOpenDolbySettings?: () => void;
+  onOpenViperSettings?: () => void;
 }
 
 export const StreamTelemetry: React.FC<StreamTelemetryProps> = ({
@@ -30,12 +33,14 @@ export const StreamTelemetry: React.FC<StreamTelemetryProps> = ({
   dacConfig,
   subConfig,
   dolbyConfig,
+  viperConfig,
   transitionConfig,
   hardwareSampleRate,
   limiterEnabled,
   realQuality,
   onOpenSettings,
   onOpenDolbySettings,
+  onOpenViperSettings,
 }) => {
   const { t } = useLanguage();
   const formatLabel = currentTrack ? currentTrack.format : 'FLAC';
@@ -75,6 +80,19 @@ export const StreamTelemetry: React.FC<StreamTelemetryProps> = ({
             : dolbyConfig?.profile === 'custom'
               ? t.dolbyProfileCustom
               : t.dolbyProfileDynamic;
+
+  const viperProfileLabel =
+    viperConfig?.profile === 'balanced'
+      ? t.viperProfileBalanced
+      : viperConfig?.profile === 'basshead'
+        ? t.viperProfileBasshead
+        : viperConfig?.profile === 'vocal_tube'
+          ? t.viperProfileVocalTube
+          : viperConfig?.profile === 'stage_3d'
+            ? t.viperProfileStage3d
+            : viperConfig?.profile === 'custom'
+              ? t.viperProfileCustom
+              : t.viperProfileAudiophile;
 
   return (
     <div className="w-full max-w-full overflow-hidden bg-neutral-900/90 border border-neutral-800 rounded-xl px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-y-1.5 gap-x-3 sm:gap-x-5 text-[10px] sm:text-xs font-mono-numbers">
@@ -194,6 +212,25 @@ export const StreamTelemetry: React.FC<StreamTelemetryProps> = ({
           <Volume2 className="w-3 h-3 shrink-0" />
           <span>
             {t.tabDolby}: {dolbyConfig.enabled ? dolbyProfileLabel : t.offShort}
+          </span>
+        </button>
+      )}
+
+      {/* ViPER4Android FX Button / Readout */}
+      {viperConfig && (
+        <button
+          type="button"
+          onClick={onOpenViperSettings || onOpenSettings}
+          className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+            viperConfig.enabled
+              ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/25'
+              : 'bg-neutral-800/60 border-neutral-700 text-neutral-400 hover:text-neutral-200'
+          }`}
+          title={t.viperTitle}
+        >
+          <Zap className="w-3 h-3 shrink-0" />
+          <span>
+            V4A: {viperConfig.enabled ? viperProfileLabel : t.offShort}
           </span>
         </button>
       )}
