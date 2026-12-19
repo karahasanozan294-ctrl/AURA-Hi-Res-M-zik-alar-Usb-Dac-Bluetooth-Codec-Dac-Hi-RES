@@ -144,7 +144,33 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          GRADLE_HTTP_ARGS="-Dorg.gradle.internal.http.connectionTimeout=120000 -Dorg.gradle.internal.http.socketTimeout=120000 -Dorg.gradle.internal.repository.max.retries=5 -Dorg.gradle.internal.repository.initial.backoff=2000"
+          set -o pipefail
+          BUILD_OK=0
+          for ATTEMPT in 1 2 3; do
+            echo "=== Gradle assembleDebug (attempt $ATTEMPT/3) ==="
+            if ./gradlew assembleDebug --no-daemon --stacktrace $GRADLE_HTTP_ARGS 2>&1 | tee /tmp/gradle-debug.log; then
+              BUILD_OK=1
+              break
+            fi
+            if [ "$ATTEMPT" -lt 3 ] && grep -qE "Could not GET|Could not HEAD|Could not transfer|Read timed out|Connection reset|Premature end of Content-Length|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-out|UnknownHostException|downloadByCoords|DefaultCacheAwareExternalResourceAccessor" /tmp/gradle-debug.log; then
+              echo "Transient Gradle/Maven download error detected. Waiting $((ATTEMPT * 15))s before retry..."
+              sleep $((ATTEMPT * 15))
+            else
+              break
+            fi
+          done
+          if [ "$BUILD_OK" -ne 1 ]; then
+            echo ""
+            echo "=== GRADLE FAILURE SUMMARY ==="
+            SUMMARY=$(grep -nE "FAILURE:|What went wrong:|^\* Try:|Could not resolve|Could not GET|Could not HEAD|Could not find|Could not download|Caused by:|error:|HTTP/1\.[01] [45][0-9][0-9]|status code [45][0-9][0-9]" /tmp/gradle-debug.log | head -n 45 || true)
+            echo "$SUMMARY"
+            FIRST_CAUSE=$(grep -E "Could not resolve|Could not GET|Could not HEAD|Could not find|Caused by:.*(Exception|Error)|error:" /tmp/gradle-debug.log | head -n 1 | tr '\r\n' ' ' | cut -c1-300 || true)
+            if [ -n "$FIRST_CAUSE" ]; then
+              echo "::error title=Gradle Build Failure::$FIRST_CAUSE"
+            fi
+            exit 1
+          fi
           cp app/build/outputs/apk/debug/app-debug.apk ../AURA-Hi-RES-Muzik-Calar.apk
           KEYSTORE_SHA256=$(keytool -list -v -keystore "$AURA_KEYSTORE_PATH" -storepass "$AURA_KEYSTORE_PASS" | grep "SHA256:" | head -n 1 | sed 's/.*SHA256: //')
           APK_SHA256=$(keytool -printcert -jarfile ../AURA-Hi-RES-Muzik-Calar.apk | grep "SHA256:" | head -n 1 | sed 's/.*SHA256: //')
