@@ -741,6 +741,11 @@ export const id: TranslationDict = {
   viperTubeDesc: 'Menambahkan harmonik tabung vakum hangat tanpa distorsi kasar.',
   viperCureTechTitle: 'Cure Tech+ (Perlindungan Telinga)',
   viperCureTechDesc: 'Crossfeed binaural halus untuk mengurangi kelelahan mendengar.',
+  viperDynamicBassTitle: 'Bass Dinamis',
+  viperDynamicBassDesc: 'Kompresor low-pass paralel dengan dorongan harmonik untuk bass dalam dan terkendali.',
+  viperDynamicBassLevelLabel: 'Level Bass Dinamis',
+  viperDynamicBassPunchLabel: 'Hentakan / Drive Harmonik',
+  viperDynamicBassFreqLabel: 'Frekuensi Crossover',
 };
 
 export const vi: TranslationDict = {
@@ -1484,6 +1489,11 @@ export const vi: TranslationDict = {
   viperTubeDesc: 'Bổ sung hài âm ấm áp từ bóng đèn chân không.',
   viperCureTechTitle: 'Cure Tech+ (Bảo vệ thính giác)',
   viperCureTechDesc: 'Crossfeed hai tai nhẹ nhàng giúp giảm mỏi tai khi nghe lâu.',
+  viperDynamicBassTitle: 'Âm trầm Động (Dynamic Bass)',
+  viperDynamicBassDesc: 'Bộ nén thông thấp song song với hài âm giúp âm trầm sâu, chắc và kiểm soát tốt.',
+  viperDynamicBassLevelLabel: 'Mức Dynamic Bass',
+  viperDynamicBassPunchLabel: 'Độ nảy / Khuếch đại hài âm',
+  viperDynamicBassFreqLabel: 'Tần số cắt',
 };
 
 export const th: TranslationDict = {
@@ -2227,4 +2237,9 @@ export const th: TranslationDict = {
   viperTubeDesc: 'เติมฮาร์มอนิกหลอดสุญญากาศที่อบอุ่นนุ่มนวล',
   viperCureTechTitle: 'Cure Tech+ (ถนอมการได้ยิน)',
   viperCureTechDesc: 'ลดอาการล้าของหูเมื่อฟังต่อเนื่องด้วย Crossfeed นุ่มนวล',
+  viperDynamicBassTitle: 'ไดนามิกเบส (Dynamic Bass)',
+  viperDynamicBassDesc: 'คอมเพรสเซอร์โลว์พาสแบบขนานพร้อมฮาร์มอนิกให้เบสลึก แน่น และไม่แตกพร่า',
+  viperDynamicBassLevelLabel: 'ระดับไดนามิกเบส',
+  viperDynamicBassPunchLabel: 'แรงกระแทก / ฮาร์มอนิก',
+  viperDynamicBassFreqLabel: 'ความถี่ตัด',
 };

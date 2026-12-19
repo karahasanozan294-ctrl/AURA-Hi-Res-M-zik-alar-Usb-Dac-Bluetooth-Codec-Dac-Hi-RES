@@ -815,4 +815,9 @@ export interface TranslationDict {
   viperTubeDesc: string;
   viperCureTechTitle: string;
   viperCureTechDesc: string;
+  viperDynamicBassTitle: string;
+  viperDynamicBassDesc: string;
+  viperDynamicBassLevelLabel: string;
+  viperDynamicBassPunchLabel: string;
+  viperDynamicBassFreqLabel: string;
 }

@@ -1024,6 +1024,10 @@ public class MainActivity extends BridgeActivity {
     private volatile double dspViperDynamicStrength = 60.0;
     private volatile boolean dspViperTubeEnabled = false;
     private volatile boolean dspViperCureEnabled = true;
+    private volatile boolean dspViperDynBassEnabled = true;
+    private volatile double dspViperDynBassGainDb = 4.5;
+    private volatile double dspViperDynBassPunch = 45.0;
+    private volatile double dspViperDynBassCutoffHz = 75.0;
     private final double[] dspEqGains = new double[10];
     private volatile boolean dspDirty = true;
 
@@ -1035,6 +1039,7 @@ public class MainActivity extends BridgeActivity {
     private final Biquad dspDolbyAirShelf = new Biquad();
     private final Biquad dspViperBassShelf = new Biquad();
     private final Biquad dspViperBassPunchPeak = new Biquad();
+    private final Biquad dspViperDynBassLp = new Biquad();
     private final Biquad dspViperClarityFilter = new Biquad();
     private final Biquad dspViperClarityAirFilter = new Biquad();
     private final Biquad dspViperDynamicLowShelf = new Biquad();
@@ -1043,6 +1048,7 @@ public class MainActivity extends BridgeActivity {
     private final Biquad[] dspEqBiquads = new Biquad[10];
     private double dspDynEnv = 0.0;
     private double dspDolbyLevelerEnv = 0.0;
+    private double dspViperDynBassEnv = 0.0;
     private static final int VIPER_RING_SIZE = 16384;
     private static final int VIPER_RING_MASK = VIPER_RING_SIZE - 1;
     private final double[] dspViperConvRingL = new double[VIPER_RING_SIZE];
@@ -1169,6 +1175,7 @@ public class MainActivity extends BridgeActivity {
             dspDolbyAirShelf.reset();
             dspViperBassShelf.reset();
             dspViperBassPunchPeak.reset();
+            dspViperDynBassLp.reset();
             dspViperClarityFilter.reset();
             dspViperClarityAirFilter.reset();
             dspViperDynamicLowShelf.reset();
@@ -1179,6 +1186,7 @@ public class MainActivity extends BridgeActivity {
             }
             dspDynEnv = 0.0;
             dspDolbyLevelerEnv = 0.0;
+            dspViperDynBassEnv = 0.0;
             dspViperConvLpL = 0.0;
             dspViperConvLpR = 0.0;
             dspViperRingPos = 0;
@@ -1263,9 +1271,12 @@ public class MainActivity extends BridgeActivity {
                 dspViperDynamicLowShelf.setLowShelf(sr, 85.0, dynStrength * 3.8);
                 dspViperDynamicHighShelf.setHighShelf(sr, 8200.0, dynStrength * 3.2);
                 dspViperCureFilter.setPeaking(sr, 4600.0, 1.2, dspViperCureEnabled ? -1.8 : 0.0);
+                double vDynBassCutoff = Math.max(45.0, Math.min(150.0, dspViperDynBassCutoffHz));
+                dspViperDynBassLp.setLowPass(sr, vDynBassCutoff, 0.85);
             } else {
                 dspViperBassShelf.setLowShelf(sr, 60.0, 0.0);
                 dspViperBassPunchPeak.setPeaking(sr, 60.0, 1.45, 0.0);
+                dspViperDynBassLp.setLowPass(sr, 85.0, 0.85);
                 dspViperClarityFilter.setPeaking(sr, 3400.0, 1.1, 0.0);
                 dspViperClarityAirFilter.setHighShelf(sr, 9500.0, 0.0);
                 dspViperDynamicLowShelf.setLowShelf(sr, 85.0, 0.0);
@@ -1424,6 +1435,16 @@ public class MainActivity extends BridgeActivity {
         final double dolbyRelCoeff = 1.0 - Math.exp(-1.0 / (0.220 * sr));
 
         final boolean viperOn = dspViperEnabled;
+        final boolean viperDynBassOn = viperOn && dspViperDynBassEnabled;
+        final double viperDynBassGainDb = viperDynBassOn ? Math.max(0.0, Math.min(16.0, dspViperDynBassGainDb)) : 0.0;
+        final double viperDynBassPunchNorm = viperDynBassOn ? (Math.max(0.0, Math.min(100.0, dspViperDynBassPunch)) / 100.0) : 0.0;
+        final double viperDynBassDrive = 1.0 + viperDynBassPunchNorm * 2.8;
+        final double viperDynBassNorm = viperDynBassPunchNorm >= 0.02 ? Math.tanh(viperDynBassDrive) : 1.0;
+        final double viperDynBassThresh = Math.pow(10.0, -20.0 / 20.0);
+        final double viperDynBassRatio = 2.0 + viperDynBassPunchNorm * 2.2;
+        final double viperDynBassAttCoeff = 1.0 - Math.exp(-1.0 / (0.004 * sr));
+        final double viperDynBassRelCoeff = 1.0 - Math.exp(-1.0 / (0.095 * sr));
+        final double viperDynBassWetGain = (viperDynBassOn && viperDynBassGainDb > 0.0) ? Math.min(2.2, (Math.pow(10.0, viperDynBassGainDb / 20.0) - 1.0) * 0.55) : 0.0;
         final boolean viperTubeOn = viperOn && dspViperTubeEnabled;
         final double viperTubeNorm = Math.tanh(1.45);
         final boolean viperConvOn = viperOn && dspViperConvolverEnabled;
@@ -1533,11 +1554,39 @@ public class MainActivity extends BridgeActivity {
             }
 
             if (viperOn) {
+                outL = dspViperBassPunchPeak.processL(dspViperBassShelf.processL(outL));
+                outR = dspViperBassPunchPeak.processR(dspViperBassShelf.processR(outR));
+
+                if (viperDynBassWetGain > 0.0001) {
+                    double vbL = dspViperDynBassLp.processL(outL);
+                    double vbR = channels > 1 ? dspViperDynBassLp.processR(outR) : vbL;
+                    if (viperDynBassPunchNorm >= 0.02) {
+                        double cL = Math.max(-1.0, Math.min(1.0, vbL));
+                        vbL = Math.tanh(cL * viperDynBassDrive + 0.2 * viperDynBassPunchNorm * cL * cL) / viperDynBassNorm;
+                        if (channels > 1) {
+                            double cR = Math.max(-1.0, Math.min(1.0, vbR));
+                            vbR = Math.tanh(cR * viperDynBassDrive + 0.2 * viperDynBassPunchNorm * cR * cR) / viperDynBassNorm;
+                        } else {
+                            vbR = vbL;
+                        }
+                    }
+                    double vbIn = Math.max(Math.abs(vbL), Math.abs(vbR));
+                    dspViperDynBassEnv += (vbIn > dspViperDynBassEnv ? viperDynBassAttCoeff : viperDynBassRelCoeff) * (vbIn - dspViperDynBassEnv);
+                    double vbCompGain = 1.0;
+                    if (dspViperDynBassEnv > viperDynBassThresh && dspViperDynBassEnv > 1e-6) {
+                        double overDb = 20.0 * Math.log10(dspViperDynBassEnv / viperDynBassThresh);
+                        double reducedDb = overDb * (1.0 - 1.0 / viperDynBassRatio);
+                        vbCompGain = Math.pow(10.0, -reducedDb / 20.0);
+                    }
+                    outL += vbL * vbCompGain * viperDynBassWetGain;
+                    outR += vbR * vbCompGain * viperDynBassWetGain;
+                }
+
                 outL = dspViperCureFilter.processL(dspViperDynamicHighShelf.processL(dspViperDynamicLowShelf.processL(
-                    dspViperClarityAirFilter.processL(dspViperClarityFilter.processL(dspViperBassPunchPeak.processL(dspViperBassShelf.processL(outL))))
+                    dspViperClarityAirFilter.processL(dspViperClarityFilter.processL(outL))
                 )));
                 outR = dspViperCureFilter.processR(dspViperDynamicHighShelf.processR(dspViperDynamicLowShelf.processR(
-                    dspViperClarityAirFilter.processR(dspViperClarityFilter.processR(dspViperBassPunchPeak.processR(dspViperBassShelf.processR(outR))))
+                    dspViperClarityAirFilter.processR(dspViperClarityFilter.processR(outR))
                 )));
 
                 if (viperTubeOn) {
@@ -4697,6 +4746,10 @@ public class MainActivity extends BridgeActivity {
                 dspViperDynamicStrength = cfg.optDouble("viperDynamicSystemStrength", 60.0);
                 dspViperTubeEnabled = cfg.optBoolean("viperTubeSimulatorEnabled", false);
                 dspViperCureEnabled = cfg.optBoolean("viperCureTechEnabled", true);
+                dspViperDynBassEnabled = cfg.optBoolean("viperDynamicBassEnabled", true);
+                dspViperDynBassGainDb = cfg.optDouble("viperDynamicBassGainDb", 4.5);
+                dspViperDynBassPunch = cfg.optDouble("viperDynamicBassPunch", 45.0);
+                dspViperDynBassCutoffHz = cfg.optDouble("viperDynamicBassCutoffHz", 75.0);
 
                 dspDirty = true;
                 syncFallbackAudioEffects();

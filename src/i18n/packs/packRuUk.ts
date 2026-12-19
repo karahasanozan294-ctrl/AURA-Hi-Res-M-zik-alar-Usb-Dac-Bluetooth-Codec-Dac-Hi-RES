@@ -741,6 +741,11 @@ export const ru: TranslationDict = {
   viperTubeDesc: 'Добавляет теплые четные гармоники вакуумного триода.',
   viperCureTechTitle: 'Cure Tech+ (Защита слуха)',
   viperCureTechDesc: 'Мягкий бинауральный кроссфид для снижения усталости слуха.',
+  viperDynamicBassTitle: 'Динамический бас',
+  viperDynamicBassDesc: 'Параллельный НЧ-компрессор с гармоническим драйвом для глубокого и плотного баса.',
+  viperDynamicBassLevelLabel: 'Уровень динамического баса',
+  viperDynamicBassPunchLabel: 'Ударность / Гармоники',
+  viperDynamicBassFreqLabel: 'Частота среза',
 };
 
 export const uk: TranslationDict = {
@@ -1484,4 +1489,9 @@ export const uk: TranslationDict = {
   viperTubeDesc: 'Додає теплі гармоніки вакуумного тріода без різкості.',
   viperCureTechTitle: 'Cure Tech+ (Захист слуху)',
   viperCureTechDesc: 'М’який бінауральний кросфід для зменшення втоми вух.',
+  viperDynamicBassTitle: 'Динамічний бас',
+  viperDynamicBassDesc: 'Паралельний НЧ-компресор із гармонійним драйвом для глибокого та зібраного баса.',
+  viperDynamicBassLevelLabel: 'Рівень динамічного баса',
+  viperDynamicBassPunchLabel: 'Ударність / Гармоніки',
+  viperDynamicBassFreqLabel: 'Частота зрізу',
 };

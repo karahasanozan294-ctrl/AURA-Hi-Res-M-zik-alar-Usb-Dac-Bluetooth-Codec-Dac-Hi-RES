@@ -67,6 +67,10 @@ export interface ViperConfig {
   dynamicSystemStrength: number; // 0 to 100%
   tubeSimulatorEnabled: boolean;
   cureTechEnabled: boolean;
+  viperDynamicBassEnabled: boolean;
+  viperDynamicBassGainDb: number; // 0 to 16 dB
+  viperDynamicBassPunch: number; // 0 to 100%
+  viperDynamicBassCutoffHz: number; // 45 to 150 Hz
 }
 
 export interface UsbDacDevice {

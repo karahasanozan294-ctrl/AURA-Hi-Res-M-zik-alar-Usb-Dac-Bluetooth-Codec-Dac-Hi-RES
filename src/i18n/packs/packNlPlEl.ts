@@ -741,6 +741,11 @@ export const nl: TranslationDict = {
   viperTubeDesc: 'Voegt warme triode-buizenharmonischen toe zonder scherpte.',
   viperCureTechTitle: 'Cure Tech+ (Gehoorbescherming)',
   viperCureTechDesc: 'Zachte binaurale crossfeed tegen luistermoeheid.',
+  viperDynamicBassTitle: 'Dynamische Bas',
+  viperDynamicBassDesc: 'Parallelle laagdoorlaatcompressor met harmonische punch voor diepe, strakke bas.',
+  viperDynamicBassLevelLabel: 'Dynamisch basniveau',
+  viperDynamicBassPunchLabel: 'Punch / Harmonische drive',
+  viperDynamicBassFreqLabel: 'Kantelfrequentie',
 };
 
 export const pl: TranslationDict = {
@@ -1484,6 +1489,11 @@ export const pl: TranslationDict = {
   viperTubeDesc: 'Dodaje ciepłe parzyste harmoniczne lampy próżniowej.',
   viperCureTechTitle: 'Cure Tech+ (Ochrona Słuchu)',
   viperCureTechDesc: 'Łagodny crossfeed obuuszny zmniejszający zmęczenie słuchu.',
+  viperDynamicBassTitle: 'Dynamiczny Bas',
+  viperDynamicBassDesc: 'Równoległy kompresor dolnoprzepustowy z nasyceniem harmonicznym dla głębokiego basu.',
+  viperDynamicBassLevelLabel: 'Poziom dynamicznego basu',
+  viperDynamicBassPunchLabel: 'Uderzenie / Nasycenie',
+  viperDynamicBassFreqLabel: 'Częstotliwość podziału',
 };
 
 export const el: TranslationDict = {
@@ -2227,4 +2237,9 @@ export const el: TranslationDict = {
   viperTubeDesc: 'Προσθέτει ζεστές αρμονικές λυχνίας κενού χωρίς τραχύτητα.',
   viperCureTechTitle: 'Cure Tech+ (Προστασία Ακοής)',
   viperCureTechDesc: 'Ήπιο binaural crossfeed που μειώνει την ακουστική κόπωση.',
+  viperDynamicBassTitle: 'Δυναμικά Μπάσα',
+  viperDynamicBassDesc: 'Παράλληλος συμπιεστής χαμηλών με αρμονική ώθηση για βαθύ και ελεγχόμενο μπάσο.',
+  viperDynamicBassLevelLabel: 'Επίπεδο δυναμικών μπάσων',
+  viperDynamicBassPunchLabel: 'Χτύπημα / Αρμονική οδήγηση',
+  viperDynamicBassFreqLabel: 'Συχνότητα αποκοπής',
 };

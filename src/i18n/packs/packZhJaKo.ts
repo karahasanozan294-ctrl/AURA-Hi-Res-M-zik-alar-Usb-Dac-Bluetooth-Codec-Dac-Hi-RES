@@ -741,6 +741,11 @@ export const zh: TranslationDict = {
   viperTubeDesc: '注入温暖自然的真空三极管偶次谐波润色。',
   viperCureTechTitle: 'Cure Tech+ 听力保护',
   viperCureTechDesc: '柔和双耳互馈与听觉疲劳缓解，适合长时间佩戴聆听。',
+  viperDynamicBassTitle: '动态低音 (Dynamic Bass)',
+  viperDynamicBassDesc: '并联低通压缩与谐波激励，呈现深沉且有控制的弹性低音。',
+  viperDynamicBassLevelLabel: '动态低音增益',
+  viperDynamicBassPunchLabel: '冲击力 / 谐波驱动',
+  viperDynamicBassFreqLabel: '分频频率',
 };
 
 export const ja: TranslationDict = {
@@ -1484,6 +1489,11 @@ export const ja: TranslationDict = {
   viperTubeDesc: '耳障りのない温かみのある3極管倍音サチュレーションを付加します。',
   viperCureTechTitle: 'Cure Tech+ (聴覚保護)',
   viperCureTechDesc: '自然なクロスフィードで長時間の聴き疲れを軽減します。',
+  viperDynamicBassTitle: 'ダイナミックベース',
+  viperDynamicBassDesc: '並列ローパスコンプと倍音ドライブで、歪みのない深く引き締まった重低音を実現。',
+  viperDynamicBassLevelLabel: 'ダイナミックベース量',
+  viperDynamicBassPunchLabel: 'パンチ / 倍音ドライブ',
+  viperDynamicBassFreqLabel: 'クロスオーバー周波数',
 };
 
 export const ko: TranslationDict = {
@@ -2227,4 +2237,9 @@ export const ko: TranslationDict = {
   viperTubeDesc: '거칠지 않고 따뜻한 진공관 3극관 배음을 더합니다.',
   viperCureTechTitle: 'Cure Tech+ (청력 보호)',
   viperCureTechDesc: '부드러운 바이노럴 크로스피드로 장시간 청취 피로를 줄입니다.',
+  viperDynamicBassTitle: '다이내믹 베이스',
+  viperDynamicBassDesc: '병렬 로우패스 컴프레서와 배음 드라이브로 왜곡 없이 깊고 단단한 저음을 구현합니다.',
+  viperDynamicBassLevelLabel: '다이내믹 베이스 레벨',
+  viperDynamicBassPunchLabel: '펀치 / 하모닉 드라이브',
+  viperDynamicBassFreqLabel: '크로스오버 주파수',
 };

@@ -323,7 +323,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       `Developer: Ozan Karahasan (karahasanozan294@gmail.com)`,
       `Audio: ${activeDriver} · ${activeRate} Hz · ${dacConfig.bitDepth}-Bit · ${bluetoothConfig.codec}`,
       `Dolby Audio: ${dolbyConfig.enabled ? `${dolbyConfig.profile} (Surround ${dolbyConfig.surroundVirtualizer}%, Dialogue ${dolbyConfig.dialogueEnhancer}%)` : 'Off'}`,
-      `ViPER4Android FX: ${viperConfig.enabled ? `${viperConfig.profile} (Bass +${viperConfig.viperBassGainDb}dB, Clarity +${viperConfig.viperClarityGainDb}dB, Tube ${viperConfig.tubeSimulatorEnabled ? 'On' : 'Off'})` : 'Off'}`,
+      `ViPER4Android FX: ${viperConfig.enabled ? `${viperConfig.profile} (Bass +${viperConfig.viperBassGainDb}dB, DynBass ${viperConfig.viperDynamicBassEnabled ? `+${viperConfig.viperDynamicBassGainDb}dB/${viperConfig.viperDynamicBassPunch}%@${viperConfig.viperDynamicBassCutoffHz}Hz` : 'Off'}, Clarity +${viperConfig.viperClarityGainDb}dB, Tube ${viperConfig.tubeSimulatorEnabled ? 'On' : 'Off'})` : 'Off'}`,
       `UI: ${designSkin} · ${colorMode} · ${language.toUpperCase()}`,
     ].join('\n');
     try {
@@ -1604,6 +1604,102 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         })
                       }
                       className="w-full accent-cyan-400 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* ViPER Dynamic Bass (Dedicated Parallel Compressor + Harmonic Punch Engine) */}
+              <div className="bg-[#17171a] p-4 rounded-xl border border-[#f2efeb]/15 flex flex-col gap-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-neutral-100">{t.viperDynamicBassTitle}</div>
+                    <p className="text-[11px] text-neutral-400 leading-relaxed mt-0.5">
+                      {t.viperDynamicBassDesc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onViperConfigChange({
+                        enabled: true,
+                        viperDynamicBassEnabled: !viperConfig.viperDynamicBassEnabled,
+                      })
+                    }
+                    className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      viperConfig.enabled && viperConfig.viperDynamicBassEnabled
+                        ? 'bg-fuchsia-500 text-white'
+                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                    }`}
+                  >
+                    {viperConfig.enabled && viperConfig.viperDynamicBassEnabled ? t.activeShort : t.offShort}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-neutral-300">{t.viperDynamicBassLevelLabel}</span>
+                      <span className="text-fuchsia-400 font-bold">+{viperConfig.viperDynamicBassGainDb} dB</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={16}
+                      step={0.5}
+                      value={viperConfig.viperDynamicBassGainDb}
+                      onChange={(e) =>
+                        onViperConfigChange({
+                          enabled: true,
+                          viperDynamicBassEnabled: true,
+                          viperDynamicBassGainDb: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-fuchsia-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-neutral-300">{t.viperDynamicBassPunchLabel}</span>
+                      <span className="text-fuchsia-400 font-bold">{viperConfig.viperDynamicBassPunch}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={viperConfig.viperDynamicBassPunch}
+                      onChange={(e) =>
+                        onViperConfigChange({
+                          enabled: true,
+                          viperDynamicBassEnabled: true,
+                          viperDynamicBassPunch: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-fuchsia-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-neutral-300">{t.viperDynamicBassFreqLabel}</span>
+                      <span className="text-fuchsia-400 font-bold">{viperConfig.viperDynamicBassCutoffHz} Hz</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={45}
+                      max={150}
+                      step={5}
+                      value={viperConfig.viperDynamicBassCutoffHz}
+                      onChange={(e) =>
+                        onViperConfigChange({
+                          enabled: true,
+                          viperDynamicBassEnabled: true,
+                          viperDynamicBassCutoffHz: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-fuchsia-500 cursor-pointer"
                     />
                   </div>
                 </div>

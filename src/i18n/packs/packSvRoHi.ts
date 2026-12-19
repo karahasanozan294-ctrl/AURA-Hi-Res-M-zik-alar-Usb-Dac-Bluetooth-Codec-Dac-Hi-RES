@@ -741,6 +741,11 @@ export const sv: TranslationDict = {
   viperTubeDesc: 'Tillför varma triodrörsharmoniska utan skärpa.',
   viperCureTechTitle: 'Cure Tech+ (Hörselskydd)',
   viperCureTechDesc: 'Mjuk binaural crossfeed som minskar lyssningströtthet.',
+  viperDynamicBassTitle: 'Dynamisk Bas',
+  viperDynamicBassDesc: 'Parallell lågpasskompressor med harmonisk punch för djup och kontrollerad bas.',
+  viperDynamicBassLevelLabel: 'Dynamisk basnivå',
+  viperDynamicBassPunchLabel: 'Punch / Harmonisk drive',
+  viperDynamicBassFreqLabel: 'Delningsfrekvens',
 };
 
 export const ro: TranslationDict = {
@@ -1484,6 +1489,11 @@ export const ro: TranslationDict = {
   viperTubeDesc: 'Adaugă armonici calde de triodă cu vid fără asprime.',
   viperCureTechTitle: 'Cure Tech+ (Protecție Auditivă)',
   viperCureTechDesc: 'Crossfeed binaural fin ce reduce oboseala urechii.',
+  viperDynamicBassTitle: 'Bas Dinamic',
+  viperDynamicBassDesc: 'Compresor trece-jos paralel cu impuls armonic pentru bas profund și controlat.',
+  viperDynamicBassLevelLabel: 'Nivel bas dinamic',
+  viperDynamicBassPunchLabel: 'Impact / Drive armonic',
+  viperDynamicBassFreqLabel: 'Frecvență de tăiere',
 };
 
 export const hi: TranslationDict = {
@@ -2227,4 +2237,9 @@ export const hi: TranslationDict = {
   viperTubeDesc: 'तीखेपन के बिना गर्म वैक्यूम-ट्यूब हार्मोनिक्स जोड़ता है।',
   viperCureTechTitle: 'Cure Tech+ (श्रवण सुरक्षा)',
   viperCureTechDesc: 'लंबे समय सुनने पर कानों की थकान कम करने वाला सॉफ्ट क्रॉसफीड।',
+  viperDynamicBassTitle: 'डायनामिक बास (Dynamic Bass)',
+  viperDynamicBassDesc: 'गहरे और नियंत्रित बास के लिए समानांतर लो-पास कंप्रेसर और हार्मोनिक पंच ड्राइव।',
+  viperDynamicBassLevelLabel: 'डायनामिक बास स्तर',
+  viperDynamicBassPunchLabel: 'पंच / हार्मोनिक ड्राइव',
+  viperDynamicBassFreqLabel: 'क्रॉसओवर आवृत्ति',
 };

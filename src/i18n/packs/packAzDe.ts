@@ -741,6 +741,11 @@ export const az: TranslationDict = {
   viperTubeDesc: 'Sərtlik olmadan isti vakuum lampası harmonikləri əlavə edir.',
   viperCureTechTitle: 'Cure Tech+ (Qulaq Qoruması)',
   viperCureTechDesc: 'Uzun dinləmələrdə qulaq yorğunluğunu azaldan yumşaq binaural keçid tətbiq edir.',
+  viperDynamicBassTitle: 'Dinamik Bas (Dynamic Bass)',
+  viperDynamicBassDesc: 'Səsi pozmadan dərin, zərbəli və nəzarətli bas üçün paralel kompressor və harmonik sürücü.',
+  viperDynamicBassLevelLabel: 'Dinamik Bas Səviyyəsi',
+  viperDynamicBassPunchLabel: 'Zərbə / Harmonik Güc',
+  viperDynamicBassFreqLabel: 'Keçid Tezliyi',
 };
 
 export const de: TranslationDict = {
@@ -1484,4 +1489,9 @@ export const de: TranslationDict = {
   viperTubeDesc: 'Erzeugt warme Trioden-Röhrenharmonische ohne Verzerrungsschärfe.',
   viperCureTechTitle: 'Cure Tech+ (Gehörschutz)',
   viperCureTechDesc: 'Sanftes binaurales Crossfeed und 4,6-kHz-Ermüdungsreduzierung.',
+  viperDynamicBassTitle: 'Dynamischer Bass',
+  viperDynamicBassDesc: 'Paralleler Tiefpass-Kompressor mit harmonischem Punch für tiefen, kontrollierten Bass.',
+  viperDynamicBassLevelLabel: 'Bass-Pegel',
+  viperDynamicBassPunchLabel: 'Punch / Harmonischer Drive',
+  viperDynamicBassFreqLabel: 'Übergangsfrequenz',
 };

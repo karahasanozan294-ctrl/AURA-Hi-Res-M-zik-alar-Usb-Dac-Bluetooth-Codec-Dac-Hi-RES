@@ -741,6 +741,11 @@ export const en: TranslationDict = {
   viperTubeDesc: 'Adds warm vacuum-tube triode even-order harmonics without harshness.',
   viperCureTechTitle: 'Cure Tech+ (Hearing Protection)',
   viperCureTechDesc: 'Applies gentle binaural crossfeed and 4.6 kHz ear-fatigue relief.',
+  viperDynamicBassTitle: 'Dynamic Bass',
+  viperDynamicBassDesc: 'Parallel low-pass compressor with harmonic punch for deep, controlled bass without distortion.',
+  viperDynamicBassLevelLabel: 'Dynamic Bass Level',
+  viperDynamicBassPunchLabel: 'Punch / Harmonic Drive',
+  viperDynamicBassFreqLabel: 'Crossover Frequency',
 };
 
 export const tr: TranslationDict = {
@@ -1484,4 +1489,9 @@ export const tr: TranslationDict = {
   viperTubeDesc: 'Analog 6N1J vakum tüplü sıcak harmonik doygunluğu gerçek zamanlı üretir.',
   viperCureTechTitle: 'Cure Tech+ (İşitme Koruması)',
   viperCureTechDesc: 'Uzun dinlemelerde kulak yorgunluğunu azaltan doğal binaural geçiş uygular.',
+  viperDynamicBassTitle: 'Dinamik Bas (Dynamic Bass)',
+  viperDynamicBassDesc: 'Sesi bozmadan derin, vurucu ve kontrollü bas için paralel düşük geçiren kompresör ve harmonik sürücü.',
+  viperDynamicBassLevelLabel: 'Dinamik Bas Seviyesi',
+  viperDynamicBassPunchLabel: 'Vurgu / Harmonik Sürücü',
+  viperDynamicBassFreqLabel: 'Geçiş Frekansı',
 };

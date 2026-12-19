@@ -741,6 +741,11 @@ export const ar: TranslationDict = {
   viperTubeDesc: 'يضيف توافقيات أنبوبية دافئة بدون حدة مزعجة.',
   viperCureTechTitle: 'Cure Tech+ (حماية السمع)',
   viperCureTechDesc: 'يخفف إجهاد الأذن أثناء الاستماع الطويل بتقنية Crossfeed.',
+  viperDynamicBassTitle: 'الجهير الديناميكي',
+  viperDynamicBassDesc: 'ضاغط ترددات منخفضة متوازٍ مع تشبع توافقي لصوت باس عميق ومتماسك.',
+  viperDynamicBassLevelLabel: 'مستوى الجهير الديناميكي',
+  viperDynamicBassPunchLabel: 'القوة / الدفع التوافقي',
+  viperDynamicBassFreqLabel: 'تردد القطع',
 };
 
 export const fa: TranslationDict = {
@@ -1484,4 +1489,9 @@ export const fa: TranslationDict = {
   viperTubeDesc: 'ایجاد هارمونیک گرم تریود لامپی بدون خشونت صدا.',
   viperCureTechTitle: 'Cure Tech+ (محافظت شنوایی)',
   viperCureTechDesc: 'کراس‌فید ملایم برای کاهش خستگی گوش در استفاده طولانی.',
+  viperDynamicBassTitle: 'بیس داینامیک',
+  viperDynamicBassDesc: 'کمپرسور موازی پایین‌گذر با اشباع هارمونیک برای بیس عمیق و کنترل‌شده.',
+  viperDynamicBassLevelLabel: 'سطح بیس داینامیک',
+  viperDynamicBassPunchLabel: 'کوبش / درایو هارمونیک',
+  viperDynamicBassFreqLabel: 'فرکانس تقاطع',
 };

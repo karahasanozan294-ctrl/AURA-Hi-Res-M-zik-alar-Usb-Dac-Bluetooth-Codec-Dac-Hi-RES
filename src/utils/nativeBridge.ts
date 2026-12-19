@@ -158,6 +158,10 @@ export interface NativeDspConfig {
   viperDynamicSystemStrength?: number;
   viperTubeSimulatorEnabled?: boolean;
   viperCureTechEnabled?: boolean;
+  viperDynamicBassEnabled?: boolean;
+  viperDynamicBassGainDb?: number;
+  viperDynamicBassPunch?: number;
+  viperDynamicBassCutoffHz?: number;
 }
 
 export interface DeviceMusicFolderInfo {

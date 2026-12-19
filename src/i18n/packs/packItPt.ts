@@ -741,6 +741,11 @@ export const it: TranslationDict = {
   viperTubeDesc: 'Aggiunge armoniche calde di triodo valvolare senza asprezza.',
   viperCureTechTitle: 'Cure Tech+ (Protezione Udito)',
   viperCureTechDesc: 'Crossfeed binaurale delicato contro l’affaticamento uditivo.',
+  viperDynamicBassTitle: 'Bassi Dinamici',
+  viperDynamicBassDesc: 'Compressore passa-basso parallelo con spinta armonica per bassi profondi e controllati.',
+  viperDynamicBassLevelLabel: 'Livello bassi dinamici',
+  viperDynamicBassPunchLabel: 'Impatto / Drive armonico',
+  viperDynamicBassFreqLabel: 'Frequenza di crossover',
 };
 
 export const pt: TranslationDict = {
@@ -1484,4 +1489,9 @@ export const pt: TranslationDict = {
   viperTubeDesc: 'Adiciona harmônicos quentes de válvula tríodo sem aspereza.',
   viperCureTechTitle: 'Cure Tech+ (Proteção Auditiva)',
   viperCureTechDesc: 'Crossfeed binaural suave para reduzir a fadiga auditiva.',
+  viperDynamicBassTitle: 'Graves Dinâmicos',
+  viperDynamicBassDesc: 'Compressor passa-baixa paralelo com impacto harmônico para graves profundos e firmes.',
+  viperDynamicBassLevelLabel: 'Nível de graves dinâmicos',
+  viperDynamicBassPunchLabel: 'Impacto / Drive harmônico',
+  viperDynamicBassFreqLabel: 'Frequência de corte',
 };

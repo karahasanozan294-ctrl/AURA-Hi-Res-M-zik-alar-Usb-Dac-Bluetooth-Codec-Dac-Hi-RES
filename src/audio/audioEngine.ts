@@ -118,6 +118,10 @@ export const VIPER_PROFILES: Record<
     dynamicSystemStrength: 45,
     tubeSimulatorEnabled: false,
     cureTechEnabled: false,
+    viperDynamicBassEnabled: true,
+    viperDynamicBassGainDb: 4,
+    viperDynamicBassPunch: 50,
+    viperDynamicBassCutoffHz: 85,
   },
   audiophile: {
     convolverEnabled: true,
@@ -139,6 +143,10 @@ export const VIPER_PROFILES: Record<
     dynamicSystemStrength: 60,
     tubeSimulatorEnabled: false,
     cureTechEnabled: true,
+    viperDynamicBassEnabled: true,
+    viperDynamicBassGainDb: 4.5,
+    viperDynamicBassPunch: 45,
+    viperDynamicBassCutoffHz: 75,
   },
   basshead: {
     convolverEnabled: true,
@@ -160,6 +168,10 @@ export const VIPER_PROFILES: Record<
     dynamicSystemStrength: 80,
     tubeSimulatorEnabled: true,
     cureTechEnabled: false,
+    viperDynamicBassEnabled: true,
+    viperDynamicBassGainDb: 10,
+    viperDynamicBassPunch: 85,
+    viperDynamicBassCutoffHz: 95,
   },
   vocal_tube: {
     convolverEnabled: true,
@@ -181,6 +193,10 @@ export const VIPER_PROFILES: Record<
     dynamicSystemStrength: 35,
     tubeSimulatorEnabled: true,
     cureTechEnabled: true,
+    viperDynamicBassEnabled: true,
+    viperDynamicBassGainDb: 2.5,
+    viperDynamicBassPunch: 35,
+    viperDynamicBassCutoffHz: 80,
   },
   stage_3d: {
     convolverEnabled: true,
@@ -202,6 +218,10 @@ export const VIPER_PROFILES: Record<
     dynamicSystemStrength: 70,
     tubeSimulatorEnabled: false,
     cureTechEnabled: true,
+    viperDynamicBassEnabled: true,
+    viperDynamicBassGainDb: 6,
+    viperDynamicBassPunch: 60,
+    viperDynamicBassCutoffHz: 90,
   },
 };
 
@@ -306,6 +326,11 @@ class AudioEngine {
   // ViPER4Android FX DSP Branch
   private viperBassShelf: BiquadFilterNode | null = null;
   private viperBassPunchPeak: BiquadFilterNode | null = null;
+  private viperDynBassLp: BiquadFilterNode | null = null;
+  private viperDynBassShaper: WaveShaperNode | null = null;
+  private viperDynBassComp: DynamicsCompressorNode | null = null;
+  private viperDynBassGain: GainNode | null = null;
+  private viperDynBassSum: GainNode | null = null;
   private viperClarityFilter: BiquadFilterNode | null = null;
   private viperClarityAirFilter: BiquadFilterNode | null = null;
   private viperDynamicLowShelf: BiquadFilterNode | null = null;
@@ -1609,6 +1634,29 @@ class AudioEngine {
     this.viperBassPunchPeak.frequency.value = this.viperConfig.viperBassFreqHz;
     this.viperBassPunchPeak.Q.value = 1.45;
 
+    // ViPER Dynamic Bass parallel branch (Low-Pass -> Harmonic Punch Saturator -> Tight Compressor -> Sum)
+    this.viperDynBassLp = this.ctx.createBiquadFilter();
+    this.viperDynBassLp.type = 'lowpass';
+    this.viperDynBassLp.frequency.value = this.viperConfig.viperDynamicBassCutoffHz;
+    this.viperDynBassLp.Q.value = 0.85;
+
+    this.viperDynBassShaper = this.ctx.createWaveShaper();
+    this.viperDynBassShaper.oversample = '2x';
+    this.updateViperDynBassCurve();
+
+    this.viperDynBassComp = this.ctx.createDynamicsCompressor();
+    this.viperDynBassComp.threshold.value = -20;
+    this.viperDynBassComp.knee.value = 14;
+    this.viperDynBassComp.ratio.value = 3.1;
+    this.viperDynBassComp.attack.value = 0.004;
+    this.viperDynBassComp.release.value = 0.095;
+
+    this.viperDynBassGain = this.ctx.createGain();
+    this.viperDynBassGain.gain.value = 0;
+
+    this.viperDynBassSum = this.ctx.createGain();
+    this.viperDynBassSum.gain.value = 1.0;
+
     this.viperClarityFilter = this.ctx.createBiquadFilter();
     this.viperClarityFilter.type = 'peaking';
     this.viperClarityFilter.frequency.value = 3400;
@@ -1655,7 +1703,13 @@ class AudioEngine {
     // Wire ViPER serial stages -> Convolver Dry/Wet -> Spatial Matrix -> Master Limiter
     this.dolbyMakeupGain.connect(this.viperBassShelf);
     this.viperBassShelf.connect(this.viperBassPunchPeak);
-    this.viperBassPunchPeak.connect(this.viperClarityFilter);
+    this.viperBassPunchPeak.connect(this.viperDynBassSum);
+    this.viperBassPunchPeak.connect(this.viperDynBassLp);
+    this.viperDynBassLp.connect(this.viperDynBassShaper);
+    this.viperDynBassShaper.connect(this.viperDynBassComp);
+    this.viperDynBassComp.connect(this.viperDynBassGain);
+    this.viperDynBassGain.connect(this.viperDynBassSum);
+    this.viperDynBassSum.connect(this.viperClarityFilter);
     this.viperClarityFilter.connect(this.viperClarityAirFilter);
     this.viperClarityAirFilter.connect(this.viperDynamicLowShelf);
     this.viperDynamicLowShelf.connect(this.viperDynamicHighShelf);
@@ -1794,6 +1848,10 @@ class AudioEngine {
       viperDynamicSystemStrength: this.viperConfig.dynamicSystemStrength,
       viperTubeSimulatorEnabled: this.viperConfig.tubeSimulatorEnabled,
       viperCureTechEnabled: this.viperConfig.cureTechEnabled,
+      viperDynamicBassEnabled: this.viperConfig.viperDynamicBassEnabled,
+      viperDynamicBassGainDb: this.viperConfig.viperDynamicBassGainDb,
+      viperDynamicBassPunch: this.viperConfig.viperDynamicBassPunch,
+      viperDynamicBassCutoffHz: this.viperConfig.viperDynamicBassCutoffHz,
     });
   }
 
@@ -2934,6 +2992,32 @@ class AudioEngine {
     this.viperTubeShaper.curve = curve;
   }
 
+  private updateViperDynBassCurve() {
+    if (!this.viperDynBassShaper) return;
+    const n = 2048;
+    const curve = new Float32Array(n);
+    const active = this.viperConfig.enabled && this.viperConfig.viperDynamicBassEnabled;
+    const punchNorm = active ? Math.max(0, Math.min(100, this.viperConfig.viperDynamicBassPunch)) / 100 : 0;
+
+    if (!active || punchNorm < 0.02) {
+      for (let i = 0; i < n; i++) {
+        curve[i] = (i * 2) / n - 1;
+      }
+      this.viperDynBassShaper.curve = curve;
+      return;
+    }
+
+    // Warm harmonic punch saturator for audible, tight sub-bass on headphones and speakers
+    const drive = 1.0 + punchNorm * 2.8;
+    const normFactor = Math.tanh(drive);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      const saturated = Math.tanh(x * drive + 0.2 * punchNorm * x * x) / normFactor;
+      curve[i] = Math.max(-1, Math.min(1, saturated));
+    }
+    this.viperDynBassShaper.curve = curve;
+  }
+
   private ensureViperConvolverBuffer() {
     if (!this.ctx || !this.viperConvolver) return;
     const preset = this.viperConfig.convolverPreset;
@@ -3047,6 +3131,24 @@ class AudioEngine {
       setParam(this.viperBassPunchPeak?.gain, bassGain * 0.42);
     }
 
+    // 1b. ViPER Dynamic Bass (Parallel Low-Pass -> Harmonic Punch Saturator -> Compressor)
+    const dynBassOn = on && this.viperConfig.viperDynamicBassEnabled;
+    const dynBassCutoff = Math.max(45, Math.min(150, this.viperConfig.viperDynamicBassCutoffHz));
+    const dynBassGainDb = dynBassOn ? Math.max(0, Math.min(16, this.viperConfig.viperDynamicBassGainDb)) : 0;
+    const dynBassPunchNorm = dynBassOn ? Math.max(0, Math.min(100, this.viperConfig.viperDynamicBassPunch)) / 100 : 0;
+    setParam(this.viperDynBassLp?.frequency, dynBassCutoff);
+    setParam(this.viperDynBassComp?.threshold, -20);
+    setParam(this.viperDynBassComp?.knee, 14);
+    setParam(this.viperDynBassComp?.ratio, 2.0 + dynBassPunchNorm * 2.2);
+    setParam(this.viperDynBassComp?.attack, 0.004);
+    setParam(this.viperDynBassComp?.release, 0.095);
+    this.updateViperDynBassCurve();
+    const dynBassWetGain =
+      dynBassOn && dynBassGainDb > 0
+        ? Math.min(2.2, (Math.pow(10, dynBassGainDb / 20) - 1) * 0.55)
+        : 0;
+    setParam(this.viperDynBassGain?.gain, dynBassWetGain);
+
     // 2. VIPER Clarity (Natural / OZone+ / XHiFi)
     const clarityOn = on && this.viperConfig.viperClarityEnabled;
     const clarityDb = clarityOn ? Math.max(0, Math.min(14, this.viperConfig.viperClarityGainDb)) : 0;
@@ -3138,7 +3240,11 @@ class AudioEngine {
       updates.dynamicSystemEnabled !== undefined ||
       updates.dynamicSystemStrength !== undefined ||
       updates.tubeSimulatorEnabled !== undefined ||
-      updates.cureTechEnabled !== undefined;
+      updates.cureTechEnabled !== undefined ||
+      updates.viperDynamicBassEnabled !== undefined ||
+      updates.viperDynamicBassGainDb !== undefined ||
+      updates.viperDynamicBassPunch !== undefined ||
+      updates.viperDynamicBassCutoffHz !== undefined;
 
     this.viperConfig = {
       ...this.viperConfig,
