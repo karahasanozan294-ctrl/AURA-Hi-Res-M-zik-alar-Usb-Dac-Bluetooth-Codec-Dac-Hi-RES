@@ -11,7 +11,7 @@
       color: #e5e5e5;
       line-height: 1.65;
       margin: 0;
-      padding: 32px 20px;
+      padding: max(24px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
     }
     .container {
       max-width: 760px;
@@ -19,17 +19,88 @@
       background: #18181b;
       border: 1px solid #27272a;
       border-radius: 16px;
-      padding: 28px 32px;
+      padding: 20px 24px 28px;
+      position: relative;
     }
-    h1 { color: #f59e0b; font-size: 1.5rem; margin-top: 0; }
+    .header-bar {
+      position: sticky;
+      top: max(12px, env(safe-area-inset-top));
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 12px;
+      z-index: 10;
+    }
+    .close-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 9999px;
+      background: rgba(39, 39, 42, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f4f4f5;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    }
+    .close-btn:hover {
+      background: #3f3f46;
+      border-color: #f59e0b;
+      color: #fbbf24;
+    }
+    .close-btn:active {
+      transform: scale(0.94);
+    }
+    h1 { color: #f59e0b; font-size: 1.45rem; margin-top: 0; line-height: 1.3; }
     h2 { color: #fafafa; font-size: 1.1rem; margin-top: 24px; }
     p, li { color: #a1a1aa; font-size: 0.95rem; }
     code { background: #27272a; padding: 2px 6px; border-radius: 4px; color: #fbbf24; }
     .meta { font-size: 0.85rem; color: #71717a; margin-bottom: 20px; }
+    .footer-actions {
+      margin-top: 28px;
+      padding-top: 20px;
+      border-top: 1px solid #27272a;
+      display: flex;
+      justify-content: center;
+    }
+    .return-btn {
+      min-height: 44px;
+      padding: 10px 22px;
+      border-radius: 12px;
+      background: #f59e0b;
+      color: #111113;
+      border: none;
+      font-size: 0.92rem;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.1s ease;
+    }
+    .return-btn:hover { opacity: 0.92; }
+    .return-btn:active { transform: scale(0.97); }
   </style>
 </head>
 <body>
   <div class="container">
+    <div class="header-bar">
+      <button
+        type="button"
+        class="close-btn"
+        aria-label="Kapat ve uygulamaya dön"
+        title="Kapat ve uygulamaya dön"
+        onclick="returnToApp()"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+
     <h1>AURA Hi RES Müzik Çalar — Gizlilik Politikası (Privacy Policy)</h1>
     <div class="meta">Son Güncelleme / Last Updated: 13 Kasım 2026 · İletişim: karahasanozan294@gmail.com</div>
 
@@ -57,6 +128,33 @@
     <p>
       Gizlilik politikasıyla ilgili sorularınız için geliştirici e-posta adresi üzerinden ulaşabilirsiniz: <code>karahasanozan294@gmail.com</code>
     </p>
+
+    <div class="footer-actions">
+      <button type="button" class="return-btn" onclick="returnToApp()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+        <span>Kapat ve Uygulamaya Dön</span>
+      </button>
+    </div>
   </div>
+
+  <script>
+    function returnToApp() {
+      if (window.opener && window.history.length <= 1) {
+        window.close();
+        setTimeout(function () {
+          window.location.href = '/';
+        }, 120);
+        return;
+      }
+      if (window.history.length > 1) {
+        window.history.back();
+        return;
+      }
+      window.location.href = '/';
+    }
+  </script>
 </body>
 </html>

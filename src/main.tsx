@@ -39,8 +39,8 @@ if (typeof window !== 'undefined') {
         })
         .catch(() => {});
     }
-  } else {
-    // Register PWA service worker for web & WebAPK only
+  } else if (import.meta.env.PROD) {
+    // Register PWA service worker for production web & WebAPK builds only
     registerSW({ immediate: true });
   }
 }
