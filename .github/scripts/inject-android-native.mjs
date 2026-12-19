@@ -871,6 +871,7 @@ public class MainActivity extends BridgeActivity {
     private static final String ACTION_MEDIA_PREV = "app.aurasub.hiresplayer.ACTION_PREV";
     private static final String ACTION_MEDIA_PLAY_PAUSE = "app.aurasub.hiresplayer.ACTION_PLAY_PAUSE";
     private static final String ACTION_MEDIA_NEXT = "app.aurasub.hiresplayer.ACTION_NEXT";
+    private static final String ACTION_MEDIA_CLOSE = "app.aurasub.hiresplayer.ACTION_CLOSE";
 
     public static volatile MainActivity activeInstance = null;
     public static volatile MediaSession.Token sharedSessionToken = null;
@@ -1899,6 +1900,54 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    public static void closeStaticAppAndStopPlayback() {
+        MainActivity inst = activeInstance;
+        if (inst != null) {
+            inst.closeAppAndStopPlayback();
+        }
+    }
+
+    public void closeAppAndStopPlayback() {
+        runOnUiThread(() -> {
+            try {
+                dispatchMediaCommandToJs("close", 0.0);
+            } catch (Throwable ignored) {}
+            sharedIsPlaying = false;
+            try {
+                stopNativePlayback();
+            } catch (Throwable ignored) {}
+            try {
+                updatePlaybackWakeLock(false);
+            } catch (Throwable ignored) {}
+            try {
+                if (mediaSession != null) {
+                    PlaybackState stopped = new PlaybackState.Builder()
+                            .setActions(0L)
+                            .setState(PlaybackState.STATE_STOPPED, 0L, 0.0f)
+                            .build();
+                    mediaSession.setPlaybackState(stopped);
+                    mediaSession.setActive(false);
+                }
+            } catch (Throwable ignored) {}
+            try {
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    nm.cancel(NOTIFICATION_ID);
+                }
+            } catch (Throwable ignored) {}
+            try {
+                stopForegroundPlaybackService();
+            } catch (Throwable ignored) {}
+            try {
+                if (Build.VERSION.SDK_INT >= 21) {
+                    finishAndRemoveTask();
+                } else {
+                    finishAffinity();
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
     private void dispatchMediaCommandToJs(String command, double seekSec) {
         runOnUiThread(() -> {
             try {
@@ -1940,6 +1989,18 @@ public class MainActivity extends BridgeActivity {
                 public void onSeekTo(long pos) {
                     dispatchMediaCommandToJs("seek", pos / 1000.0);
                 }
+
+                @Override
+                public void onStop() {
+                    closeAppAndStopPlayback();
+                }
+
+                @Override
+                public void onCustomAction(String action, Bundle extras) {
+                    if (ACTION_MEDIA_CLOSE.equals(action)) {
+                        closeAppAndStopPlayback();
+                    }
+                }
             });
             mediaSession.setActive(true);
             sharedSessionToken = mediaSession.getSessionToken();
@@ -1957,6 +2018,8 @@ public class MainActivity extends BridgeActivity {
                         dispatchMediaCommandToJs("toggle", 0.0);
                     } else if (ACTION_MEDIA_NEXT.equals(action)) {
                         dispatchMediaCommandToJs("next", 0.0);
+                    } else if (ACTION_MEDIA_CLOSE.equals(action)) {
+                        closeAppAndStopPlayback();
                     }
                 }
             };
@@ -1964,6 +2027,7 @@ public class MainActivity extends BridgeActivity {
             filter.addAction(ACTION_MEDIA_PREV);
             filter.addAction(ACTION_MEDIA_PLAY_PAUSE);
             filter.addAction(ACTION_MEDIA_NEXT);
+            filter.addAction(ACTION_MEDIA_CLOSE);
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(mediaActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
             } else {
@@ -2267,6 +2331,7 @@ public class MainActivity extends BridgeActivity {
         PendingIntent prevPi = buildStaticMediaActionIntent(ctx, ACTION_MEDIA_PREV, 101);
         PendingIntent playPausePi = buildStaticMediaActionIntent(ctx, ACTION_MEDIA_PLAY_PAUSE, 102);
         PendingIntent nextPi = buildStaticMediaActionIntent(ctx, ACTION_MEDIA_NEXT, 103);
+        PendingIntent closePi = buildStaticMediaActionIntent(ctx, ACTION_MEDIA_CLOSE, 104);
 
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(ctx, CHANNEL_ID)
@@ -2281,7 +2346,8 @@ public class MainActivity extends BridgeActivity {
                 .setOngoing(isPlaying)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
-                .setContentIntent(pendingIntent);
+                .setContentIntent(pendingIntent)
+                .setDeleteIntent(closePi);
 
         Bitmap resolvedArt = artwork;
         if (resolvedArt == null) {
@@ -2314,10 +2380,16 @@ public class MainActivity extends BridgeActivity {
                     "Sonraki",
                     nextPi
             ).build());
+            builder.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(ctx, android.R.drawable.ic_menu_close_clear_cancel),
+                    "Kapat",
+                    closePi
+            ).build());
         } else {
             builder.addAction(android.R.drawable.ic_media_previous, "Önceki", prevPi);
             builder.addAction(playPauseIcon, playPauseLabel, playPausePi);
             builder.addAction(android.R.drawable.ic_media_next, "Sonraki", nextPi);
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Kapat", closePi);
         }
 
         Notification.MediaStyle mediaStyle = new Notification.MediaStyle()
@@ -2337,16 +2409,23 @@ public class MainActivity extends BridgeActivity {
                     | PlaybackState.ACTION_PLAY_PAUSE
                     | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                     | PlaybackState.ACTION_SKIP_TO_NEXT
-                    | PlaybackState.ACTION_SEEK_TO;
-            PlaybackState state = new PlaybackState.Builder()
+                    | PlaybackState.ACTION_SEEK_TO
+                    | PlaybackState.ACTION_STOP;
+            PlaybackState.Builder stateBuilder = new PlaybackState.Builder()
                     .setActions(actions)
                     .setState(
                             isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
                             Math.max(0L, positionMs),
                             isPlaying ? 1.0f : 0.0f
                     )
-                    .build();
-            mediaSession.setPlaybackState(state);
+                    .addCustomAction(
+                            new PlaybackState.CustomAction.Builder(
+                                    ACTION_MEDIA_CLOSE,
+                                    "Kapat",
+                                    android.R.drawable.ic_menu_close_clear_cancel
+                            ).build()
+                    );
+            mediaSession.setPlaybackState(stateBuilder.build());
         } catch (Exception ignored) {}
     }
 
@@ -6167,6 +6246,22 @@ public class AuraPlaybackService extends Service {
                 return START_NOT_STICKY;
             } else if ("app.aurasub.hiresplayer.ACTION_NEXT".equals(action)) {
                 MainActivity.dispatchStaticMediaCommand("next", 0.0);
+                return START_NOT_STICKY;
+            } else if ("app.aurasub.hiresplayer.ACTION_CLOSE".equals(action)) {
+                releaseWakeLock();
+                try {
+                    if (Build.VERSION.SDK_INT >= 24) {
+                        stopForeground(STOP_FOREGROUND_REMOVE);
+                    } else {
+                        stopForeground(true);
+                    }
+                    NotificationManager nm = getSystemService(NotificationManager.class);
+                    if (nm != null) {
+                        nm.cancel(NOTIFICATION_ID);
+                    }
+                } catch (Throwable ignored) {}
+                MainActivity.closeStaticAppAndStopPlayback();
+                stopSelf();
                 return START_NOT_STICKY;
             }
         }

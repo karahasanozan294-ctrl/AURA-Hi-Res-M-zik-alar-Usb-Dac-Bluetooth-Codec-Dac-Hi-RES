@@ -834,6 +834,10 @@ class AudioEngine {
             else this.seek(detail.seekSec);
           }
           break;
+        case 'stop':
+        case 'close':
+          this.stop();
+          break;
       }
     });
   }
