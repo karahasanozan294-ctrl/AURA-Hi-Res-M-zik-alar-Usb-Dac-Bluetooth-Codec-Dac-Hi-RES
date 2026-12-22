@@ -656,7 +656,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
         </div>
 
         {/* Right Primary Actions */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex w-full flex-wrap items-center justify-start gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
           <button
             type="button"
             onClick={onOpenFolderPicker || onOpenScanner}

@@ -1010,7 +1010,6 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         ref={folderInputRef}
         type="file"
         multiple
-        // @ts-expect-error webkitdirectory is standard in Chromium/WebView
         webkitdirectory=""
         className="hidden"
         onChange={(e) => {
