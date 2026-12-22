@@ -38,48 +38,22 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          mkdir -p ~/.android
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > ~/.android/aura-signing.keystore
-            echo "AURA_KEYSTORE_PATH=$HOME/.android/aura-signing.keystore" >> $GITHUB_ENV
-            echo "AURA_KEYSTORE_PASS=${KEYSTORE_PASS:-android}" >> $GITHUB_ENV
-            echo "AURA_KEY_ALIAS=${KEY_ALIAS:-androiddebugkey}" >> $GITHUB_ENV
-            echo "AURA_KEY_PASS=${KEY_PASS:-android}" >> $GITHUB_ENV
-            echo "Using persistent repository secret keystore."
-          elif [ -f ".github/keystore/aura-debug.p12" ]; then
-            rm -f ~/.android/aura-signing.keystore ~/.android/debug.keystore
-            keytool -importkeystore \
-              -srckeystore .github/keystore/aura-debug.p12 \
-              -srcstoretype PKCS12 \
-              -srcstorepass android \
-              -destkeystore ~/.android/aura-signing.keystore \
-              -deststoretype PKCS12 \
-              -deststorepass android \
-              -noprompt
-            cp ~/.android/aura-signing.keystore ~/.android/debug.keystore
-            echo "AURA_KEYSTORE_PATH=$HOME/.android/aura-signing.keystore" >> $GITHUB_ENV
-            echo "AURA_KEYSTORE_PASS=android" >> $GITHUB_ENV
-            echo "AURA_KEY_ALIAS=androiddebugkey" >> $GITHUB_ENV
-            echo "AURA_KEY_PASS=android" >> $GITHUB_ENV
-            echo "Using permanent repository keystore (.github/keystore/aura-debug.p12) for in-place APK updates:"
-            keytool -list -v -keystore ~/.android/aura-signing.keystore -storepass android | grep -E "Alias name:|SHA256:" || true
-          else
-            keytool -genkeypair -v \
-              -keystore ~/.android/debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=AURA Hi RES, O=AURA Audio, C=TR"
-            cp ~/.android/debug.keystore ~/.android/aura-signing.keystore
-            echo "AURA_KEYSTORE_PATH=$HOME/.android/aura-signing.keystore" >> $GITHUB_ENV
-            echo "AURA_KEYSTORE_PASS=android" >> $GITHUB_ENV
-            echo "AURA_KEY_ALIAS=androiddebugkey" >> $GITHUB_ENV
-            echo "AURA_KEY_PASS=android" >> $GITHUB_ENV
-            echo "Generated fallback debug.keystore."
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in repository Actions secrets."
+            exit 1
           fi
+
+          mkdir -p ~/.android
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > ~/.android/aura-signing.keystore
+          keytool -list \
+            -keystore ~/.android/aura-signing.keystore \
+            -storepass "$KEYSTORE_PASS" \
+            -alias "$KEY_ALIAS" >/dev/null
+          echo "AURA_KEYSTORE_PATH=$HOME/.android/aura-signing.keystore" >> "$GITHUB_ENV"
+          echo "AURA_KEYSTORE_PASS=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+          echo "AURA_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "AURA_KEY_PASS=$KEY_PASS" >> "$GITHUB_ENV"
+          echo "Using the signing keystore from GitHub Actions secrets."
 
       - name: Install dependencies & build web bundle
         run: |
