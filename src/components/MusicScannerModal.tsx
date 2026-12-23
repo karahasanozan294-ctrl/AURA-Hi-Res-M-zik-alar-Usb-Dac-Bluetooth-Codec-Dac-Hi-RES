@@ -994,9 +994,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
             <input
               ref={folderInputRef}
               type="file"
-              // @ts-expect-error webkitdirectory is standard in browsers
               webkitdirectory="true"
-              directory="true"
               multiple
               onChange={handleFolderInputChange}
               className="hidden"
