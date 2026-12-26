@@ -114,6 +114,7 @@ export default function App() {
   const [transitionConfig, setTransitionConfig] = useState<PlaybackTransitionConfig>(audioEngine.transitionConfig);
   const [eqBands, setEqBands] = useState(audioEngine.eqBands);
   const [parametricEqConfig, setParametricEqConfig] = useState(audioEngine.parametricEqConfig);
+  const [binauralConfig, setBinauralConfig] = useState(audioEngine.binauralConfig);
   const [hardwareInfo, setHardwareInfo] = useState<AudioHardwareInfo | null>(null);
   const [nativeDirectState, setNativeDirectState] = useState<NativePlaybackState | null>(() =>
     audioEngine.getNativeDirectStatus()
@@ -379,6 +380,7 @@ export default function App() {
         setTransitionConfig({ ...audioEngine.transitionConfig });
         setEqBands([...audioEngine.eqBands]);
         setParametricEqConfig({ ...audioEngine.parametricEqConfig });
+        setBinauralConfig({ ...audioEngine.binauralConfig });
       }
     });
 
@@ -831,6 +833,10 @@ export default function App() {
         setCurrentTrack(track);
       },
     });
+  }, []);
+
+  useEffect(() => {
+    NativeBridge.widgetBridgeReady();
   }, []);
 
   // Synchronize queue for buffer-ahead preloading and gapless transitions
@@ -1426,6 +1432,8 @@ export default function App() {
         onLimiterToggle={() => audioEngine.setLimiter(!limiterEnabled)}
         parametricEqConfig={parametricEqConfig}
         onParametricEqChange={(cfg) => audioEngine.setParametricEqConfig(cfg)}
+        binauralConfig={binauralConfig}
+        onBinauralConfigChange={(updates) => audioEngine.setBinauralConfig(updates)}
         onApplyHeadphoneProfile={(pid) => audioEngine.applyHeadphoneProfile(pid)}
         onImportAutoEqTxt={(txt) => audioEngine.importAutoEqTxt(txt)}
         onUpdateParametricBand={(idx, patch) => audioEngine.updateParametricBand(idx, patch)}

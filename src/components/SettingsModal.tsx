@@ -53,6 +53,7 @@ import { SUPPORTED_LANGUAGES } from '../i18n/translations';
 import {
   AudioOutputDriver,
   AudioTrack,
+  BinauralAcousticConfig,
   BluetoothCodec,
   BluetoothCodecConfig,
   ColorMode,
@@ -168,6 +169,8 @@ interface SettingsModalProps {
   onUpdateParametricBand?: (index: number, patch: Partial<ParametricEqBand>) => void;
   onAddParametricBand?: () => void;
   onRemoveParametricBand?: (index: number) => void;
+  binauralConfig?: BinauralAcousticConfig;
+  onBinauralConfigChange?: (updates: Partial<BinauralAcousticConfig>) => void;
   currentTrack?: AudioTrack | null;
   isPlaying?: boolean;
 }
@@ -234,6 +237,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateParametricBand,
   onAddParametricBand,
   onRemoveParametricBand,
+  binauralConfig = audioEngine.binauralConfig,
+  onBinauralConfigChange = (updates) => audioEngine.setBinauralConfig(updates),
   currentTrack,
   isPlaying,
 }) => {
@@ -3236,6 +3241,98 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onRemoveBand={(idx) => onRemoveParametricBand && onRemoveParametricBand(idx)}
                 />
               </div>
+
+              <section className="bg-neutral-900 border border-emerald-500/20 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+                      <Headphones className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-neutral-100">
+                        Binaural Crossfeed / Kulaklık Sahnesi
+                      </h3>
+                      <p className="text-xs text-neutral-400">
+                        Gecikmeli çapraz besleme ve oda akustiği simülasyonu
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-pressed={binauralConfig.crossfeedEnabled}
+                    onClick={() =>
+                      onBinauralConfigChange({
+                        crossfeedEnabled: !binauralConfig.crossfeedEnabled,
+                      })
+                    }
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      binauralConfig.crossfeedEnabled
+                        ? 'bg-emerald-400 text-neutral-950'
+                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                    }`}
+                  >
+                    {binauralConfig.crossfeedEnabled ? 'Açık / On' : 'Kapalı / Off'}
+                  </button>
+                </div>
+
+                <div className="rounded-xl bg-neutral-950/70 border border-neutral-800 p-3">
+                  <div className="flex items-center justify-between gap-3 mb-2">
+                    <label htmlFor="binaural-crossfeed-level" className="text-xs font-semibold text-neutral-300">
+                      Crossfeed seviyesi / Level
+                    </label>
+                    <span className="text-xs font-mono font-bold text-emerald-400">
+                      {Math.round(binauralConfig.crossfeedLevel * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="binaural-crossfeed-level"
+                    type="range"
+                    min={0}
+                    max={50}
+                    step={1}
+                    value={Math.round(binauralConfig.crossfeedLevel * 100)}
+                    disabled={!binauralConfig.crossfeedEnabled}
+                    onChange={(event) =>
+                      onBinauralConfigChange({
+                        crossfeedLevel: Number(event.target.value) / 100,
+                      })
+                    }
+                    className="w-full accent-emerald-400 disabled:opacity-40"
+                  />
+                </div>
+
+                <div>
+                  <p className="text-xs font-bold text-neutral-300 mb-2">
+                    Oda akustiği / Room acoustics
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {([
+                      ['off', 'Kapalı / Off'],
+                      ['studio', 'Stüdyo / Studio'],
+                      ['car', 'Araç / Car'],
+                      ['hall', 'Konser Salonu / Hall'],
+                    ] as const).map(([preset, label]) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        aria-pressed={binauralConfig.roomPreset === preset}
+                        onClick={() => onBinauralConfigChange({ roomPreset: preset })}
+                        className={`p-2 rounded-lg text-xs font-semibold border transition-colors ${
+                          binauralConfig.roomPreset === preset
+                            ? 'bg-emerald-400/15 border-emerald-400/50 text-emerald-300'
+                            : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-neutral-200'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-neutral-500">
+                  Bu efektler Web Audio oynatımında uygulanır; native direct çıkış yolunu etkilemez.
+                </p>
+              </section>
             </div>
           )}
 

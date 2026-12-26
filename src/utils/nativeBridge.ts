@@ -214,6 +214,8 @@ interface AuraSubNativeInterface {
     coverUrl: string
   ): void;
   updatePlaybackPosition?(positionMs: number, durationMs: number, isPlaying: boolean): void;
+  updateWidgetState?(title: string, artist: string, isPlaying: boolean): void;
+  widgetBridgeReady?(): void;
   hidePlaybackNotification(): void;
   nativeLoadAndPlay?(filePath: string, preferUsb: boolean, preferBluetooth: boolean, bypassMixer: boolean): boolean;
   nativeLoadAndPlayWithUri?(
@@ -638,6 +640,34 @@ export const NativeBridge = {
       try {
         window.AuraSubNative.hidePlaybackNotification();
       } catch {}
+    }
+  },
+
+  updateWidgetState(title: string, artist: string, isPlaying: boolean): void {
+    if (typeof window === 'undefined' || !window.AuraSubNative?.updateWidgetState) return;
+    try {
+      window.AuraSubNative.updateWidgetState(
+        title || 'AURA Hi RES Müzik Çalar',
+        artist || 'Hi-Res Audio',
+        isPlaying
+      );
+    } catch (error) {
+      console.warn('Native widget state update failed:', error);
+    }
+  },
+
+  widgetBridgeReady(): void {
+    if (typeof window === 'undefined') return;
+    if (!window.AuraSubNative?.widgetBridgeReady) {
+      if (window.Capacitor?.isNativePlatform?.()) {
+        window.setTimeout(() => this.widgetBridgeReady(), 250);
+      }
+      return;
+    }
+    try {
+      window.AuraSubNative.widgetBridgeReady();
+    } catch (error) {
+      console.warn('Native widget bridge initialization failed:', error);
     }
   },
 

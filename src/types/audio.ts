@@ -274,3 +274,11 @@ export interface ParametricEqConfig {
   preAmpDb: number;
   bands: ParametricEqBand[];
 }
+
+export type AcousticRoomPreset = 'off' | 'studio' | 'car' | 'hall';
+
+export interface BinauralAcousticConfig {
+  crossfeedEnabled: boolean;
+  crossfeedLevel: number;
+  roomPreset: AcousticRoomPreset;
+}

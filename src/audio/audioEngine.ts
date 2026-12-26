@@ -1,6 +1,8 @@
 import {
   AudioTrack,
+  AcousticRoomPreset,
   AudioSignalPathMode,
+  BinauralAcousticConfig,
   BitDepth,
   BluetoothCodec,
   BluetoothCodecConfig,
@@ -368,6 +370,7 @@ const STORAGE_KEYS = {
   LIMITER: 'aurasub_limiter',
   EQ: 'aurasub_eq_bands',
   PEQ: 'aurasub_peq_config',
+  BINAURAL: 'aurasub_binaural_config',
   OUTPUT_SINK: 'aurasub_output_sink_id',
   WIN_AUDIO_MODE: 'aurasub_win_audio_mode',
 };
@@ -483,6 +486,23 @@ class AudioEngine {
   private viperOutGain: GainNode | null = null;
   private activeViperConvolverPreset: ViperConvolverPreset | '' = '';
   private activeViperConvolverSr = 0;
+
+  // Binaural crossfeed and room acoustics stage
+  private acousticSplitter: ChannelSplitterNode | null = null;
+  private acousticMerger: ChannelMergerNode | null = null;
+  private acousticDirectGainL: GainNode | null = null;
+  private acousticDirectGainR: GainNode | null = null;
+  private acousticDelayLtoR: DelayNode | null = null;
+  private acousticDelayRtoL: DelayNode | null = null;
+  private acousticFilterLtoR: BiquadFilterNode | null = null;
+  private acousticFilterRtoL: BiquadFilterNode | null = null;
+  private acousticCrossGainLtoR: GainNode | null = null;
+  private acousticCrossGainRtoL: GainNode | null = null;
+  private acousticConvolver: ConvolverNode | null = null;
+  private acousticDryGain: GainNode | null = null;
+  private acousticWetGain: GainNode | null = null;
+  private acousticRoomSum: GainNode | null = null;
+  private activeAcousticRoomPreset: AcousticRoomPreset | '' = '';
 
   private limiterNode: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
@@ -654,6 +674,15 @@ class AudioEngine {
     }
   );
   private peqFilters: BiquadFilterNode[] = [];
+
+  public binauralConfig: BinauralAcousticConfig = loadStoredConfig<BinauralAcousticConfig>(
+    STORAGE_KEYS.BINAURAL,
+    {
+      crossfeedEnabled: false,
+      crossfeedLevel: 0.28,
+      roomPreset: 'off',
+    }
+  );
 
 
   private updateListeners: Array<() => void> = [];
@@ -1604,6 +1633,8 @@ class AudioEngine {
     this.lastNotificationStateKey = key;
     this.lastPositionSyncMs = Date.now();
 
+    NativeBridge.updateWidgetState(this.currentTrack.title, this.currentTrack.artist, this.isPlaying);
+
     const spec = `${this.currentTrack.format} · ${activeBits}-Bit PCM · ${(
       this.currentTrack.sampleRate / 1000
     ).toFixed(1)} kHz`;
@@ -1747,10 +1778,57 @@ class AudioEngine {
     }
     const peqOutputNode = peqLastNode;
 
+    // Binaural stage sits after EQ and before the main/subwoofer split.
+    this.acousticSplitter = this.ctx.createChannelSplitter(2);
+    this.acousticMerger = this.ctx.createChannelMerger(2);
+    this.acousticDirectGainL = this.ctx.createGain();
+    this.acousticDirectGainR = this.ctx.createGain();
+    this.acousticDelayLtoR = this.ctx.createDelay(0.01);
+    this.acousticDelayRtoL = this.ctx.createDelay(0.01);
+    this.acousticDelayLtoR.delayTime.value = 0.00026;
+    this.acousticDelayRtoL.delayTime.value = 0.00026;
+    this.acousticFilterLtoR = this.ctx.createBiquadFilter();
+    this.acousticFilterRtoL = this.ctx.createBiquadFilter();
+    this.acousticFilterLtoR.type = 'lowpass';
+    this.acousticFilterRtoL.type = 'lowpass';
+    this.acousticFilterLtoR.frequency.value = 700;
+    this.acousticFilterRtoL.frequency.value = 700;
+    this.acousticCrossGainLtoR = this.ctx.createGain();
+    this.acousticCrossGainRtoL = this.ctx.createGain();
+
+    this.acousticSplitter.connect(this.acousticDirectGainL, 0);
+    this.acousticDirectGainL.connect(this.acousticMerger, 0, 0);
+    this.acousticSplitter.connect(this.acousticDirectGainR, 1);
+    this.acousticDirectGainR.connect(this.acousticMerger, 0, 1);
+
+    this.acousticSplitter.connect(this.acousticDelayLtoR, 0);
+    this.acousticDelayLtoR.connect(this.acousticFilterLtoR);
+    this.acousticFilterLtoR.connect(this.acousticCrossGainLtoR);
+    this.acousticCrossGainLtoR.connect(this.acousticMerger, 0, 1);
+
+    this.acousticSplitter.connect(this.acousticDelayRtoL, 1);
+    this.acousticDelayRtoL.connect(this.acousticFilterRtoL);
+    this.acousticFilterRtoL.connect(this.acousticCrossGainRtoL);
+    this.acousticCrossGainRtoL.connect(this.acousticMerger, 0, 0);
+
+    this.acousticConvolver = this.ctx.createConvolver();
+    this.acousticConvolver.normalize = true;
+    this.acousticDryGain = this.ctx.createGain();
+    this.acousticWetGain = this.ctx.createGain();
+    this.acousticRoomSum = this.ctx.createGain();
+
+    peqOutputNode.connect(this.acousticSplitter);
+    this.acousticMerger.connect(this.acousticDryGain);
+    this.acousticMerger.connect(this.acousticConvolver);
+    this.acousticConvolver.connect(this.acousticWetGain);
+    this.acousticDryGain.connect(this.acousticRoomSum);
+    this.acousticWetGain.connect(this.acousticRoomSum);
+    const acousticOutputNode = this.acousticRoomSum;
+
     // 4. Main Branch Gain (leave headroom when subwoofer branch is active to prevent limiter pumping)
     this.mainBranchGain = this.ctx.createGain();
     this.mainBranchGain.gain.value = this.subConfig.enabled ? 0.78 : 1.0;
-    peqOutputNode.connect(this.mainBranchGain);
+    acousticOutputNode.connect(this.mainBranchGain);
 
     // 5. Subwoofer Branch (Linkwitz-Riley 24dB/octave low-pass)
     this.subFilter1 = this.ctx.createBiquadFilter();
@@ -1799,7 +1877,7 @@ class AudioEngine {
     this.subAnalyser.smoothingTimeConstant = 0.7;
 
     // Chain Subwoofer Branch
-    eqOutputNode.connect(this.subFilter1);
+    acousticOutputNode.connect(this.subFilter1);
     this.subFilter1.connect(this.subFilter2);
     this.subFilter2.connect(this.subPreDriveGain);
     this.subPreDriveGain.connect(this.subWaveShaper);
@@ -2008,10 +2086,11 @@ class AudioEngine {
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = this.isMuted ? 0 : Math.pow(this.volume, 2);
 
-    this.viperOutGain.connect(this.limiterNode);
+    this.acousticRoomSum.connect(this.limiterNode);
     this.limiterNode.connect(this.masterGain);
     this.applyDolbyDspToNodes(true);
     this.applyViperDspToNodes(true);
+    this.applyBinauralDspToNodes(true);
 
     // 9. Stereo Splitter & Analysers
     this.splitterNode = this.ctx.createChannelSplitter(2);
@@ -4004,6 +4083,81 @@ class AudioEngine {
     if (this.ctx) {
       this.buildAudioGraph();
     }
+    this.notify();
+  }
+
+  private applyBinauralDspToNodes(forceImpulseResponse = false) {
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const crossfeedGain = this.binauralConfig.crossfeedEnabled
+      ? Math.max(0, Math.min(0.5, this.binauralConfig.crossfeedLevel))
+      : 0;
+
+    this.acousticDirectGainL?.gain.setTargetAtTime(1, now, 0.02);
+    this.acousticDirectGainR?.gain.setTargetAtTime(1, now, 0.02);
+    this.acousticCrossGainLtoR?.gain.setTargetAtTime(crossfeedGain, now, 0.02);
+    this.acousticCrossGainRtoL?.gain.setTargetAtTime(crossfeedGain, now, 0.02);
+
+    const roomPresets: Record<Exclude<AcousticRoomPreset, 'off'>, { duration: number; decay: number; wet: number }> = {
+      studio: { duration: 0.45, decay: 3.5, wet: 0.18 },
+      car: { duration: 0.25, decay: 4.5, wet: 0.24 },
+      hall: { duration: 1.8, decay: 2.2, wet: 0.3 },
+    };
+    const roomPreset = this.binauralConfig.roomPreset;
+
+    if (roomPreset !== 'off') {
+      if (
+        forceImpulseResponse ||
+        this.activeAcousticRoomPreset !== roomPreset ||
+        !this.acousticConvolver?.buffer
+      ) {
+        const preset = roomPresets[roomPreset] || roomPresets.studio;
+        this.acousticConvolver!.buffer = this.generateAcousticImpulseResponse(
+          preset.duration,
+          preset.decay
+        );
+        this.activeAcousticRoomPreset = roomPreset;
+      }
+      this.acousticWetGain?.gain.setTargetAtTime(roomPresets[roomPreset].wet, now, 0.03);
+    } else {
+      this.acousticWetGain?.gain.setTargetAtTime(0, now, 0.03);
+      this.activeAcousticRoomPreset = 'off';
+    }
+  }
+
+  private generateAcousticImpulseResponse(duration: number, decay: number): AudioBuffer {
+    if (!this.ctx) throw new Error('AudioContext is not initialized');
+
+    const length = Math.floor(this.ctx.sampleRate * duration);
+    const impulse = this.ctx.createBuffer(2, length, this.ctx.sampleRate);
+
+    for (let channel = 0; channel < 2; channel++) {
+      const data = impulse.getChannelData(channel);
+      for (let i = 0; i < length; i++) {
+        const envelope = (1 - i / length) ** decay;
+        data[i] = (Math.random() * 2 - 1) * envelope;
+      }
+    }
+
+    return impulse;
+  }
+
+  public setBinauralConfig(updates: Partial<BinauralAcousticConfig>) {
+    const previousRoomPreset = this.binauralConfig.roomPreset;
+    this.binauralConfig = {
+      ...this.binauralConfig,
+      ...updates,
+      crossfeedLevel:
+        updates.crossfeedLevel === undefined
+          ? this.binauralConfig.crossfeedLevel
+          : Math.max(0, Math.min(0.5, updates.crossfeedLevel)),
+    };
+    saveStoredConfig(STORAGE_KEYS.BINAURAL, this.binauralConfig);
+    this.applyBinauralDspToNodes(
+      updates.roomPreset !== undefined && updates.roomPreset !== previousRoomPreset
+    );
+    this.configVersion++;
     this.notify();
   }
 

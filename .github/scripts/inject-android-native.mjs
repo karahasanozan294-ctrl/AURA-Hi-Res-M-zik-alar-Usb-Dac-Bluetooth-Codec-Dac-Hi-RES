@@ -2,6 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const manifestPath = path.join('android', 'app', 'src', 'main', 'AndroidManifest.xml');
+const androidNamespace = (() => {
+  const gradlePath = fs.existsSync(path.join('android', 'app', 'build.gradle'))
+    ? path.join('android', 'app', 'build.gradle')
+    : path.join('android', 'app', 'build.gradle.kts');
+  if (fs.existsSync(gradlePath)) {
+    const gradle = fs.readFileSync(gradlePath, 'utf8');
+    const namespace = gradle.match(/\bnamespace\s*(?:=\s*)?["']([^"']+)["']/)?.[1];
+    if (namespace) return namespace;
+    const applicationId = gradle.match(/\bapplicationId\s*(?:=\s*)?["']([^"']+)["']/)?.[1];
+    if (applicationId) return applicationId;
+  }
+  if (fs.existsSync(manifestPath)) {
+    const manifest = fs.readFileSync(manifestPath, 'utf8');
+    const packageName = manifest.match(/<manifest\b[^>]*\bpackage=["']([^"']+)["']/)?.[1];
+    if (packageName) return packageName;
+  }
+  return 'app.aurasub.hiresplayer';
+})();
 
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -611,7 +629,14 @@ Java_app_aurasub_hiresplayer_MainActivity_nativeNdkGetOpenSlFormat(JNIEnv*, jobj
 `;
 
 fs.writeFileSync(path.join(cppDir, 'CMakeLists.txt'), cmakeListsTxt, 'utf8');
-fs.writeFileSync(path.join(cppDir, 'auranativeaudio.cpp'), auraNativeAudioCpp, 'utf8');
+fs.writeFileSync(
+  path.join(cppDir, 'auranativeaudio.cpp'),
+  auraNativeAudioCpp.replaceAll(
+    'Java_app_aurasub_hiresplayer_',
+    `Java_${androidNamespace.replace(/\./g, '_')}_`
+  ),
+  'utf8'
+);
 console.log('Generated C++17 NDK audio engine (AAudio + OpenSL ES) at:', cppDir);
 
 const appGradleKtsPath = path.join('android', 'app', 'build.gradle.kts');
@@ -763,10 +788,10 @@ if (fs.existsSync(appGradlePath)) {
   }
 }
 
-const javaDir = path.join('android', 'app', 'src', 'main', 'java', 'app', 'aurasub', 'hiresplayer');
+const javaDir = path.join('android', 'app', 'src', 'main', 'java', ...androidNamespace.split('.'));
 fs.mkdirSync(javaDir, { recursive: true });
 
-const mainActivityJava = `package app.aurasub.hiresplayer;
+const mainActivityJava = `package ${androidNamespace};
 
 import android.Manifest;
 import android.app.Notification;
@@ -868,10 +893,12 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_NOTIF_PERM = 1002;
     private static final int REQ_STORAGE_PERM = 1003;
 
-    private static final String ACTION_MEDIA_PREV = "app.aurasub.hiresplayer.ACTION_PREV";
-    private static final String ACTION_MEDIA_PLAY_PAUSE = "app.aurasub.hiresplayer.ACTION_PLAY_PAUSE";
-    private static final String ACTION_MEDIA_NEXT = "app.aurasub.hiresplayer.ACTION_NEXT";
-    private static final String ACTION_MEDIA_CLOSE = "app.aurasub.hiresplayer.ACTION_CLOSE";
+    private static final String ACTION_MEDIA_PREV = "${androidNamespace}.ACTION_PREV";
+    private static final String ACTION_MEDIA_PLAY_PAUSE = "${androidNamespace}.ACTION_PLAY_PAUSE";
+    private static final String ACTION_MEDIA_NEXT = "${androidNamespace}.ACTION_NEXT";
+    private static final String ACTION_MEDIA_CLOSE = "${androidNamespace}.ACTION_CLOSE";
+    private static final String ACTION_WIDGET_COMMAND = "${androidNamespace}.AURASUB_WIDGET_COMMAND";
+    private static final String EXTRA_WIDGET_COMMAND = "command";
 
     public static volatile MainActivity activeInstance = null;
     public static volatile MediaSession.Token sharedSessionToken = null;
@@ -881,6 +908,8 @@ public class MainActivity extends BridgeActivity {
     public static volatile boolean sharedIsPlaying = false;
     public static volatile Bitmap sharedArtwork = null;
     public static volatile String sharedCoverUrl = "";
+    private volatile boolean widgetBridgeReady = false;
+    private volatile String pendingWidgetCommand = null;
     private volatile long lastKnownPositionMs = 0L;
 
     private volatile BluetoothA2dp mBluetoothA2dp = null;
@@ -1792,6 +1821,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activeInstance = this;
+        queueWidgetCommand(getIntent());
         setupSystemBarInsets();
         createNotificationChannel();
         initBluetoothProfileProxy();
@@ -1802,6 +1832,41 @@ public class MainActivity extends BridgeActivity {
             ws.setAllowContentAccess(true);
             getBridge().getWebView().addJavascriptInterface(new AuraSubNativeBridge(), "AuraSubNative");
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        queueWidgetCommand(intent);
+    }
+
+    private void queueWidgetCommand(Intent intent) {
+        if (intent == null || !ACTION_WIDGET_COMMAND.equals(intent.getAction())) return;
+        acceptWidgetCommand(intent.getStringExtra(EXTRA_WIDGET_COMMAND));
+    }
+
+    private void acceptWidgetCommand(String command) {
+        if (!"toggle".equals(command) && !"next".equals(command) && !"prev".equals(command)) return;
+        if (widgetBridgeReady) {
+            dispatchMediaCommandToJs(command, 0.0);
+        } else {
+            pendingWidgetCommand = command;
+        }
+    }
+
+    public static void dispatchWidgetCommand(Context context, String command) {
+        MainActivity inst = activeInstance;
+        if (inst != null) {
+            inst.runOnUiThread(() -> inst.acceptWidgetCommand(command));
+            return;
+        }
+
+        Intent launchIntent = new Intent(context, MainActivity.class);
+        launchIntent.setAction(ACTION_WIDGET_COMMAND);
+        launchIntent.putExtra(EXTRA_WIDGET_COMMAND, command);
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        context.startActivity(launchIntent);
     }
 
     private synchronized void updatePlaybackWakeLock(boolean active) {
@@ -1862,6 +1927,8 @@ public class MainActivity extends BridgeActivity {
         if (activeInstance == this) {
             activeInstance = null;
         }
+        widgetBridgeReady = false;
+        pendingWidgetCommand = null;
         stopNativePlayback();
         updatePlaybackWakeLock(false);
         stopForegroundPlaybackService();
@@ -3658,6 +3725,28 @@ public class MainActivity extends BridgeActivity {
                 String coverUrl
         ) {
             postMediaStyleNotification(title, artist, audioSpec, isPlaying, durationMs, positionMs, coverUrl);
+        }
+
+        @JavascriptInterface
+        public void updateWidgetState(String title, String artist, boolean isPlaying) {
+            runOnUiThread(() -> AuraSubWidgetProvider.updateWidgetState(
+                    MainActivity.this,
+                    title,
+                    artist,
+                    isPlaying
+            ));
+        }
+
+        @JavascriptInterface
+        public void widgetBridgeReady() {
+            runOnUiThread(() -> {
+                MainActivity.this.widgetBridgeReady = true;
+                String command = pendingWidgetCommand;
+                pendingWidgetCommand = null;
+                if (command != null) {
+                    dispatchMediaCommandToJs(command, 0.0);
+                }
+            });
         }
 
         @JavascriptInterface
@@ -6235,7 +6324,7 @@ public class MainActivity extends BridgeActivity {
 }
 `;
 
-const playbackServiceJava = `package app.aurasub.hiresplayer;
+const playbackServiceJava = `package ${androidNamespace};
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -6278,16 +6367,16 @@ public class AuraPlaybackService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && intent.getAction() != null) {
             String action = intent.getAction();
-            if ("app.aurasub.hiresplayer.ACTION_PREV".equals(action)) {
+            if ("${androidNamespace}.ACTION_PREV".equals(action)) {
                 MainActivity.dispatchStaticMediaCommand("prev", 0.0);
                 return START_NOT_STICKY;
-            } else if ("app.aurasub.hiresplayer.ACTION_PLAY_PAUSE".equals(action)) {
+            } else if ("${androidNamespace}.ACTION_PLAY_PAUSE".equals(action)) {
                 MainActivity.dispatchStaticMediaCommand("toggle", 0.0);
                 return START_NOT_STICKY;
-            } else if ("app.aurasub.hiresplayer.ACTION_NEXT".equals(action)) {
+            } else if ("${androidNamespace}.ACTION_NEXT".equals(action)) {
                 MainActivity.dispatchStaticMediaCommand("next", 0.0);
                 return START_NOT_STICKY;
-            } else if ("app.aurasub.hiresplayer.ACTION_CLOSE".equals(action)) {
+            } else if ("${androidNamespace}.ACTION_CLOSE".equals(action)) {
                 releaseWakeLock();
                 try {
                     if (Build.VERSION.SDK_INT >= 24) {
@@ -6391,4 +6480,274 @@ const javaFilePath = path.join(javaDir, 'MainActivity.java');
 fs.writeFileSync(javaFilePath, mainActivityJava, 'utf8');
 const serviceFilePath = path.join(javaDir, 'AuraPlaybackService.java');
 fs.writeFileSync(serviceFilePath, playbackServiceJava, 'utf8');
-console.log('Successfully generated native MainActivity.java & AuraPlaybackService.java at:', javaDir);
+
+const widgetProviderJava = `package ${androidNamespace};
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.widget.RemoteViews;
+
+public class AuraSubWidgetProvider extends AppWidgetProvider {
+    public static final String ACTION_PLAY_PAUSE = "${androidNamespace}.ACTION_WIDGET_PLAY_PAUSE";
+    public static final String ACTION_NEXT = "${androidNamespace}.ACTION_WIDGET_NEXT";
+    public static final String ACTION_PREV = "${androidNamespace}.ACTION_WIDGET_PREV";
+    private static final String ACTION_BRIDGE_COMMAND = "${androidNamespace}.AURASUB_WIDGET_COMMAND";
+
+    public static void updateWidgetState(Context context, String title, String artist, boolean isPlaying) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        ComponentName component = new ComponentName(context, AuraSubWidgetProvider.class);
+        int[] widgetIds = manager.getAppWidgetIds(component);
+
+        for (int widgetId : widgetIds) {
+            RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_aurasub_player);
+            views.setTextViewText(
+                    R.id.widget_track_title,
+                    title != null && !title.isEmpty() ? title : "AuraSub Hi-Res"
+            );
+            views.setTextViewText(
+                    R.id.widget_track_artist,
+                    artist != null && !artist.isEmpty() ? artist : "Ready to Play"
+            );
+            views.setImageViewResource(
+                    R.id.widget_btn_play_pause,
+                    isPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play
+            );
+            views.setOnClickPendingIntent(R.id.widget_btn_prev, getPendingIntent(context, ACTION_PREV));
+            views.setOnClickPendingIntent(
+                    R.id.widget_btn_play_pause,
+                    getPendingIntent(context, ACTION_PLAY_PAUSE)
+            );
+            views.setOnClickPendingIntent(R.id.widget_btn_next, getPendingIntent(context, ACTION_NEXT));
+            manager.updateAppWidget(widgetId, views);
+        }
+    }
+
+    private static PendingIntent getPendingIntent(Context context, String action) {
+        Intent intent = new Intent(context, AuraSubWidgetProvider.class);
+        intent.setAction(action);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getBroadcast(context, action.hashCode(), intent, flags);
+    }
+
+    @Override
+    public void onUpdate(Context context, AppWidgetManager manager, int[] appWidgetIds) {
+        updateWidgetState(
+                context,
+                MainActivity.sharedTitle,
+                MainActivity.sharedArtist,
+                MainActivity.sharedIsPlaying
+        );
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        if (intent == null || intent.getAction() == null) return;
+
+        String command = null;
+        if (ACTION_PLAY_PAUSE.equals(intent.getAction())) {
+            command = "toggle";
+        } else if (ACTION_NEXT.equals(intent.getAction())) {
+            command = "next";
+        } else if (ACTION_PREV.equals(intent.getAction())) {
+            command = "prev";
+        }
+        if (command == null) return;
+
+        Intent bridgeIntent = new Intent(context, AuraSubWidgetCommandReceiver.class);
+        bridgeIntent.setAction(ACTION_BRIDGE_COMMAND);
+        bridgeIntent.putExtra("command", command);
+        context.sendBroadcast(bridgeIntent);
+    }
+}
+`;
+
+const widgetCommandReceiverJava = `package ${androidNamespace};
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+
+public class AuraSubWidgetCommandReceiver extends BroadcastReceiver {
+    public static final String ACTION = "${androidNamespace}.AURASUB_WIDGET_COMMAND";
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (intent == null || !ACTION.equals(intent.getAction())) return;
+        String command = intent.getStringExtra("command");
+        MainActivity.dispatchWidgetCommand(context, command);
+    }
+}
+`;
+
+fs.writeFileSync(path.join(javaDir, 'AuraSubWidgetProvider.java'), widgetProviderJava, 'utf8');
+fs.writeFileSync(
+  path.join(javaDir, 'AuraSubWidgetCommandReceiver.java'),
+  widgetCommandReceiverJava,
+  'utf8'
+);
+
+const resDir = path.join('android', 'app', 'src', 'main', 'res');
+const widgetLayoutDir = path.join(resDir, 'layout');
+const widgetInfoDir = path.join(resDir, 'xml');
+const drawableDir = path.join(resDir, 'drawable');
+fs.mkdirSync(widgetLayoutDir, { recursive: true });
+fs.mkdirSync(widgetInfoDir, { recursive: true });
+fs.mkdirSync(drawableDir, { recursive: true });
+
+fs.writeFileSync(
+  path.join(widgetLayoutDir, 'widget_aurasub_player.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/widget_aurasub_background"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <TextView
+        android:id="@+id/widget_track_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="AuraSub Hi-Res"
+        android:textColor="#F0FDF4"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_track_artist"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingTop="2dp"
+        android:text="Ready to Play"
+        android:textColor="#A7C8B5"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingTop="12dp">
+
+        <ImageButton
+            android:id="@+id/widget_btn_prev"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/widget_aurasub_button"
+            android:contentDescription="Previous track"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@android:drawable/ic_media_previous"
+            android:tint="#D1FAE5" />
+
+        <ImageButton
+            android:id="@+id/widget_btn_play_pause"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:layout_marginHorizontal="16dp"
+            android:background="@drawable/widget_aurasub_button"
+            android:contentDescription="Play or pause"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@android:drawable/ic_media_play"
+            android:tint="#ECFDF5" />
+
+        <ImageButton
+            android:id="@+id/widget_btn_next"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/widget_aurasub_button"
+            android:contentDescription="Next track"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@android:drawable/ic_media_next"
+            android:tint="#D1FAE5" />
+    </LinearLayout>
+</LinearLayout>
+`,
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(widgetInfoDir, 'aurasub_widget_info.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_aurasub_description"
+    android:initialLayout="@layout/widget_aurasub_player"
+    android:minHeight="120dp"
+    android:minWidth="250dp"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />
+`,
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'widget_aurasub_background.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:angle="135" android:startColor="#0A3B2E" android:endColor="#071D18" />
+    <corners android:radius="18dp" />
+    <stroke android:width="1dp" android:color="#397A60" />
+</shape>
+`,
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'widget_aurasub_button.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#174B39" />
+    <stroke android:width="1dp" android:color="#4B8F70" />
+</shape>
+`,
+  'utf8'
+);
+
+const stringsXmlPathForWidget = path.join(resDir, 'values', 'strings.xml');
+if (fs.existsSync(stringsXmlPathForWidget)) {
+  let stringsXml = fs.readFileSync(stringsXmlPathForWidget, 'utf8');
+  if (!stringsXml.includes('name="widget_aurasub_description"')) {
+    stringsXml = stringsXml.replace(
+      '</resources>',
+      '    <string name="widget_aurasub_description">AURA Hi RES music controls</string>\n</resources>'
+    );
+    fs.writeFileSync(stringsXmlPathForWidget, stringsXml, 'utf8');
+  }
+}
+
+if (fs.existsSync(manifestPath)) {
+  let manifest = fs.readFileSync(manifestPath, 'utf8');
+  if (!manifest.includes('AuraSubWidgetProvider')) {
+    manifest = manifest.replace(
+      '</application>',
+      `    <receiver android:name=".AuraSubWidgetProvider" android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/aurasub_widget_info" />
+        </receiver>
+        <receiver android:name=".AuraSubWidgetCommandReceiver" android:exported="false" />
+    </application>`
+    );
+    fs.writeFileSync(manifestPath, manifest, 'utf8');
+  }
+}
+
+console.log('Generated native MainActivity, playback service and AuraSub home-screen widget at:', javaDir);
