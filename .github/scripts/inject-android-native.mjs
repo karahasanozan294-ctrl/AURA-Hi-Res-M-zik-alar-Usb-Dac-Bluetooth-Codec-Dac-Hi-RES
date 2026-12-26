@@ -881,6 +881,7 @@ public class MainActivity extends BridgeActivity {
     public static volatile boolean sharedIsPlaying = false;
     public static volatile Bitmap sharedArtwork = null;
     public static volatile String sharedCoverUrl = "";
+    private volatile long lastKnownPositionMs = 0L;
 
     private volatile BluetoothA2dp mBluetoothA2dp = null;
     private BluetoothAdapter mBluetoothAdapter = null;
@@ -1991,6 +1992,16 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 @Override
+                public void onFastForward() {
+                    dispatchMediaCommandToJs("seek", (lastKnownPositionMs + 10000L) / 1000.0);
+                }
+
+                @Override
+                public void onRewind() {
+                    dispatchMediaCommandToJs("seek", Math.max(0L, lastKnownPositionMs - 10000L) / 1000.0);
+                }
+
+                @Override
                 public void onStop() {
                     closeAppAndStopPlayback();
                 }
@@ -2020,6 +2031,13 @@ public class MainActivity extends BridgeActivity {
                         dispatchMediaCommandToJs("next", 0.0);
                     } else if (ACTION_MEDIA_CLOSE.equals(action)) {
                         closeAppAndStopPlayback();
+                    } else if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(action)) {
+                        dispatchMediaCommandToJs("pause", 0.0);
+                        try {
+                            if (currentAudioTrack != null && currentAudioTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                                currentAudioTrack.pause();
+                            }
+                        } catch (Exception ignored) {}
                     }
                 }
             };
@@ -2028,6 +2046,7 @@ public class MainActivity extends BridgeActivity {
             filter.addAction(ACTION_MEDIA_PLAY_PAUSE);
             filter.addAction(ACTION_MEDIA_NEXT);
             filter.addAction(ACTION_MEDIA_CLOSE);
+            filter.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(mediaActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
             } else {
@@ -2057,16 +2076,30 @@ public class MainActivity extends BridgeActivity {
                             cachedBtBitsPerSample = 0;
                             cachedBtBitrateLabel = "";
                             cachedBtDeviceName = "";
+                            dispatchMediaCommandToJs("pause", 0.0);
+                            try {
+                                if (currentAudioTrack != null && currentAudioTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                                    currentAudioTrack.pause();
+                                }
+                            } catch (Exception ignored) {}
                         } else if (st == BluetoothProfile.STATE_CONNECTED) {
                             initBluetoothProfileProxy();
                         }
                         dispatchHardwareChangedToJs();
+                    } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
+                        dispatchMediaCommandToJs("pause", 0.0);
+                        try {
+                            if (currentAudioTrack != null && currentAudioTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                                currentAudioTrack.pause();
+                            }
+                        } catch (Exception ignored) {}
                     }
                 }
             };
             IntentFilter btFilter = new IntentFilter();
             btFilter.addAction("android.bluetooth.a2dp.profile.action.CODEC_CONFIG_CHANGED");
             btFilter.addAction("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED");
+            btFilter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
             Intent sticky = null;
             if (Build.VERSION.SDK_INT >= 33) {
                 sticky = registerReceiver(btCodecReceiver, btFilter, Context.RECEIVER_EXPORTED);
@@ -2404,12 +2437,15 @@ public class MainActivity extends BridgeActivity {
     private void updateMediaSessionState(long positionMs, long durationMs, boolean isPlaying) {
         if (mediaSession == null) return;
         try {
+            lastKnownPositionMs = positionMs;
             long actions = PlaybackState.ACTION_PLAY
                     | PlaybackState.ACTION_PAUSE
                     | PlaybackState.ACTION_PLAY_PAUSE
                     | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                     | PlaybackState.ACTION_SKIP_TO_NEXT
                     | PlaybackState.ACTION_SEEK_TO
+                    | PlaybackState.ACTION_FAST_FORWARD
+                    | PlaybackState.ACTION_REWIND
                     | PlaybackState.ACTION_STOP;
             PlaybackState.Builder stateBuilder = new PlaybackState.Builder()
                     .setActions(actions)
@@ -2445,6 +2481,10 @@ public class MainActivity extends BridgeActivity {
                     .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
                     .putString(MediaMetadata.METADATA_KEY_ALBUM, safeSpec)
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST, safeArtist)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, safeTitle)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, safeArtist)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, safeSpec)
                     .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0L, durationMs));
             if (artwork != null && !artwork.isRecycled()) {
                 metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork);

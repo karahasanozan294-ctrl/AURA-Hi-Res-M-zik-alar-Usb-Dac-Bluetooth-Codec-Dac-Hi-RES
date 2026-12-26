@@ -1,5 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import { ParametricEqPanel } from './ParametricEqPanel';
+import { SignalPathDiagram } from './SignalPathDiagram';
+import { ParametricEqBand, ParametricEqConfig } from '../types/audio';
+
 import {
   X,
   Settings,
@@ -157,6 +161,15 @@ interface SettingsModalProps {
   onInternalTracksAdded?: (newTracks: AudioTrack[]) => void;
   onAddFiles?: (files: FileList) => void;
   onOpenMobileTest?: () => void;
+  parametricEqConfig?: ParametricEqConfig;
+  onParametricEqChange?: (config: ParametricEqConfig) => void;
+  onApplyHeadphoneProfile?: (profileId: string) => void;
+  onImportAutoEqTxt?: (text: string) => boolean;
+  onUpdateParametricBand?: (index: number, patch: Partial<ParametricEqBand>) => void;
+  onAddParametricBand?: () => void;
+  onRemoveParametricBand?: (index: number) => void;
+  currentTrack?: AudioTrack | null;
+  isPlaying?: boolean;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -214,8 +227,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onInternalTracksAdded,
   onAddFiles,
   onOpenMobileTest,
+  parametricEqConfig,
+  onParametricEqChange,
+  onApplyHeadphoneProfile,
+  onImportAutoEqTxt,
+  onUpdateParametricBand,
+  onAddParametricBand,
+  onRemoveParametricBand,
+  currentTrack,
+  isPlaying,
 }) => {
   const { t, language, setLanguage, languageInfo } = useLanguage();
+  const activeTrack = currentTrack !== undefined ? currentTrack : audioEngine.getCurrentTrack();
+  const activeIsPlaying = isPlaying !== undefined ? isPlaying : audioEngine.isPlaying;
   const settingsFileInputRef = React.useRef<HTMLInputElement>(null);
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [langSearch, setLangSearch] = useState('');
@@ -2616,6 +2640,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               )}
 
+              {/* 24-Bit / Hi-Res Ses Yolu Şeması (Signal Path Diagram) */}
+              <SignalPathDiagram
+                currentTrack={activeTrack}
+                isPlaying={activeIsPlaying}
+                preAmpDb={preAmpDb}
+                limiterEnabled={limiterEnabled}
+                parametricEqConfig={parametricEqConfig || audioEngine.parametricEqConfig}
+                eqBands={eqBands}
+                viperConfig={viperConfig}
+                dolbyConfig={dolbyConfig}
+                subConfig={subConfig}
+                dacConfig={dacConfig}
+                bluetoothConfig={bluetoothConfig}
+                hardwareInfo={hardwareInfo}
+                hardwareSampleRate={hardwareSampleRate}
+                nativeDirectState={audioEngine.getNativeDirectStatus()}
+              />
+
               {/* Live Native Direct AudioTrack Bypass, Bluetooth Codec & USB DAC Status */}
               {(() => {
                 const nativeDirect = audioEngine.getNativeDirectStatus();
@@ -3178,6 +3220,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Parametric Equalizer (PEQ) & AutoEQ Headphone Profiles */}
+              <div className="pt-2">
+                <ParametricEqPanel
+                  config={parametricEqConfig || audioEngine.parametricEqConfig}
+                  onConfigChange={(cfg) => onParametricEqChange && onParametricEqChange(cfg)}
+                  onApplyProfile={(pid) => onApplyHeadphoneProfile && onApplyHeadphoneProfile(pid)}
+                  onImportTxt={(txt) => (onImportAutoEqTxt ? onImportAutoEqTxt(txt) : false)}
+                  onUpdateBand={(idx, patch) => onUpdateParametricBand && onUpdateParametricBand(idx, patch)}
+                  onAddBand={() => onAddParametricBand && onAddParametricBand()}
+                  onRemoveBand={(idx) => onRemoveParametricBand && onRemoveParametricBand(idx)}
+                />
               </div>
             </div>
           )}

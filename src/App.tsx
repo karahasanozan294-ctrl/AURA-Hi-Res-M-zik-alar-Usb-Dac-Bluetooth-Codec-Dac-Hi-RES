@@ -43,6 +43,7 @@ import { AudioHardwareInfo, NativeBridge, NativePlaybackState } from './utils/na
 import { resolveRealAudioQuality } from './utils/audioQuality';
 import { isUsableCoverUrl, searchOnlineMetadata } from './utils/metadataFetcher';
 import { useLanguage } from './i18n/LanguageContext';
+import { Headphones } from 'lucide-react';
 
 export default function App() {
   const { t } = useLanguage();
@@ -112,6 +113,7 @@ export default function App() {
   const [bluetoothConfig, setBluetoothConfig] = useState<BluetoothCodecConfig>(audioEngine.bluetoothConfig);
   const [transitionConfig, setTransitionConfig] = useState<PlaybackTransitionConfig>(audioEngine.transitionConfig);
   const [eqBands, setEqBands] = useState(audioEngine.eqBands);
+  const [parametricEqConfig, setParametricEqConfig] = useState(audioEngine.parametricEqConfig);
   const [hardwareInfo, setHardwareInfo] = useState<AudioHardwareInfo | null>(null);
   const [nativeDirectState, setNativeDirectState] = useState<NativePlaybackState | null>(() =>
     audioEngine.getNativeDirectStatus()
@@ -167,6 +169,7 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('subwoofer');
   const [savedCount, setSavedCount] = useState(0);
+  const [deviceDisconnectNotice, setDeviceDisconnectNotice] = useState<string | null>(null);
 
   // App Theme, Design Skin, Color Mode (Dark/Light) & Fullscreen
   const [colorMode, setColorMode] = useState<ColorMode>(() => {
@@ -375,6 +378,7 @@ export default function App() {
         setBluetoothConfig({ ...audioEngine.bluetoothConfig });
         setTransitionConfig({ ...audioEngine.transitionConfig });
         setEqBands([...audioEngine.eqBands]);
+        setParametricEqConfig({ ...audioEngine.parametricEqConfig });
       }
     });
 
@@ -473,15 +477,24 @@ export default function App() {
     const handleDeviceChange = () => {
       refreshLiveHardware();
     };
+    const handleDeviceDisconnect = (e: Event) => {
+      const msg =
+        (e as CustomEvent<{ message?: string }>).detail?.message ||
+        'Bluetooth / Kulaklık bağlantısı kesildi, müzik otomatik duraklatıldı.';
+      setDeviceDisconnectNotice(msg);
+      window.setTimeout(() => setDeviceDisconnectNotice(null), 4000);
+    };
     const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
     window.addEventListener('aurasub-hw-changed', handleDeviceChange);
+    window.addEventListener('aurasub-device-disconnected', handleDeviceDisconnect);
 
     return () => {
       cancelled = true;
       window.clearInterval(pollTimer);
       mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
       window.removeEventListener('aurasub-hw-changed', handleDeviceChange);
+      window.removeEventListener('aurasub-device-disconnected', handleDeviceDisconnect);
     };
   }, [
     isPlaying,
@@ -1162,6 +1175,14 @@ export default function App() {
           : 'min-h-screen pb-36'
       }`}
     >
+      {/* Bluetooth & Headphone Disconnection Toast */}
+      {deviceDisconnectNotice && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-2 rounded-full bg-amber-500/95 text-neutral-950 font-bold text-xs shadow-2xl backdrop-blur-md border border-amber-400 pointer-events-none animate-in fade-in slide-in-from-top-4 duration-200">
+          <Headphones className="w-4 h-4 text-neutral-950 shrink-0" />
+          <span>{deviceDisconnectNotice}</span>
+        </div>
+      )}
+
       {/* Clean Header (Brand + Language, Design Studio & Dark/Light Mode) */}
       <Header
         activeView={activeView}
@@ -1403,6 +1424,13 @@ export default function App() {
         onPreAmpChange={(db) => audioEngine.setPreAmp(db)}
         limiterEnabled={limiterEnabled}
         onLimiterToggle={() => audioEngine.setLimiter(!limiterEnabled)}
+        parametricEqConfig={parametricEqConfig}
+        onParametricEqChange={(cfg) => audioEngine.setParametricEqConfig(cfg)}
+        onApplyHeadphoneProfile={(pid) => audioEngine.applyHeadphoneProfile(pid)}
+        onImportAutoEqTxt={(txt) => audioEngine.importAutoEqTxt(txt)}
+        onUpdateParametricBand={(idx, patch) => audioEngine.updateParametricBand(idx, patch)}
+        onAddParametricBand={() => audioEngine.addParametricBand()}
+        onRemoveParametricBand={(idx) => audioEngine.removeParametricBand(idx)}
         initialTab={settingsTab}
         sleepTimerConfig={sleepTimer}
         onStartSleepTimer={handleStartSleepTimer}
@@ -1417,6 +1445,8 @@ export default function App() {
         onInternalTracksAdded={handleTracksScanned}
         onAddFiles={handleAddFiles}
         onOpenMobileTest={() => setIsMobileTestOpen(true)}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
       />
 
       {/* Synchronized Lyrics & Fullscreen Editor Modal */}

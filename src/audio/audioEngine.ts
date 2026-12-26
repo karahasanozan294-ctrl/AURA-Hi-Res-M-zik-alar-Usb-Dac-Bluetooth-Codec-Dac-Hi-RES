@@ -9,6 +9,10 @@ import {
   DynamicBassAnalysis,
   DynamicBassMode,
   EqualizerBand,
+  HeadphoneProfile,
+  ParametricEqBand,
+  ParametricEqConfig,
+  PequeFilterType,
   PlaybackTransitionConfig,
   SubwooferConfig,
   TargetSampleRate,
@@ -52,6 +56,132 @@ export const EQ_PRESETS = [
   { id: 'vocal', name: 'Vokal Netliği', gains: [-2, -2, -1, 1, 3, 4, 4, 3, 2, 1] },
   { id: 'night', name: 'Gece Dinleme (Loudness)', gains: [5, 4, 2, 0, 0, 1, 2, 3, 4, 3] },
 ];
+
+export const HEADPHONE_PROFILES: HeadphoneProfile[] = [
+  {
+    id: 'flat',
+    name: 'Düz / Varsayılan (Flat)',
+    preAmp: 0,
+    bands: [
+      { type: 'lowshelf', frequency: 60, gain: 0, q: 0.71 },
+      { type: 'peaking', frequency: 250, gain: 0, q: 1.41 },
+      { type: 'peaking', frequency: 1000, gain: 0, q: 1.41 },
+      { type: 'peaking', frequency: 4000, gain: 0, q: 1.41 },
+      { type: 'highshelf', frequency: 10000, gain: 0, q: 0.71 },
+    ],
+  },
+  {
+    id: 'sony_wh1000xm4',
+    name: 'Sony WH-1000XM4 (AutoEQ Harman)',
+    preAmp: -4.2,
+    bands: [
+      { type: 'lowshelf', frequency: 40, gain: 3.5, q: 0.71 },
+      { type: 'peaking', frequency: 230, gain: -2.1, q: 1.41 },
+      { type: 'peaking', frequency: 1850, gain: 3.8, q: 2.00 },
+      { type: 'peaking', frequency: 4500, gain: -4.5, q: 2.50 },
+      { type: 'highshelf', frequency: 10000, gain: 2.0, q: 0.71 },
+    ],
+  },
+  {
+    id: 'airpods_pro_2',
+    name: 'Apple AirPods Pro 2 (AutoEQ)',
+    preAmp: -3.5,
+    bands: [
+      { type: 'lowshelf', frequency: 50, gain: 2.0, q: 0.71 },
+      { type: 'peaking', frequency: 420, gain: -1.5, q: 1.41 },
+      { type: 'peaking', frequency: 2500, gain: 2.5, q: 1.80 },
+      { type: 'peaking', frequency: 6000, gain: -3.0, q: 2.20 },
+      { type: 'highshelf', frequency: 12000, gain: 1.5, q: 0.71 },
+    ],
+  },
+  {
+    id: 'sennheiser_hd650',
+    name: 'Sennheiser HD 650 (AutoEQ)',
+    preAmp: -2.8,
+    bands: [
+      { type: 'lowshelf', frequency: 70, gain: 4.0, q: 0.71 },
+      { type: 'peaking', frequency: 150, gain: -1.0, q: 1.00 },
+      { type: 'peaking', frequency: 3200, gain: 2.2, q: 1.41 },
+      { type: 'peaking', frequency: 5500, gain: -2.5, q: 2.00 },
+      { type: 'highshelf', frequency: 10000, gain: 1.0, q: 0.71 },
+    ],
+  },
+  {
+    id: 'jbl_tune_510bt',
+    name: 'JBL Tune 510BT (AutoEQ)',
+    preAmp: -5.0,
+    bands: [
+      { type: 'lowshelf', frequency: 45, gain: 4.5, q: 0.71 },
+      { type: 'peaking', frequency: 200, gain: -3.0, q: 1.20 },
+      { type: 'peaking', frequency: 1200, gain: 2.0, q: 1.50 },
+      { type: 'peaking', frequency: 4800, gain: -4.0, q: 2.00 },
+      { type: 'highshelf', frequency: 9000, gain: 2.5, q: 0.71 },
+    ],
+  },
+  {
+    id: 'audiotechnica_m50x',
+    name: 'Audio-Technica ATH-M50x (AutoEQ)',
+    preAmp: -4.5,
+    bands: [
+      { type: 'lowshelf', frequency: 60, gain: 3.0, q: 0.71 },
+      { type: 'peaking', frequency: 250, gain: -2.0, q: 1.41 },
+      { type: 'peaking', frequency: 3500, gain: 3.5, q: 2.00 },
+      { type: 'peaking', frequency: 7500, gain: -3.5, q: 2.50 },
+      { type: 'highshelf', frequency: 10000, gain: 1.5, q: 0.71 },
+    ],
+  },
+  {
+    id: 'moondrop_blessing3',
+    name: 'Moondrop Blessing 3 (AutoEQ)',
+    preAmp: -3.0,
+    bands: [
+      { type: 'lowshelf', frequency: 40, gain: 1.5, q: 0.71 },
+      { type: 'peaking', frequency: 300, gain: -1.0, q: 1.41 },
+      { type: 'peaking', frequency: 2200, gain: 2.8, q: 1.80 },
+      { type: 'peaking', frequency: 5500, gain: -2.0, q: 2.20 },
+      { type: 'highshelf', frequency: 11000, gain: 1.0, q: 0.71 },
+    ],
+  },
+];
+
+export function parseAutoEqTxt(text: string): { preAmp: number; bands: Array<{ type: PequeFilterType; frequency: number; gain: number; q: number }> } {
+  let preAmp = 0;
+  const bands: Array<{ type: PequeFilterType; frequency: number; gain: number; q: number }> = [];
+
+  const lines = text.split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.toLowerCase().startsWith('preamp:')) {
+      const match = trimmed.match(/preamp:\s*([+-]?\d*\.?\d+)\s*db/i) || trimmed.match(/preamp:\s*([+-]?\d*\.?\d+)/i);
+      if (match) {
+        preAmp = parseFloat(match[1]);
+      }
+    } else if (/^filter\s+\d+:/i.test(trimmed) || /fc\s+\d+/i.test(trimmed) || /\b(pk|ls|hs|peaking|lowshelf|highshelf)\b/i.test(trimmed)) {
+      const typeMatch = trimmed.match(/\b(pk|ls|hs|peaking|lowshelf|highshelf|low_shelf|high_shelf)\b/i);
+      const fcMatch = trimmed.match(/\bfc\s*([+-]?\d*\.?\d+)/i) || trimmed.match(/([+-]?\d*\.?\d+)\s*hz/i);
+      const gainMatch = trimmed.match(/\bgain\s*([+-]?\d*\.?\d+)/i);
+      const qMatch = trimmed.match(/\bq\s*([+-]?\d*\.?\d+)/i);
+
+      if (fcMatch && gainMatch) {
+        let t: PequeFilterType = 'peaking';
+        if (typeMatch) {
+          const rawT = typeMatch[1].toLowerCase();
+          if (rawT.includes('ls') || rawT.includes('low')) t = 'lowshelf';
+          else if (rawT.includes('hs') || rawT.includes('high')) t = 'highshelf';
+          else t = 'peaking';
+        }
+        const frequency = parseFloat(fcMatch[1]);
+        const gain = parseFloat(gainMatch[1]);
+        const q = qMatch ? parseFloat(qMatch[1]) : 1.41;
+        if (!isNaN(frequency) && !isNaN(gain)) {
+          bands.push({ type: t, frequency, gain, q });
+        }
+      }
+    }
+  }
+
+  return { preAmp, bands };
+}
 
 export const DOLBY_PROFILES: Record<
   Exclude<DolbyAudioProfile, 'custom'>,
@@ -236,6 +366,7 @@ const STORAGE_KEYS = {
   PREAMP: 'aurasub_preamp',
   LIMITER: 'aurasub_limiter',
   EQ: 'aurasub_eq_bands',
+  PEQ: 'aurasub_peq_config',
   OUTPUT_SINK: 'aurasub_output_sink_id',
   WIN_AUDIO_MODE: 'aurasub_win_audio_mode',
 };
@@ -507,6 +638,23 @@ class AudioEngine {
     }))
   );
 
+  // Parametric Equalizer & AutoEQ Headphone Profile (Persisted)
+  public parametricEqConfig: ParametricEqConfig = loadStoredConfig<ParametricEqConfig>(
+    STORAGE_KEYS.PEQ,
+    {
+      enabled: false,
+      selectedProfileId: 'flat',
+      preAmpDb: 0,
+      bands: HEADPHONE_PROFILES[0].bands.map((b, idx) => ({
+        id: `peq-${idx}-${Date.now()}`,
+        ...b,
+        enabled: true,
+      })),
+    }
+  );
+  private peqFilters: BiquadFilterNode[] = [];
+
+
   private updateListeners: Array<() => void> = [];
   private progressListeners: Array<() => void> = [];
   private lastProgressBroadcastMs = 0;
@@ -534,10 +682,23 @@ class AudioEngine {
   private subBassFreqScratch: Uint8Array<ArrayBuffer> | null = null;
   private subBassTimeScratch: Float32Array<ArrayBuffer> | null = null;
 
+  private lastOutputDevices: Array<{ deviceId: string; label: string }> = [];
+
   constructor() {
     this.createAudioElements();
+    this.attachMediaSessionHandlers();
     this.attachNativeMediaCommandListener();
     this.attachDeviceChangeListener();
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+      navigator.mediaDevices
+        .enumerateDevices()
+        .then((devices) => {
+          this.lastOutputDevices = devices
+            .filter((d) => d.kind === 'audiooutput')
+            .map((d) => ({ deviceId: d.deviceId, label: d.label }));
+        })
+        .catch(() => {});
+    }
     // Immediately push persisted DSP & driver configuration to native bridge on startup
     try {
       this.syncNativeDspConfig();
@@ -568,6 +729,39 @@ class AudioEngine {
             const outputs = devices.filter((d) => d.kind === 'audiooutput');
             const nextSig = outputs.map((d) => `${d.deviceId}:${d.label}`).join('|');
             sigChanged = this.lastOutputDeviceSig === '' || nextSig !== this.lastOutputDeviceSig;
+
+            // Bluetooth & Headphone Disconnection Protection (Auto-pause on Becoming Noisy)
+            if (this.isPlaying && this.lastOutputDevices.length > 0) {
+              const isHeadphoneOrBt = (label: string) =>
+                /bluetooth|headphone|headset|earphone|kulaklık|airpod|buds|handsfree|a2dp|wh-|wf-|anker|sony|jbl|bose|sennheiser/i.test(
+                  label
+                );
+
+              const hadHeadphones = this.lastOutputDevices.some((d) => isHeadphoneOrBt(d.label));
+              const hasHeadphonesNow = outputs.some((d) => isHeadphoneOrBt(d.label));
+              const deviceCountDecreased = outputs.length < this.lastOutputDevices.length;
+              const selectedSinkMissing =
+                Boolean(this.selectedSinkId) && !outputs.some((d) => d.deviceId === this.selectedSinkId);
+
+              if (selectedSinkMissing || (hadHeadphones && !hasHeadphonesNow) || (deviceCountDecreased && hadHeadphones)) {
+                console.warn(
+                  '[AURA Audio] Bluetooth / Kulaklık bağlantısı kesildi. Hoparlör patlamasını önlemek için müzik otomatik duraklatıldı.'
+                );
+                this.pause();
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(
+                    new CustomEvent('aurasub-device-disconnected', {
+                      detail: {
+                        reason: 'headphone_or_bluetooth_disconnected',
+                        message: 'Bluetooth / Kulaklık bağlantısı kesildi, müzik otomatik duraklatıldı.',
+                      },
+                    })
+                  );
+                }
+              }
+            }
+
+            this.lastOutputDevices = outputs.map((d) => ({ deviceId: d.deviceId, label: d.label }));
             this.lastOutputDeviceSig = nextSig;
             if (this.selectedSinkId && !outputs.some((d) => d.deviceId === this.selectedSinkId)) {
               this.selectedSinkId = '';
@@ -1242,16 +1436,26 @@ class AudioEngine {
         if (this.mediaCallbacks.onPause) this.mediaCallbacks.onPause();
         else this.pause();
       });
+      navigator.mediaSession.setActionHandler('stop', () => {
+        if (this.mediaCallbacks.onPause) this.mediaCallbacks.onPause();
+        this.stop();
+      });
       navigator.mediaSession.setActionHandler('previoustrack', () => {
-        if (this.mediaCallbacks.onPrevious) this.mediaCallbacks.onPrevious();
+        if (this.currentTime > 3) {
+          if (this.mediaCallbacks.onSeek) this.mediaCallbacks.onSeek(0);
+          else this.seek(0);
+        } else if (this.mediaCallbacks.onPrevious) {
+          this.mediaCallbacks.onPrevious();
+        }
       });
       navigator.mediaSession.setActionHandler('nexttrack', () => {
         if (this.mediaCallbacks.onNext) this.mediaCallbacks.onNext();
       });
       navigator.mediaSession.setActionHandler('seekto', (details) => {
-        if (details.seekTime != null) {
+        if (details.seekTime != null && Number.isFinite(details.seekTime)) {
           if (this.mediaCallbacks.onSeek) this.mediaCallbacks.onSeek(details.seekTime);
           else this.seek(details.seekTime);
+          this.updateMediaSession(true);
         }
       });
       navigator.mediaSession.setActionHandler('seekbackward', (details) => {
@@ -1259,12 +1463,14 @@ class AudioEngine {
         const target = Math.max(0, this.currentTime - offset);
         if (this.mediaCallbacks.onSeek) this.mediaCallbacks.onSeek(target);
         else this.seek(target);
+        this.updateMediaSession(true);
       });
       navigator.mediaSession.setActionHandler('seekforward', (details) => {
         const offset = details.seekOffset || 10;
         const target = Math.min(this.duration, this.currentTime + offset);
         if (this.mediaCallbacks.onSeek) this.mediaCallbacks.onSeek(target);
         else this.seek(target);
+        this.updateMediaSession(true);
       });
     } catch (e) {
       console.warn('MediaSession handler registration:', e);
@@ -1275,36 +1481,46 @@ class AudioEngine {
     if (typeof window === 'undefined' || !('mediaSession' in navigator)) return;
 
     try {
-      if (this.currentTrack) {
-        const rawCover = this.currentTrack.coverUrl || '';
-        const usableCover = isUsableCoverUrl(rawCover) ? rawCover : '';
-        const safeCover =
-          usableCover &&
-          !(usableCover.startsWith('data:image/') && usableCover.length > 1_200_000)
-            ? usableCover
-            : '';
-        const metaKey = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.currentTrack.format}|${getCoverSignature(safeCover)}`;
+      if (!this.currentTrack) {
+        this.lastMediaMetadataKey = '';
+        this.lastMediaPlaybackState = 'none';
+        try {
+          navigator.mediaSession.metadata = null;
+          navigator.mediaSession.playbackState = 'none';
+        } catch {}
+        return;
+      }
 
-        if (metaKey !== this.lastMediaMetadataKey) {
-          this.lastMediaMetadataKey = metaKey;
-          const coverMime = safeCover.startsWith('data:image/png') ? 'image/png' : 'image/jpeg';
-          const artworkList: MediaImage[] = safeCover
-            ? [
-                { src: safeCover, sizes: '512x512', type: coverMime },
-                { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
-              ]
-            : [
-                { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-                { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
-              ];
+      const rawCover = this.currentTrack.coverUrl || '';
+      const usableCover = isUsableCoverUrl(rawCover) ? rawCover : '';
+      const safeCover =
+        usableCover &&
+        !(usableCover.startsWith('data:image/') && usableCover.length > 1_200_000)
+          ? usableCover
+          : '';
+      const albumTitle =
+        this.currentTrack.album && this.currentTrack.album.trim().length > 0
+          ? this.currentTrack.album
+          : `${this.currentTrack.format} · AURA Hi RES Müzik Çalar`;
+      const metaKey = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${albumTitle}|${this.currentTrack.format}|${getCoverSignature(safeCover)}`;
 
-          navigator.mediaSession.metadata = new MediaMetadata({
-            title: this.currentTrack.title,
-            artist: this.currentTrack.artist,
-            album: `${this.currentTrack.format} · AURA Hi RES Müzik Çalar`,
-            artwork: artworkList,
-          });
-        }
+      if (metaKey !== this.lastMediaMetadataKey) {
+        this.lastMediaMetadataKey = metaKey;
+        const coverMime = safeCover.startsWith('data:image/png') ? 'image/png' : 'image/jpeg';
+        const resolutions = ['96x96', '128x128', '192x192', '256x256', '384x384', '512x512'];
+        const artworkList: MediaImage[] = safeCover
+          ? resolutions.map((sz) => ({ src: safeCover, sizes: sz, type: coverMime }))
+          : [
+              { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+              { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+            ];
+
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: this.currentTrack.title,
+          artist: this.currentTrack.artist,
+          album: albumTitle,
+          artwork: artworkList,
+        });
       }
 
       const nextPlaybackState = this.isPlaying ? 'playing' : 'paused';
@@ -1320,14 +1536,16 @@ class AudioEngine {
         this.duration > 0 &&
         Number.isFinite(this.duration) &&
         Number.isFinite(this.currentTime) &&
-        (forcePositionSync || now - this.lastMediaPositionSyncMs >= 1000)
+        (forcePositionSync || now - this.lastMediaPositionSyncMs >= 500)
       ) {
         this.lastMediaPositionSyncMs = now;
-        navigator.mediaSession.setPositionState({
-          duration: Math.max(0.1, this.duration),
-          playbackRate: 1,
-          position: Math.min(this.duration, Math.max(0, this.currentTime)),
-        });
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: Math.max(0.1, this.duration),
+            playbackRate: 1,
+            position: Math.min(this.duration, Math.max(0, this.currentTime)),
+          });
+        } catch {}
       }
     } catch {
       // Ignored
@@ -1507,10 +1725,31 @@ class AudioEngine {
     }
     const eqOutputNode = lastNode;
 
+    // 3.5 Parametric Equalizer (PEQ) & AutoEQ Filters
+    this.peqFilters = this.parametricEqConfig.bands
+      .filter((b) => b.enabled)
+      .map((band) => {
+        const filter = this.ctx!.createBiquadFilter();
+        filter.type = band.type;
+        filter.frequency.value = band.frequency;
+        filter.Q.value = band.q;
+        filter.gain.value = band.gain;
+        return filter;
+      });
+
+    let peqLastNode: AudioNode = eqOutputNode;
+    if (this.parametricEqConfig.enabled) {
+      for (const filter of this.peqFilters) {
+        peqLastNode.connect(filter);
+        peqLastNode = filter;
+      }
+    }
+    const peqOutputNode = peqLastNode;
+
     // 4. Main Branch Gain (leave headroom when subwoofer branch is active to prevent limiter pumping)
     this.mainBranchGain = this.ctx.createGain();
     this.mainBranchGain.gain.value = this.subConfig.enabled ? 0.78 : 1.0;
-    eqOutputNode.connect(this.mainBranchGain);
+    peqOutputNode.connect(this.mainBranchGain);
 
     // 5. Subwoofer Branch (Linkwitz-Riley 24dB/octave low-pass)
     this.subFilter1 = this.ctx.createBiquadFilter();
@@ -3508,6 +3747,10 @@ class AudioEngine {
     return this.nativeDirectState;
   }
 
+  public getCurrentTrack(): AudioTrack | null {
+    return this.currentTrack;
+  }
+
   public getContextDiagnostics(): { sampleRate: number; baseLatency: number; outputLatency: number } {
     return {
       sampleRate: this.ctx ? this.ctx.sampleRate : 48000,
@@ -3744,6 +3987,86 @@ class AudioEngine {
       dynamicCompressionDb: Math.round(compDb * 10) / 10,
       harmonicSaturation: Math.round(sat),
     };
+  }
+
+  public setParametricEqConfig(config: ParametricEqConfig) {
+    this.parametricEqConfig = config;
+    saveStoredConfig(STORAGE_KEYS.PEQ, config);
+    if (this.ctx) {
+      this.buildAudioGraph();
+    }
+    this.notify();
+  }
+
+  public applyHeadphoneProfile(profileId: string) {
+    const profile = HEADPHONE_PROFILES.find((p) => p.id === profileId) || HEADPHONE_PROFILES[0];
+    const newConfig: ParametricEqConfig = {
+      ...this.parametricEqConfig,
+      enabled: profileId !== 'flat',
+      selectedProfileId: profileId,
+      preAmpDb: profile.preAmp,
+      bands: profile.bands.map((b, idx) => ({
+        id: `peq-${idx}-${Date.now()}`,
+        ...b,
+        enabled: true,
+      })),
+    };
+    this.setParametricEqConfig(newConfig);
+    this.setPreAmp(profile.preAmp);
+  }
+
+  public importAutoEqTxt(text: string): boolean {
+    const { preAmp, bands } = parseAutoEqTxt(text);
+    if (bands.length === 0) return false;
+    const newConfig: ParametricEqConfig = {
+      enabled: true,
+      selectedProfileId: 'custom_imported',
+      preAmpDb: preAmp,
+      bands: bands.map((b, idx) => ({
+        id: `imported-${idx}-${Date.now()}`,
+        ...b,
+        enabled: true,
+      })),
+    };
+    this.setParametricEqConfig(newConfig);
+    this.setPreAmp(preAmp);
+    return true;
+  }
+
+  public updateParametricBand(index: number, patch: Partial<ParametricEqBand>) {
+    if (!this.parametricEqConfig.bands[index]) return;
+    const updatedBands = [...this.parametricEqConfig.bands];
+    updatedBands[index] = { ...updatedBands[index], ...patch };
+    const newConfig: ParametricEqConfig = {
+      ...this.parametricEqConfig,
+      bands: updatedBands,
+    };
+    this.setParametricEqConfig(newConfig);
+  }
+
+  public addParametricBand(band?: Partial<ParametricEqBand>) {
+    const newBand: ParametricEqBand = {
+      id: `peq-${Date.now()}`,
+      type: band?.type || 'peaking',
+      frequency: band?.frequency || 1000,
+      gain: band?.gain || 0,
+      q: band?.q || 1.41,
+      enabled: band?.enabled ?? true,
+    };
+    const newConfig: ParametricEqConfig = {
+      ...this.parametricEqConfig,
+      bands: [...this.parametricEqConfig.bands, newBand],
+    };
+    this.setParametricEqConfig(newConfig);
+  }
+
+  public removeParametricBand(index: number) {
+    const updatedBands = this.parametricEqConfig.bands.filter((_, idx) => idx !== index);
+    const newConfig: ParametricEqConfig = {
+      ...this.parametricEqConfig,
+      bands: updatedBands,
+    };
+    this.setParametricEqConfig(newConfig);
   }
 }
 

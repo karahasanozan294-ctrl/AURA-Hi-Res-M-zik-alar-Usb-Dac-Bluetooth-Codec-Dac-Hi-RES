@@ -242,3 +242,33 @@ export interface SleepTimerConfig {
   fadeOut: boolean;
   powerSaveOnComplete: boolean;
 }
+
+export type PequeFilterType = 'lowshelf' | 'peaking' | 'highshelf';
+
+export interface ParametricEqBand {
+  id: string;
+  type: PequeFilterType;
+  frequency: number; // 20 to 20000 Hz
+  gain: number; // -24 to +24 dB
+  q: number; // 0.1 to 10.0
+  enabled: boolean;
+}
+
+export interface HeadphoneProfile {
+  id: string;
+  name: string;
+  preAmp: number;
+  bands: Array<{
+    type: PequeFilterType;
+    frequency: number;
+    gain: number;
+    q: number;
+  }>;
+}
+
+export interface ParametricEqConfig {
+  enabled: boolean;
+  selectedProfileId: string;
+  preAmpDb: number;
+  bands: ParametricEqBand[];
+}
