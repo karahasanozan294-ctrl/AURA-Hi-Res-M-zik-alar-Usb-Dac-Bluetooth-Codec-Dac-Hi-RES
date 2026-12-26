@@ -282,3 +282,14 @@ export interface BinauralAcousticConfig {
   crossfeedLevel: number;
   roomPreset: AcousticRoomPreset;
 }
+
+export interface DeviceAudioProfileSettings {
+  eqBands: EqualizerBand[];
+  parametricEqConfig: ParametricEqConfig;
+  preAmpGainDb: number;
+  subConfig: SubwooferConfig;
+  dolbyConfig: DolbyAudioConfig;
+  viperConfig: ViperConfig;
+  binauralConfig: BinauralAcousticConfig;
+  limiterEnabled: boolean;
+}

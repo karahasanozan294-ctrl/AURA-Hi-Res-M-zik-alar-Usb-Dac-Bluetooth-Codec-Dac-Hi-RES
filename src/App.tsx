@@ -5,6 +5,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
+import { DeviceAudioProfileManager } from './audio/deviceAudioProfileManager';
 import { createTrackFromFile } from './audio/defaultTracks';
 import { AnalogVuMeters } from './components/AnalogVuMeters';
 import { GoogleDriveModal } from './components/GoogleDriveModal';
@@ -115,6 +116,12 @@ export default function App() {
   const [eqBands, setEqBands] = useState(audioEngine.eqBands);
   const [parametricEqConfig, setParametricEqConfig] = useState(audioEngine.parametricEqConfig);
   const [binauralConfig, setBinauralConfig] = useState(audioEngine.binauralConfig);
+  const [deviceAudioProfileManager] = useState(
+    () => new DeviceAudioProfileManager((settings) => audioEngine.applyDeviceAudioProfile(settings))
+  );
+  const [deviceAudioProfileState, setDeviceAudioProfileState] = useState(
+    () => deviceAudioProfileManager.getState()
+  );
   const [hardwareInfo, setHardwareInfo] = useState<AudioHardwareInfo | null>(null);
   const [nativeDirectState, setNativeDirectState] = useState<NativePlaybackState | null>(() =>
     audioEngine.getNativeDirectStatus()
@@ -122,6 +129,15 @@ export default function App() {
   const [hardwareSampleRate, setHardwareSampleRate] = useState<number>(() =>
     audioEngine.getHardwareSampleRate()
   );
+
+  useEffect(() => {
+    const unsubscribe = deviceAudioProfileManager.subscribe(setDeviceAudioProfileState);
+    void deviceAudioProfileManager.initDeviceListener();
+    return () => {
+      unsubscribe();
+      deviceAudioProfileManager.destroy();
+    };
+  }, [deviceAudioProfileManager]);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('aurasub_repeat_mode');
@@ -1434,6 +1450,16 @@ export default function App() {
         onParametricEqChange={(cfg) => audioEngine.setParametricEqConfig(cfg)}
         binauralConfig={binauralConfig}
         onBinauralConfigChange={(updates) => audioEngine.setBinauralConfig(updates)}
+        deviceAudioProfileState={deviceAudioProfileState}
+        onSaveDeviceAudioProfile={() =>
+          deviceAudioProfileManager.saveProfileForCurrentDevice(
+            audioEngine.getDeviceAudioProfileSnapshot()
+          )
+        }
+        onDeviceAudioAutoSwitchChange={(enabled) =>
+          deviceAudioProfileManager.setAutoSwitchEnabled(enabled)
+        }
+        onDeleteDeviceAudioProfile={(deviceId) => deviceAudioProfileManager.deleteProfile(deviceId)}
         onApplyHeadphoneProfile={(pid) => audioEngine.applyHeadphoneProfile(pid)}
         onImportAutoEqTxt={(txt) => audioEngine.importAutoEqTxt(txt)}
         onUpdateParametricBand={(idx, patch) => audioEngine.updateParametricBand(idx, patch)}

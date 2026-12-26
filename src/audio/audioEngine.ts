@@ -26,6 +26,7 @@ import {
   ViperConvolverPreset,
   ViperProfile,
 } from '../types/audio';
+import type { DeviceAudioProfileSettings } from '../types/audio';
 import {
   generateAcousticBassTrack,
   generateCyberpunkSynthTrack,
@@ -4159,6 +4160,38 @@ class AudioEngine {
     );
     this.configVersion++;
     this.notify();
+  }
+
+  public getDeviceAudioProfileSnapshot(): DeviceAudioProfileSettings {
+    return {
+      eqBands: this.eqBands.map((band) => ({ ...band })),
+      parametricEqConfig: {
+        ...this.parametricEqConfig,
+        bands: this.parametricEqConfig.bands.map((band) => ({ ...band })),
+      },
+      preAmpGainDb: this.preAmpGainDb,
+      subConfig: { ...this.subConfig },
+      dolbyConfig: { ...this.dolbyConfig },
+      viperConfig: { ...this.viperConfig },
+      binauralConfig: { ...this.binauralConfig },
+      limiterEnabled: this.limiterEnabled,
+    };
+  }
+
+  public applyDeviceAudioProfile(settings: DeviceAudioProfileSettings) {
+    settings.eqBands.forEach((band, index) => {
+      if (this.eqBands[index]) this.setEqualizerGain(index, band.gain);
+    });
+    this.setParametricEqConfig({
+      ...settings.parametricEqConfig,
+      bands: settings.parametricEqConfig.bands.map((band) => ({ ...band })),
+    });
+    this.setPreAmp(settings.preAmpGainDb);
+    this.setSubwooferConfig({ ...settings.subConfig });
+    this.setDolbyConfig({ ...settings.dolbyConfig });
+    this.setViperConfig({ ...settings.viperConfig });
+    this.setBinauralConfig({ ...settings.binauralConfig });
+    this.setLimiter(settings.limiterEnabled);
   }
 
   public applyHeadphoneProfile(profileId: string) {

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { ParametricEqPanel } from './ParametricEqPanel';
+import { DeviceAudioProfilesPanel } from './DeviceAudioProfilesPanel';
 import { SignalPathDiagram } from './SignalPathDiagram';
 import { ParametricEqBand, ParametricEqConfig } from '../types/audio';
+import type { DeviceAudioProfileState } from '../audio/deviceAudioProfileManager';
 
 import {
   X,
@@ -171,6 +173,10 @@ interface SettingsModalProps {
   onRemoveParametricBand?: (index: number) => void;
   binauralConfig?: BinauralAcousticConfig;
   onBinauralConfigChange?: (updates: Partial<BinauralAcousticConfig>) => void;
+  deviceAudioProfileState?: DeviceAudioProfileState;
+  onSaveDeviceAudioProfile?: () => void;
+  onDeviceAudioAutoSwitchChange?: (enabled: boolean) => void;
+  onDeleteDeviceAudioProfile?: (deviceId: string) => void;
   currentTrack?: AudioTrack | null;
   isPlaying?: boolean;
 }
@@ -239,6 +245,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onRemoveParametricBand,
   binauralConfig = audioEngine.binauralConfig,
   onBinauralConfigChange = (updates) => audioEngine.setBinauralConfig(updates),
+  deviceAudioProfileState,
+  onSaveDeviceAudioProfile,
+  onDeviceAudioAutoSwitchChange,
+  onDeleteDeviceAudioProfile,
   currentTrack,
   isPlaying,
 }) => {
@@ -3333,6 +3343,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Bu efektler Web Audio oynatımında uygulanır; native direct çıkış yolunu etkilemez.
                 </p>
               </section>
+
+              {deviceAudioProfileState &&
+                onSaveDeviceAudioProfile &&
+                onDeviceAudioAutoSwitchChange &&
+                onDeleteDeviceAudioProfile && (
+                  <DeviceAudioProfilesPanel
+                    state={deviceAudioProfileState}
+                    onSave={onSaveDeviceAudioProfile}
+                    onAutoSwitchChange={onDeviceAudioAutoSwitchChange}
+                    onDelete={onDeleteDeviceAudioProfile}
+                  />
+                )}
             </div>
           )}
 
