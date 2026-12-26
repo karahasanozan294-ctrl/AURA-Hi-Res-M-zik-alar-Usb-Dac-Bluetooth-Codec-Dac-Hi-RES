@@ -4,6 +4,8 @@ export type BitDepth = '16' | '24' | '32';
 
 export type AudioOutputDriver = 'audiotrack' | 'aaudio' | 'hires' | 'opensles';
 
+export type AudioSignalPathMode = 'idle' | 'web-audio' | 'native-direct' | 'windows-native' | 'html-fallback';
+
 export type SampleFormatMode = 'codec' | 'auto' | '16' | '24' | '32' | 'float32' | '32_8_24';
 
 export type SampleRateMode = 'follow' | 'codec' | 'auto' | 'fixed';

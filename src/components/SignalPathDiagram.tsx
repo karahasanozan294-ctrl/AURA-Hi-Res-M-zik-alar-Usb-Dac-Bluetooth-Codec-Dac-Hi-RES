@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   AudioTrack,
+  AudioSignalPathMode,
   BluetoothCodecConfig,
   DacConfig,
   DolbyAudioConfig,
@@ -40,7 +41,124 @@ interface SignalPathDiagramProps {
   hardwareInfo?: AudioHardwareInfo | null;
   hardwareSampleRate?: number;
   nativeDirectState?: NativePlaybackState | null;
+  audioDiagnostics?: { sampleRate: number; baseLatency: number; outputLatency: number };
+  playbackMode?: AudioSignalPathMode;
 }
+
+export const buildAudioSignalPath = ({
+  currentTrack,
+  isPlaying = false,
+  hardwareSampleRate = 48000,
+  audioDiagnostics,
+  playbackMode = isPlaying ? 'web-audio' : 'idle',
+  dacConfig,
+  bluetoothConfig,
+  hardwareInfo,
+  nativeDirectState,
+}: SignalPathDiagramProps) => {
+  const isNativePath = playbackMode === 'native-direct';
+  const isWindowsPath = playbackMode === 'windows-native';
+  const isDspPathActive =
+    isPlaying && ['web-audio', 'native-direct', 'windows-native'].includes(playbackMode);
+  const outputSampleRate = isNativePath
+    ? nativeDirectState?.sampleRate || hardwareSampleRate
+    : isWindowsPath
+      ? hardwareInfo?.nativeSampleRateHz || hardwareSampleRate
+      : audioDiagnostics?.sampleRate || hardwareSampleRate;
+  const outputFormat = isNativePath
+    ? nativeDirectState?.pcmEncodingLabel ||
+      (nativeDirectState?.pcmBits ? `${nativeDirectState.pcmBits}-Bit PCM` : 'PCM biçimi okunamıyor')
+    : isWindowsPath
+      ? hardwareInfo?.activeWinIsFloat
+        ? 'Float32'
+        : hardwareInfo?.activeWinBitsPerSample
+          ? `${hardwareInfo.activeWinBitsPerSample}-Bit PCM`
+          : 'Sürücü biçimi bilinmiyor'
+      : playbackMode === 'web-audio'
+        ? 'Float32 DSP · donanım biçimi bilinmiyor'
+        : 'Çıkış biçimi belirlenmedi';
+
+  const routeKind = isNativePath ? nativeDirectState?.activeRouteKind : undefined;
+  const bluetoothConnected = routeKind
+    ? routeKind === 'bluetooth'
+    : Boolean(hardwareInfo?.activeBluetooth?.connected);
+  const usbConnected = routeKind
+    ? routeKind === 'usbdac'
+    : Boolean(hardwareInfo?.activeUsbDac?.connected);
+  const endpointName = isNativePath
+    ? nativeDirectState?.activeDeviceName
+    : isWindowsPath
+      ? hardwareInfo?.activeWinDefaultName
+      : bluetoothConnected
+        ? hardwareInfo?.activeBluetooth?.deviceName
+        : usbConnected
+          ? hardwareInfo?.activeUsbDac?.deviceName
+          : undefined;
+  const endpointLabel = endpointName || (
+    bluetoothConnected
+      ? 'Bluetooth ses çıkışı'
+      : usbConnected
+        ? 'USB DAC'
+        : playbackMode === 'web-audio'
+          ? 'Sistem varsayılan ses çıkışı'
+          : 'Çıkış aygıtı bekleniyor'
+  );
+  const driverLabel = isNativePath
+    ? nativeDirectState?.activeDriver || 'Android yerel doğrudan ses sürücüsü'
+    : isWindowsPath
+      ? 'Windows yerel ses sürücüsü'
+      : playbackMode === 'web-audio'
+        ? 'Web Audio API'
+        : playbackMode === 'html-fallback'
+          ? 'HTML Audio (DSP bypass)'
+          : 'Oynatma bekleniyor';
+  const outputLabel = isPlaying
+    ? `${(outputSampleRate / 1000).toFixed(1)} kHz / ${outputFormat}`
+    : `Beklemede · hedef ${dacConfig?.targetSampleRate || 48000} Hz`;
+
+  return {
+    playbackMode,
+    isPlaying,
+    isDspPathActive,
+    isNativePath,
+    sourceTitle: currentTrack?.title || (isPlaying ? 'Ses kaynağı' : 'Çalma bekleniyor'),
+    sourceArtist: currentTrack?.artist || 'AURA Audio Engine',
+    sourceFormat: currentTrack?.format || '—',
+    sourceBits: currentTrack?.bitDepth || '—',
+    sourceRateLabel: currentTrack
+      ? `${(currentTrack.sampleRate / 1000).toFixed(1)} kHz`
+      : 'Kaynak yok',
+    sourceEncodingLabel: currentTrack
+      ? ['FLAC', 'ALAC', 'WAV'].includes(currentTrack.format)
+        ? 'Kayıpsız kaynak'
+        : 'Sıkıştırılmış kaynak'
+      : 'Kaynak bekleniyor',
+    driverLabel,
+    bluetoothCodecLabel: isNativePath && nativeDirectState?.btConnected
+      ? nativeDirectState.btCodecName || 'Bluetooth'
+      : hardwareInfo?.activeBluetooth?.codecName || bluetoothConfig?.codec || 'Bluetooth',
+    outputLabel,
+    endpointLabel,
+    bluetoothConnected,
+    usbConnected,
+    endpointStatusLabel: isPlaying ? 'AKTİF ÇIKIŞ' : 'BEKLEMEDE',
+    outputRouteLabel: isNativePath && nativeDirectState?.isDirectBypassActive
+      ? 'Donanım bypass'
+      : playbackMode === 'web-audio' || playbackMode === 'html-fallback'
+        ? 'İşletim sistemi miks yolu'
+        : dacConfig?.hardwareBypassEnabled
+          ? 'Bypass yapılandırıldı'
+          : 'Standart yönlendirme',
+    nativeEncodingLabel: isNativePath
+      ? `${((nativeDirectState?.sampleRate || hardwareSampleRate) / 1000).toFixed(1)} kHz · ${
+          nativeDirectState?.pcmEncodingLabel ||
+          (nativeDirectState?.pcmBits
+            ? `${nativeDirectState.pcmBits}-Bit PCM`
+            : 'PCM biçimi okunamıyor')
+        }`
+      : '',
+  };
+};
 
 export const SignalPathDiagram: React.FC<SignalPathDiagramProps> = ({
   currentTrack,
@@ -57,41 +175,35 @@ export const SignalPathDiagram: React.FC<SignalPathDiagramProps> = ({
   hardwareInfo,
   hardwareSampleRate = 48000,
   nativeDirectState,
+  audioDiagnostics,
+  playbackMode,
 }) => {
-  // 1. Source Track Metadata
-  const sourceFormat = currentTrack?.format || 'FLAC';
-  const sourceBits = currentTrack?.bitDepth || (dacConfig?.bitDepth ? `${dacConfig.bitDepth}` : '24');
-  const sourceRateHz = currentTrack?.sampleRate || hardwareSampleRate || 96000;
-  const sourceRateKhz = (sourceRateHz / 1000).toFixed(1);
-  const sourceTitle = currentTrack?.title || 'Hi-Res Çalma Sırası';
-  const sourceArtist = currentTrack?.artist || 'AURA Audio Engine';
+  const signalPath = buildAudioSignalPath({
+    currentTrack,
+    isPlaying,
+    hardwareSampleRate,
+    audioDiagnostics,
+    playbackMode,
+    dacConfig,
+    bluetoothConfig,
+    hardwareInfo,
+    nativeDirectState,
+  });
 
   // 2. Active Modules State
-  const isPeqActive = Boolean(parametricEqConfig?.enabled && parametricEqConfig.bands.length > 0);
+  const isPeqActive = Boolean(signalPath.isDspPathActive && parametricEqConfig?.enabled && parametricEqConfig.bands.length > 0);
   const activePeqBandsCount = parametricEqConfig?.bands.filter((b) => b.enabled).length || 0;
-  const isViperActive = Boolean(viperConfig?.enabled);
-  const isDolbyActive = Boolean(dolbyConfig?.enabled);
-  const isSubActive = Boolean(subConfig?.enabled);
-  const isEqCustomized = eqBands.some((b) => Math.abs(b.gain) > 0.1);
-  const isPreAmpActive = Math.abs(preAmpDb) > 0.1 || limiterEnabled;
+  const isViperActive = Boolean(signalPath.isDspPathActive && viperConfig?.enabled);
+  const isDolbyActive = Boolean(signalPath.isDspPathActive && dolbyConfig?.enabled);
+  const isSubActive = Boolean(signalPath.isDspPathActive && subConfig?.enabled);
+  const isEqCustomized = signalPath.isDspPathActive && eqBands.some((b) => Math.abs(b.gain) > 0.1);
+  const isPreAmpActive = signalPath.isDspPathActive && (Math.abs(preAmpDb) > 0.1 || limiterEnabled);
 
   // 3. Driver Info
-  const selectedDriver = dacConfig?.outputDriver || 'audiotrack';
-  const driverLabel =
-    selectedDriver === 'hires'
-      ? 'Hi-Res Direct Driver (Bypass)'
-      : selectedDriver === 'aaudio'
-        ? 'AAudio Low-Latency'
-        : selectedDriver === 'opensles'
-          ? 'OpenSL ES C++ NDK'
-          : 'AudioTrack Direct Native';
-
-  // 4. Output Endpoint
-  const isBtConnected = Boolean(hardwareInfo?.activeBluetooth?.connected);
-  const btName = hardwareInfo?.activeBluetooth?.deviceName || 'Bluetooth Kulaklık';
-  const btCodec = hardwareInfo?.activeBluetooth?.codecName || bluetoothConfig?.codec || 'LDAC';
-  const isUsbConnected = Boolean(hardwareInfo?.activeUsbDac?.connected);
-  const usbName = hardwareInfo?.activeUsbDac?.deviceName || 'USB Audio Class 2.0 DAC';
+  const driverLabel = signalPath.driverLabel;
+  const isBtConnected = signalPath.bluetoothConnected;
+  const isUsbConnected = signalPath.usbConnected;
+  const btCodec = signalPath.bluetoothCodecLabel;
 
   return (
     <div className="bg-gradient-to-b from-[#18181c] via-[#141417] to-[#18181c] border border-amber-500/30 rounded-2xl p-4 sm:p-5 shadow-2xl flex flex-col gap-4 text-neutral-200">
@@ -109,7 +221,7 @@ export const SignalPathDiagram: React.FC<SignalPathDiagramProps> = ({
               </span>
             </h3>
             <p className="text-xs text-neutral-400">
-              Kayıpsız kaynaktan 32-bit DSP ve donanım çıkışına canlı sinyal akış şeması
+              Kaynak dosyadan aktif DSP zinciri ve ses çıkışına canlı yönlendirme
             </p>
           </div>
         </div>
@@ -118,19 +230,25 @@ export const SignalPathDiagram: React.FC<SignalPathDiagramProps> = ({
         <div className="flex items-center gap-2">
           <div
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-bold border ${
-              isPlaying
+              signalPath.isPlaying
                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
                 : 'bg-neutral-800/80 border-neutral-700 text-neutral-400'
             }`}
           >
             <span
               className={`w-2 h-2 rounded-full ${
-                isPlaying
+                signalPath.isPlaying
                   ? 'bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.9)]'
                   : 'bg-neutral-500'
               }`}
             />
-            <span>{isPlaying ? 'CANLI SES AKIŞI' : 'HAZIR / BEKLEMEDE'}</span>
+            <span>
+              {signalPath.isPlaying
+                ? signalPath.playbackMode === 'html-fallback'
+                  ? 'DSP BYPASS · FALLBACK'
+                  : 'CANLI SES AKIŞI'
+                : 'HAZIR / BEKLEMEDE'}
+            </span>
           </div>
         </div>
       </div>
@@ -157,7 +275,8 @@ export const SignalPathDiagram: React.FC<SignalPathDiagramProps> = ({
                   1. Giriş Kaynağı (Source Audio)
                 </span>
                 <span className="text-xs font-bold text-neutral-100">
-                  {sourceTitle} <span className="text-neutral-400 font-normal">· {sourceArtist}</span>
+                  {signalPath.sourceTitle}{' '}
+                  <span className="text-neutral-400 font-normal">· {signalPath.sourceArtist}</span>
                 </span>
               </div>
             </div>
@@ -165,10 +284,12 @@ export const SignalPathDiagram: React.FC<SignalPathDiagramProps> = ({
             {/* Source Spec Badge */}
             <div className="flex items-center gap-1.5">
               <span className="px-2.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-xs font-bold shadow-sm">
-                {sourceFormat} · {sourceBits}-Bit / {sourceRateKhz} kHz
+                {signalPath.sourceFormat} ·{' '}
+                {signalPath.sourceBits === '—' ? '—' : `${signalPath.sourceBits}-Bit`} /{' '}
+                {signalPath.sourceRateLabel}
               </span>
               <span className="px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-300 font-mono text-[10px]">
-                Kayıpsız PCM
+                {signalPath.sourceEncodingLabel}
               </span>
             </div>
           </div>
@@ -180,7 +301,11 @@ export const SignalPathDiagram: React.FC<SignalPathDiagramProps> = ({
         <div className="relative pl-10 flex flex-col gap-1">
           {/* LED Dot */}
           <div className="absolute left-3.5 top-2 -translate-x-1/2 w-4 h-4 rounded-full bg-neutral-900 border-2 border-emerald-400 flex items-center justify-center shadow-[0_0_10px_rgba(16,185,129,0.5)]">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                signalPath.isDspPathActive ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-600'
+              }`}
+            />
           </div>
 
           <div className="bg-[#121215] border border-emerald-500/25 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
@@ -188,17 +313,30 @@ export const SignalPathDiagram: React.FC<SignalPathDiagramProps> = ({
               <Cpu className="w-4 h-4 text-emerald-400 shrink-0" />
               <div>
                 <span className="text-[10px] font-mono uppercase text-emerald-400 font-bold block">
-                  2. Çift Duyarlıklı DSP Motoru (DSP Pipeline)
+                  2. DSP Motoru (Gerçek Zamanlı İşleme)
                 </span>
                 <span className="text-xs font-bold text-neutral-100">
-                  32-Bit Floating Point Audio Processing
+                  {signalPath.playbackMode === 'web-audio'
+                    ? 'Web Audio · 32-Bit Float DSP'
+                    : signalPath.playbackMode === 'html-fallback'
+                      ? 'HTML Audio · DSP zinciri devre dışı'
+                      : signalPath.playbackMode === 'native-direct' ||
+                          signalPath.playbackMode === 'windows-native'
+                        ? 'Yerel ses motoru DSP'
+                        : '32-Bit Float DSP · hazır'}
                 </span>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 text-[10px] font-mono">
-              <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
-                Faz Doğrusal (Linear Phase)
+              <span
+                className={`px-2 py-0.5 rounded border font-bold ${
+                  signalPath.isDspPathActive
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-neutral-800 text-neutral-400 border-neutral-700'
+                }`}
+              >
+                {signalPath.isDspPathActive ? 'İşleme aktif' : 'İşleme beklemede'}
               </span>
               <span className="px-2 py-0.5 rounded bg-neutral-800 text-neutral-400">
                 0.0001% THD+N
@@ -423,14 +561,10 @@ export const SignalPathDiagram: React.FC<SignalPathDiagramProps> = ({
 
             <div className="flex items-center gap-1.5">
               <span className="px-2.5 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono text-xs font-bold">
-                {nativeDirectState?.active
-                  ? `${(nativeDirectState.sampleRate / 1000).toFixed(1)} kHz / ${
-                      nativeDirectState.pcmEncodingLabel || `${nativeDirectState.pcmBits}-Bit PCM`
-                    }`
-                  : `${(hardwareSampleRate / 1000).toFixed(1)} kHz / 24-Bit`}
+                {signalPath.outputLabel}
               </span>
               <span className="px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-300 font-mono text-[10px]">
-                {dacConfig?.hardwareBypassEnabled ? 'Bypass Direct' : 'Düşük Gecikme'}
+                {signalPath.outputRouteLabel}
               </span>
             </div>
           </div>
@@ -459,32 +593,40 @@ export const SignalPathDiagram: React.FC<SignalPathDiagramProps> = ({
                   5. Fiziksel Çıkış Uç Noktası (Endpoint)
                 </span>
                 <span className="text-xs font-bold text-neutral-100">
-                  {isBtConnected
-                    ? `${btName} (Bluetooth)`
-                    : isUsbConnected
-                      ? `${usbName} (USB Audio)`
-                      : 'Dahili Hi-Fi DAC & 3.5mm / Type-C Doğrudan Çıkış'}
+                  {signalPath.endpointLabel}
                 </span>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5">
-              {isBtConnected ? (
+              {signalPath.isNativePath ? (
+                <span className="px-2.5 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono text-xs font-bold">
+                  {signalPath.nativeEncodingLabel}
+                </span>
+              ) : isBtConnected ? (
                 <span className="px-2.5 py-0.5 rounded-md bg-blue-500/15 border border-blue-500/30 text-blue-300 font-mono text-xs font-bold">
-                  {btCodec} Lossless
+                  {btCodec}
                 </span>
               ) : isUsbConnected ? (
                 <span className="px-2.5 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono text-xs font-bold">
                   USB Direct Class 2.0
                 </span>
+              ) : signalPath.playbackMode === 'web-audio' ? (
+                <span className="px-2.5 py-0.5 rounded-md bg-neutral-800 border border-neutral-700 text-neutral-300 font-mono text-xs font-bold">
+                  Sistem miks çıkışı
+                </span>
               ) : (
                 <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-xs font-bold">
-                  Bit-Perfect Direct
+                  {signalPath.playbackMode === 'idle' ? 'Çıkış beklemede' : 'HTML Audio'}
                 </span>
               )}
-              <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-medium font-mono">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Aktif
+              <span
+                className={`flex items-center gap-1 text-[11px] font-medium font-mono ${
+                  signalPath.isPlaying ? 'text-emerald-400' : 'text-neutral-500'
+                }`}
+              >
+                {signalPath.isPlaying && <CheckCircle2 className="w-3.5 h-3.5" />}
+                {signalPath.endpointStatusLabel}
               </span>
             </div>
           </div>

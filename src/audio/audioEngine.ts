@@ -1,5 +1,6 @@
 import {
   AudioTrack,
+  AudioSignalPathMode,
   BitDepth,
   BluetoothCodec,
   BluetoothCodecConfig,
@@ -3745,6 +3746,14 @@ class AudioEngine {
 
   public getNativeDirectStatus(): NativePlaybackState | null {
     return this.nativeDirectState;
+  }
+
+  public getAudioSignalPathMode(): AudioSignalPathMode {
+    if (!this.isPlaying) return 'idle';
+    if (this.isNativeDirectPlaying) return 'native-direct';
+    if (this.isWinNativePlaying) return 'windows-native';
+    if (this.isDirectHtmlFallback) return 'html-fallback';
+    return this.ctx ? 'web-audio' : 'html-fallback';
   }
 
   public getCurrentTrack(): AudioTrack | null {

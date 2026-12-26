@@ -2656,6 +2656,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 hardwareInfo={hardwareInfo}
                 hardwareSampleRate={hardwareSampleRate}
                 nativeDirectState={audioEngine.getNativeDirectStatus()}
+                audioDiagnostics={audioDiagnostics}
+                playbackMode={audioEngine.getAudioSignalPathMode()}
               />
 
               {/* Live Native Direct AudioTrack Bypass, Bluetooth Codec & USB DAC Status */}
