@@ -1014,7 +1014,10 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
-    private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener = focusChange -> {
+    private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener =
+            focusChange -> handleAudioFocusChange(focusChange);
+
+    private void handleAudioFocusChange(int focusChange) {
         if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
             if (nativeDsdDopLocked) {
                 // DSD DoP must remain bit-exact; pause instead of scaling samples to avoid digital crackling
@@ -1052,7 +1055,7 @@ public class MainActivity extends BridgeActivity {
                 dispatchMediaCommandToJs("pause", 0.0);
             }
         }
-    };
+    }
 
     private static final boolean NATIVE_CPP_LOADED;
     static {
