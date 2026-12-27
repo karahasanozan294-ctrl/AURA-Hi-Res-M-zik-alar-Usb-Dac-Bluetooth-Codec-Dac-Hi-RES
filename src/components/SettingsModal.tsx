@@ -1,10 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { ParametricEqPanel } from './ParametricEqPanel';
-import { DeviceAudioProfilesPanel } from './DeviceAudioProfilesPanel';
-import { SignalPathDiagram } from './SignalPathDiagram';
 import { ParametricEqBand, ParametricEqConfig } from '../types/audio';
-import type { DeviceAudioProfileState } from '../audio/deviceAudioProfileManager';
 
 import {
   X,
@@ -55,7 +52,6 @@ import { SUPPORTED_LANGUAGES } from '../i18n/translations';
 import {
   AudioOutputDriver,
   AudioTrack,
-  BinauralAcousticConfig,
   BluetoothCodec,
   BluetoothCodecConfig,
   ColorMode,
@@ -171,15 +167,6 @@ interface SettingsModalProps {
   onUpdateParametricBand?: (index: number, patch: Partial<ParametricEqBand>) => void;
   onAddParametricBand?: () => void;
   onRemoveParametricBand?: (index: number) => void;
-  binauralConfig?: BinauralAcousticConfig;
-  onBinauralConfigChange?: (updates: Partial<BinauralAcousticConfig>) => void;
-  deviceAudioProfileState?: DeviceAudioProfileState;
-  onSaveDeviceAudioProfile?: () => void;
-  onDeviceAudioAutoSwitchChange?: (enabled: boolean) => void;
-  onDeleteDeviceAudioProfile?: (deviceId: string) => void;
-  currentTrack?: AudioTrack | null;
-  currentBpm?: number | null;
-  isPlaying?: boolean;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -244,23 +231,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateParametricBand,
   onAddParametricBand,
   onRemoveParametricBand,
-  binauralConfig = audioEngine.binauralConfig,
-  onBinauralConfigChange = (updates) => audioEngine.setBinauralConfig(updates),
-  deviceAudioProfileState,
-  onSaveDeviceAudioProfile,
-  onDeviceAudioAutoSwitchChange,
-  onDeleteDeviceAudioProfile,
-  currentTrack,
-  currentBpm = null,
-  isPlaying,
 }) => {
-  const beatMatchedFadeDuration =
-    currentBpm && transitionConfig.djModeEnabled
-      ? (60 / currentBpm) * transitionConfig.crossfadeBars * 4
-      : null;
   const { t, language, setLanguage, languageInfo } = useLanguage();
-  const activeTrack = currentTrack !== undefined ? currentTrack : audioEngine.getCurrentTrack();
-  const activeIsPlaying = isPlaying !== undefined ? isPlaying : audioEngine.isPlaying;
   const settingsFileInputRef = React.useRef<HTMLInputElement>(null);
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [langSearch, setLangSearch] = useState('');
@@ -2661,26 +2633,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               )}
 
-              {/* 24-Bit / Hi-Res Ses Yolu Şeması (Signal Path Diagram) */}
-              <SignalPathDiagram
-                currentTrack={activeTrack}
-                isPlaying={activeIsPlaying}
-                preAmpDb={preAmpDb}
-                limiterEnabled={limiterEnabled}
-                parametricEqConfig={parametricEqConfig || audioEngine.parametricEqConfig}
-                eqBands={eqBands}
-                viperConfig={viperConfig}
-                dolbyConfig={dolbyConfig}
-                subConfig={subConfig}
-                dacConfig={dacConfig}
-                bluetoothConfig={bluetoothConfig}
-                hardwareInfo={hardwareInfo}
-                hardwareSampleRate={hardwareSampleRate}
-                nativeDirectState={audioEngine.getNativeDirectStatus()}
-                audioDiagnostics={audioDiagnostics}
-                playbackMode={audioEngine.getAudioSignalPathMode()}
-              />
-
               {/* Live Native Direct AudioTrack Bypass, Bluetooth Codec & USB DAC Status */}
               {(() => {
                 const nativeDirect = audioEngine.getNativeDirectStatus();
@@ -3257,110 +3209,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onRemoveBand={(idx) => onRemoveParametricBand && onRemoveParametricBand(idx)}
                 />
               </div>
-
-              <section className="bg-neutral-900 border border-emerald-500/20 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-                      <Headphones className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-neutral-100">
-                        Binaural Crossfeed / Kulaklık Sahnesi
-                      </h3>
-                      <p className="text-xs text-neutral-400">
-                        Gecikmeli çapraz besleme ve oda akustiği simülasyonu
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    aria-pressed={binauralConfig.crossfeedEnabled}
-                    onClick={() =>
-                      onBinauralConfigChange({
-                        crossfeedEnabled: !binauralConfig.crossfeedEnabled,
-                      })
-                    }
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                      binauralConfig.crossfeedEnabled
-                        ? 'bg-emerald-400 text-neutral-950'
-                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
-                    }`}
-                  >
-                    {binauralConfig.crossfeedEnabled ? 'Açık / On' : 'Kapalı / Off'}
-                  </button>
-                </div>
-
-                <div className="rounded-xl bg-neutral-950/70 border border-neutral-800 p-3">
-                  <div className="flex items-center justify-between gap-3 mb-2">
-                    <label htmlFor="binaural-crossfeed-level" className="text-xs font-semibold text-neutral-300">
-                      Crossfeed seviyesi / Level
-                    </label>
-                    <span className="text-xs font-mono font-bold text-emerald-400">
-                      {Math.round(binauralConfig.crossfeedLevel * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    id="binaural-crossfeed-level"
-                    type="range"
-                    min={0}
-                    max={50}
-                    step={1}
-                    value={Math.round(binauralConfig.crossfeedLevel * 100)}
-                    disabled={!binauralConfig.crossfeedEnabled}
-                    onChange={(event) =>
-                      onBinauralConfigChange({
-                        crossfeedLevel: Number(event.target.value) / 100,
-                      })
-                    }
-                    className="w-full accent-emerald-400 disabled:opacity-40"
-                  />
-                </div>
-
-                <div>
-                  <p className="text-xs font-bold text-neutral-300 mb-2">
-                    Oda akustiği / Room acoustics
-                  </p>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {([
-                      ['off', 'Kapalı / Off'],
-                      ['studio', 'Stüdyo / Studio'],
-                      ['car', 'Araç / Car'],
-                      ['hall', 'Konser Salonu / Hall'],
-                    ] as const).map(([preset, label]) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        aria-pressed={binauralConfig.roomPreset === preset}
-                        onClick={() => onBinauralConfigChange({ roomPreset: preset })}
-                        className={`p-2 rounded-lg text-xs font-semibold border transition-colors ${
-                          binauralConfig.roomPreset === preset
-                            ? 'bg-emerald-400/15 border-emerald-400/50 text-emerald-300'
-                            : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-neutral-200'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <p className="text-[11px] text-neutral-500">
-                  Bu efektler Web Audio oynatımında uygulanır; native direct çıkış yolunu etkilemez.
-                </p>
-              </section>
-
-              {deviceAudioProfileState &&
-                onSaveDeviceAudioProfile &&
-                onDeviceAudioAutoSwitchChange &&
-                onDeleteDeviceAudioProfile && (
-                  <DeviceAudioProfilesPanel
-                    state={deviceAudioProfileState}
-                    onSave={onSaveDeviceAudioProfile}
-                    onAutoSwitchChange={onDeviceAudioAutoSwitchChange}
-                    onDelete={onDeleteDeviceAudioProfile}
-                  />
-                )}
             </div>
           )}
 
@@ -3428,95 +3276,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                <section className="rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-4 flex flex-col gap-4">
-                  <div>
-                    <h3 className="text-sm font-bold text-emerald-200">Smart DJ Auto-Mix</h3>
-                    <p className="text-[11px] text-neutral-400 mt-0.5">
-                      Beat-matched dual-deck transitions with automatic tempo analysis.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {([
-                      ['djModeEnabled', 'DJ Beat-Match Crossfade'],
-                      ['syncTempo', 'Tempo Sync (±8%)'],
-                    ] as const).map(([key, label]) => {
-                      const enabled = transitionConfig[key];
-                      const isSync = key === 'syncTempo';
-                      return (
-                        <div
-                          key={key}
-                          className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 flex items-center justify-between gap-3"
-                        >
-                          <span className="text-xs font-semibold text-neutral-200">{label}</span>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-label={label}
-                            aria-checked={enabled}
-                            disabled={isSync && !transitionConfig.djModeEnabled}
-                            onClick={() => onTransitionConfigChange({ [key]: !enabled })}
-                            className={`relative w-11 h-6 shrink-0 rounded-full transition-colors disabled:opacity-40 ${
-                              enabled ? 'bg-emerald-500' : 'bg-neutral-700'
-                            }`}
-                          >
-                            <span
-                              className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
-                                enabled ? 'translate-x-5' : 'translate-x-0.5'
-                              }`}
-                            />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs font-semibold text-neutral-200">
-                        Crossfade Bar Length
-                      </span>
-                      <span className="text-xs font-mono text-emerald-300">
-                        {beatMatchedFadeDuration === null
-                          ? currentBpm
-                            ? `${transitionConfig.crossfadeBars * 4} beats`
-                            : 'Waiting for BPM'
-                          : `${beatMatchedFadeDuration.toFixed(2)}s`}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 mt-3">
-                      {([4, 8, 16] as const).map((bars) => (
-                        <button
-                          key={bars}
-                          type="button"
-                          aria-pressed={transitionConfig.crossfadeBars === bars}
-                          onClick={() => onTransitionConfigChange({ crossfadeBars: bars })}
-                          className={`rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
-                            transitionConfig.crossfadeBars === bars
-                              ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-200'
-                              : 'border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-neutral-200'
-                          }`}
-                        >
-                          {bars} bars
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-[10px] text-neutral-500 mt-2">
-                      {currentBpm
-                        ? `At ${currentBpm} BPM: ${transitionConfig.crossfadeBars} bars × 4 beats`
-                        : 'Loads a BPM estimate when an audio buffer is available.'}
-                    </p>
-                  </div>
-                </section>
-
                 {/* Crossfade Duration Slider */}
                 <div className="p-4 rounded-xl bg-neutral-950 border border-neutral-800 flex flex-col gap-3">
                   <div className="flex justify-between items-center text-xs font-mono">
                     <span className="font-semibold text-neutral-300">{t.crossfadeDurLabel}:</span>
                     <span className="font-bold text-amber-400 text-sm">
-                      {transitionConfig.djModeEnabled && beatMatchedFadeDuration !== null
-                        ? `${beatMatchedFadeDuration.toFixed(2)}s · beat-matched`
-                        : transitionConfig.crossfadeDuration === 0
+                      {transitionConfig.crossfadeDuration === 0
                         ? '0s (Gapless)'
                         : `${transitionConfig.crossfadeDuration.toFixed(1)}s`}
                     </span>
@@ -3528,14 +3293,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     max={12}
                     step={0.5}
                     value={transitionConfig.crossfadeDuration}
-                    disabled={transitionConfig.djModeEnabled}
                     onChange={(e) =>
                       onTransitionConfigChange({
                         crossfadeDuration: Number(e.target.value),
                         crossfadeEnabled: Number(e.target.value) > 0,
                       })
                     }
-                    className="w-full accent-amber-400 disabled:opacity-40"
+                    className="w-full accent-amber-400"
                   />
 
                   <div className="grid grid-cols-5 gap-1.5 pt-1">
@@ -3548,14 +3312,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ].map((preset) => (
                       <button
                         key={preset.dur}
-                        disabled={transitionConfig.djModeEnabled}
                         onClick={() =>
                           onTransitionConfigChange({
                             crossfadeDuration: preset.dur,
                             crossfadeEnabled: preset.dur > 0,
                           })
                         }
-                        className={`py-1.5 px-2 rounded-lg text-center border transition-all disabled:opacity-40 ${
+                        className={`py-1.5 px-2 rounded-lg text-center border transition-all ${
                           transitionConfig.crossfadeDuration === preset.dur
                             ? 'bg-amber-400 text-neutral-950 border-amber-400 font-bold'
                             : 'bg-neutral-900 border-neutral-800 text-neutral-400'
@@ -3568,6 +3331,168 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Akıllı DJ Geçişi (Smart DJ Auto-Mix) Kartı */}
+              {(() => {
+                const smartDj = audioEngine.getSmartDjStatus();
+                const smartEnabled = Boolean(transitionConfig.smartDjEnabled);
+                const tempoSyncEnabled = Boolean(transitionConfig.tempoSyncEnabled ?? true);
+                const activeBars = transitionConfig.djCrossfadeBars === 8 || transitionConfig.djCrossfadeBars === 16 ? transitionConfig.djCrossfadeBars : 4;
+                const activeBpm = smartDj.currentBpm;
+
+                return (
+                  <div className="bg-[#17171a] p-5 rounded-2xl border border-amber-500/30 flex flex-col gap-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                          <Disc3 className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-neutral-100">
+                            Akıllı DJ Geçişi (Smart DJ Auto-Mix)
+                          </h3>
+                          <p className="text-xs text-neutral-400 mt-0.5">
+                            Parçanın bas vuruşlarından BPM ölçer, bitişte tam bar ölçüsüne oturan ritmik geçiş yapar.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-amber-300 shrink-0">
+                        <Activity className="w-3.5 h-3.5 text-amber-400" />
+                        <span>
+                          {activeBpm
+                            ? `${activeBpm} BPM`
+                            : smartDj.isAnalyzingBpm
+                              ? 'BPM Analiz Ediliyor...'
+                              : 'BPM Bekleniyor'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Live Smart DJ Telemetry Strip */}
+                    <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs">
+                      <div>
+                        <div className="text-[10px] text-neutral-500">Aktif Parça</div>
+                        <div className="font-mono font-bold tabular-nums text-neutral-100 mt-0.5">
+                          {activeBpm ? `${activeBpm} BPM` : smartDj.isAnalyzingBpm ? 'Analiz...' : '—'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-neutral-500">Sıradaki Parça</div>
+                        <div className="font-mono font-bold tabular-nums text-cyan-300 mt-0.5">
+                          {smartDj.nextBpm ? `${smartDj.nextBpm} BPM` : '—'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-neutral-500">Hesaplanan Geçiş</div>
+                        <div className="font-mono font-bold tabular-nums text-amber-400 mt-0.5">
+                          {smartEnabled && transitionConfig.crossfadeEnabled
+                            ? `${smartDj.smartCrossfadeSeconds.toFixed(1)}s (${activeBars} Bar)`
+                            : `${transitionConfig.crossfadeDuration.toFixed(1)}s (Manuel)`}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Ritmik DJ Crossfade & Tempo Eşitleme (±%8) Toggles */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-neutral-200">Ritmik DJ Crossfade</div>
+                          <div className="text-[10px] text-neutral-400">
+                            BPM hızına göre 4/8/16 bar otomatik geçiş süresi
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onTransitionConfigChange({
+                              smartDjEnabled: !smartEnabled,
+                              ...(!smartEnabled ? { crossfadeEnabled: true } : {}),
+                            })
+                          }
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                            smartEnabled
+                              ? 'bg-amber-400 text-neutral-950'
+                              : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                          }`}
+                        >
+                          {smartEnabled ? t.activeShort : t.offShort}
+                        </button>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-neutral-200">Tempo Eşitleme (±%8)</div>
+                          <div className="text-[10px] text-neutral-400">
+                            {smartDj.nextSyncPreviewRatio
+                              ? `Ön izleme: ${smartDj.nextSyncPreviewRatio > 1 ? '+' : ''}${((smartDj.nextSyncPreviewRatio - 1) * 100).toFixed(1)}% tempo ayarı`
+                              : 'Yeni parçanın ritmini geçişte ±%8 hizalar'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onTransitionConfigChange({
+                              tempoSyncEnabled: !tempoSyncEnabled,
+                            })
+                          }
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                            tempoSyncEnabled && smartEnabled
+                              ? 'bg-emerald-500 text-neutral-950'
+                              : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                          }`}
+                        >
+                          {tempoSyncEnabled ? t.activeShort : t.offShort}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Geçiş Uzunluğu (4, 8 veya 16 Bar) Seçici Butonlar */}
+                    <div className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-neutral-300">Geçiş Uzunluğu (Bar Ölçüsü)</span>
+                        <span className="font-mono text-amber-400 font-bold tabular-nums">
+                          {activeBars} Bar · 4/4 Ritim
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        {([4, 8, 16] as const).map((barCount) => {
+                          const barSeconds = activeBpm
+                            ? ((240 / activeBpm) * barCount).toFixed(1)
+                            : ((240 / 120) * barCount).toFixed(1);
+                          const isSelected = activeBars === barCount;
+                          return (
+                            <button
+                              key={barCount}
+                              type="button"
+                              onClick={() =>
+                                onTransitionConfigChange({
+                                  djCrossfadeBars: barCount,
+                                  smartDjEnabled: true,
+                                  crossfadeEnabled: true,
+                                })
+                              }
+                              className={`py-2 px-3 rounded-xl border text-center transition-all cursor-pointer ${
+                                isSelected
+                                  ? 'bg-amber-400 text-neutral-950 border-amber-400 font-bold shadow-sm'
+                                  : 'bg-neutral-900 border-neutral-800 text-neutral-300 hover:border-neutral-700'
+                              }`}
+                            >
+                              <div className="text-xs font-bold font-mono tabular-nums">
+                                {barCount} Bar
+                              </div>
+                              <div className="text-[10px] opacity-80 font-mono tabular-nums">
+                                {activeBpm ? `${barSeconds} sn` : `~${barSeconds} sn @120`}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

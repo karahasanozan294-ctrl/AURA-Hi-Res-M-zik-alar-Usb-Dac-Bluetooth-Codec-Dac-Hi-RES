@@ -994,7 +994,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
             <input
               ref={folderInputRef}
               type="file"
-              webkitdirectory="true"
+              {...({ webkitdirectory: 'true', directory: 'true' } as Record<string, string>)}
               multiple
               onChange={handleFolderInputChange}
               className="hidden"

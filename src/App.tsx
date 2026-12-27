@@ -5,7 +5,6 @@
 
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
-import { DeviceAudioProfileManager } from './audio/deviceAudioProfileManager';
 import { createTrackFromFile } from './audio/defaultTracks';
 import { AnalogVuMeters } from './components/AnalogVuMeters';
 import { GoogleDriveModal } from './components/GoogleDriveModal';
@@ -44,7 +43,6 @@ import { AudioHardwareInfo, NativeBridge, NativePlaybackState } from './utils/na
 import { resolveRealAudioQuality } from './utils/audioQuality';
 import { isUsableCoverUrl, searchOnlineMetadata } from './utils/metadataFetcher';
 import { useLanguage } from './i18n/LanguageContext';
-import { Headphones } from 'lucide-react';
 
 export default function App() {
   const { t } = useLanguage();
@@ -68,7 +66,6 @@ export default function App() {
 
   const [tracks, setTracks] = useState<AudioTrack[]>([]);
   const [currentTrack, setCurrentTrack] = useState<AudioTrack | null>(null);
-  const [currentBpm, setCurrentBpm] = useState<number | null>(audioEngine.currentBpm);
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(0.85);
   const [isMuted, setIsMuted] = useState(false);
@@ -116,13 +113,6 @@ export default function App() {
   const [transitionConfig, setTransitionConfig] = useState<PlaybackTransitionConfig>(audioEngine.transitionConfig);
   const [eqBands, setEqBands] = useState(audioEngine.eqBands);
   const [parametricEqConfig, setParametricEqConfig] = useState(audioEngine.parametricEqConfig);
-  const [binauralConfig, setBinauralConfig] = useState(audioEngine.binauralConfig);
-  const [deviceAudioProfileManager] = useState(
-    () => new DeviceAudioProfileManager((settings) => audioEngine.applyDeviceAudioProfile(settings))
-  );
-  const [deviceAudioProfileState, setDeviceAudioProfileState] = useState(
-    () => deviceAudioProfileManager.getState()
-  );
   const [hardwareInfo, setHardwareInfo] = useState<AudioHardwareInfo | null>(null);
   const [nativeDirectState, setNativeDirectState] = useState<NativePlaybackState | null>(() =>
     audioEngine.getNativeDirectStatus()
@@ -130,15 +120,7 @@ export default function App() {
   const [hardwareSampleRate, setHardwareSampleRate] = useState<number>(() =>
     audioEngine.getHardwareSampleRate()
   );
-
-  useEffect(() => {
-    const unsubscribe = deviceAudioProfileManager.subscribe(setDeviceAudioProfileState);
-    void deviceAudioProfileManager.initDeviceListener();
-    return () => {
-      unsubscribe();
-      deviceAudioProfileManager.destroy();
-    };
-  }, [deviceAudioProfileManager]);
+  const [smartDjState, setSmartDjState] = useState(() => audioEngine.getSmartDjStatus());
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('aurasub_repeat_mode');
@@ -187,7 +169,6 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('subwoofer');
   const [savedCount, setSavedCount] = useState(0);
-  const [deviceDisconnectNotice, setDeviceDisconnectNotice] = useState<string | null>(null);
 
   // App Theme, Design Skin, Color Mode (Dark/Light) & Fullscreen
   const [colorMode, setColorMode] = useState<ColorMode>(() => {
@@ -359,15 +340,10 @@ export default function App() {
     // 3. AudioEngine subscriber (config, play/pause, hardware changes only — zero progress ticks)
     let lastConfigVer = -1;
     let lastIsPlaying = audioEngine.isPlaying;
-    let lastBpm = audioEngine.currentBpm;
     let lastHwSr = audioEngine.getHardwareSampleRate();
     let lastNativeSig = '';
 
     const unsubscribe = audioEngine.subscribe(() => {
-      if (audioEngine.currentBpm !== lastBpm) {
-        lastBpm = audioEngine.currentBpm;
-        setCurrentBpm(lastBpm);
-      }
       if (audioEngine.isPlaying !== lastIsPlaying) {
         lastIsPlaying = audioEngine.isPlaying;
         setIsPlaying(lastIsPlaying);
@@ -402,8 +378,20 @@ export default function App() {
         setTransitionConfig({ ...audioEngine.transitionConfig });
         setEqBands([...audioEngine.eqBands]);
         setParametricEqConfig({ ...audioEngine.parametricEqConfig });
-        setBinauralConfig({ ...audioEngine.binauralConfig });
       }
+
+      const nextSmartDj = audioEngine.getSmartDjStatus();
+      setSmartDjState((prev) =>
+        prev.currentBpm === nextSmartDj.currentBpm &&
+        prev.nextBpm === nextSmartDj.nextBpm &&
+        prev.isAnalyzingBpm === nextSmartDj.isAnalyzingBpm &&
+        prev.smartDjEnabled === nextSmartDj.smartDjEnabled &&
+        prev.tempoSyncEnabled === nextSmartDj.tempoSyncEnabled &&
+        prev.bars === nextSmartDj.bars &&
+        prev.activeTempoSyncRatio === nextSmartDj.activeTempoSyncRatio
+          ? prev
+          : nextSmartDj
+      );
     });
 
     // 3b. Google Drive auth prompt + async embedded cover/lyrics enrichment
@@ -501,24 +489,15 @@ export default function App() {
     const handleDeviceChange = () => {
       refreshLiveHardware();
     };
-    const handleDeviceDisconnect = (e: Event) => {
-      const msg =
-        (e as CustomEvent<{ message?: string }>).detail?.message ||
-        'Bluetooth / Kulaklık bağlantısı kesildi, müzik otomatik duraklatıldı.';
-      setDeviceDisconnectNotice(msg);
-      window.setTimeout(() => setDeviceDisconnectNotice(null), 4000);
-    };
     const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
     window.addEventListener('aurasub-hw-changed', handleDeviceChange);
-    window.addEventListener('aurasub-device-disconnected', handleDeviceDisconnect);
 
     return () => {
       cancelled = true;
       window.clearInterval(pollTimer);
       mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
       window.removeEventListener('aurasub-hw-changed', handleDeviceChange);
-      window.removeEventListener('aurasub-device-disconnected', handleDeviceDisconnect);
     };
   }, [
     isPlaying,
@@ -855,10 +834,6 @@ export default function App() {
         setCurrentTrack(track);
       },
     });
-  }, []);
-
-  useEffect(() => {
-    NativeBridge.widgetBridgeReady();
   }, []);
 
   // Synchronize queue for buffer-ahead preloading and gapless transitions
@@ -1203,14 +1178,6 @@ export default function App() {
           : 'min-h-screen pb-36'
       }`}
     >
-      {/* Bluetooth & Headphone Disconnection Toast */}
-      {deviceDisconnectNotice && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-2 rounded-full bg-amber-500/95 text-neutral-950 font-bold text-xs shadow-2xl backdrop-blur-md border border-amber-400 pointer-events-none animate-in fade-in slide-in-from-top-4 duration-200">
-          <Headphones className="w-4 h-4 text-neutral-950 shrink-0" />
-          <span>{deviceDisconnectNotice}</span>
-        </div>
-      )}
-
       {/* Clean Header (Brand + Language, Design Studio & Dark/Light Mode) */}
       <Header
         activeView={activeView}
@@ -1259,7 +1226,6 @@ export default function App() {
               >
                 <NowPlayingCoverCard
                   currentTrack={currentTrack}
-                  currentBpm={currentBpm}
                   isPlaying={isPlaying}
                   onPlayPause={handlePlayPause}
                   onNext={handleNextTrack}
@@ -1305,6 +1271,10 @@ export default function App() {
                   designSkin={designSkin}
                   coverAuraSync={coverAuraSync}
                   cdSpinEnabled={cdSpinEnabled}
+                  trackBpm={smartDjState.currentBpm}
+                  isAnalyzingBpm={smartDjState.isAnalyzingBpm}
+                  smartDjEnabled={smartDjState.smartDjEnabled}
+                  activeTempoSyncRatio={smartDjState.activeTempoSyncRatio}
                 />
               </section>
 
@@ -1445,7 +1415,6 @@ export default function App() {
         audioDiagnostics={audioEngine.getContextDiagnostics()}
         transitionConfig={transitionConfig}
         onTransitionConfigChange={(updates) => audioEngine.setTransitionConfig(updates)}
-        currentBpm={currentBpm}
         eqBands={eqBands}
         onBandChange={(idx, gain) => audioEngine.setEqualizerGain(idx, gain)}
         onApplyPreset={(id) => audioEngine.applyEqPreset(id)}
@@ -1456,18 +1425,6 @@ export default function App() {
         onLimiterToggle={() => audioEngine.setLimiter(!limiterEnabled)}
         parametricEqConfig={parametricEqConfig}
         onParametricEqChange={(cfg) => audioEngine.setParametricEqConfig(cfg)}
-        binauralConfig={binauralConfig}
-        onBinauralConfigChange={(updates) => audioEngine.setBinauralConfig(updates)}
-        deviceAudioProfileState={deviceAudioProfileState}
-        onSaveDeviceAudioProfile={() =>
-          deviceAudioProfileManager.saveProfileForCurrentDevice(
-            audioEngine.getDeviceAudioProfileSnapshot()
-          )
-        }
-        onDeviceAudioAutoSwitchChange={(enabled) =>
-          deviceAudioProfileManager.setAutoSwitchEnabled(enabled)
-        }
-        onDeleteDeviceAudioProfile={(deviceId) => deviceAudioProfileManager.deleteProfile(deviceId)}
         onApplyHeadphoneProfile={(pid) => audioEngine.applyHeadphoneProfile(pid)}
         onImportAutoEqTxt={(txt) => audioEngine.importAutoEqTxt(txt)}
         onUpdateParametricBand={(idx, patch) => audioEngine.updateParametricBand(idx, patch)}
@@ -1487,8 +1444,6 @@ export default function App() {
         onInternalTracksAdded={handleTracksScanned}
         onAddFiles={handleAddFiles}
         onOpenMobileTest={() => setIsMobileTestOpen(true)}
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
       />
 
       {/* Synchronized Lyrics & Fullscreen Editor Modal */}

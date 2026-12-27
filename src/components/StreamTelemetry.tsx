@@ -240,9 +240,11 @@ export const StreamTelemetry: React.FC<StreamTelemetryProps> = ({
         <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px] font-semibold">
           <Layers className="w-3 h-3 text-amber-400" />
           <span>
-            {transitionConfig.crossfadeEnabled && transitionConfig.crossfadeDuration > 0
-              ? `X-Fade: ${transitionConfig.crossfadeDuration.toFixed(1)}s`
-              : 'Gapless (0ms)'}
+            {transitionConfig.crossfadeEnabled && transitionConfig.smartDjEnabled
+              ? `Smart DJ (${transitionConfig.djCrossfadeBars || 4} Bar)`
+              : transitionConfig.crossfadeEnabled && transitionConfig.crossfadeDuration > 0
+                ? `X-Fade: ${transitionConfig.crossfadeDuration.toFixed(1)}s`
+                : 'Gapless (0ms)'}
           </span>
         </div>
       )}

@@ -1,8 +1,5 @@
 import {
   AudioTrack,
-  AcousticRoomPreset,
-  AudioSignalPathMode,
-  BinauralAcousticConfig,
   BitDepth,
   BluetoothCodec,
   BluetoothCodecConfig,
@@ -26,7 +23,6 @@ import {
   ViperConvolverPreset,
   ViperProfile,
 } from '../types/audio';
-import type { DeviceAudioProfileSettings } from '../types/audio';
 import {
   generateAcousticBassTrack,
   generateCyberpunkSynthTrack,
@@ -36,7 +32,12 @@ import { convertNativeFilePathToUrl, NativeBridge, NativePlaybackState } from '.
 import { isUsableCoverUrl } from '../utils/metadataFetcher';
 import { extractMetadataFromFile, parseLrcLyrics } from '../utils/lyricsParser';
 import { DriveAuthError, fetchDriveFileBlob, getDriveAccessTokenSync } from '../utils/googleDrive';
-import { BeatMatchDJEngine } from './beatMatchDJEngine';
+import {
+  calculateSmartDjCrossfadeSeconds,
+  computeTempoSyncRatio,
+  detectTrackBpm,
+  getCachedTrackBpm,
+} from './bpmAnalyzer';
 
 function getCoverSignature(url: string): string {
   if (!url) return 'none';
@@ -372,7 +373,6 @@ const STORAGE_KEYS = {
   LIMITER: 'aurasub_limiter',
   EQ: 'aurasub_eq_bands',
   PEQ: 'aurasub_peq_config',
-  BINAURAL: 'aurasub_binaural_config',
   OUTPUT_SINK: 'aurasub_output_sink_id',
   WIN_AUDIO_MODE: 'aurasub_win_audio_mode',
 };
@@ -489,23 +489,6 @@ class AudioEngine {
   private activeViperConvolverPreset: ViperConvolverPreset | '' = '';
   private activeViperConvolverSr = 0;
 
-  // Binaural crossfeed and room acoustics stage
-  private acousticSplitter: ChannelSplitterNode | null = null;
-  private acousticMerger: ChannelMergerNode | null = null;
-  private acousticDirectGainL: GainNode | null = null;
-  private acousticDirectGainR: GainNode | null = null;
-  private acousticDelayLtoR: DelayNode | null = null;
-  private acousticDelayRtoL: DelayNode | null = null;
-  private acousticFilterLtoR: BiquadFilterNode | null = null;
-  private acousticFilterRtoL: BiquadFilterNode | null = null;
-  private acousticCrossGainLtoR: GainNode | null = null;
-  private acousticCrossGainRtoL: GainNode | null = null;
-  private acousticConvolver: ConvolverNode | null = null;
-  private acousticDryGain: GainNode | null = null;
-  private acousticWetGain: GainNode | null = null;
-  private acousticRoomSum: GainNode | null = null;
-  private activeAcousticRoomPreset: AcousticRoomPreset | '' = '';
-
   private limiterNode: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
 
@@ -540,23 +523,26 @@ class AudioEngine {
   private deviceChangeDebounceTimer: number | null = null;
 
   // Buffer-Ahead & Crossfade Architecture (Persisted)
-  public transitionConfig: PlaybackTransitionConfig = loadStoredConfig<PlaybackTransitionConfig>(
-    STORAGE_KEYS.TRANSITION,
-    {
+  public transitionConfig: PlaybackTransitionConfig = (() => {
+    const loaded = loadStoredConfig<PlaybackTransitionConfig>(STORAGE_KEYS.TRANSITION, {
       crossfadeEnabled: true,
       crossfadeDuration: 3.0,
       bufferAheadEnabled: true,
       gaplessEnabled: true,
-      djModeEnabled: false,
-      syncTempo: true,
-      crossfadeBars: 8,
-    }
-  );
-  private readonly beatMatchDJ = new BeatMatchDJEngine();
-  public currentBpm: number | null = null;
-  private trackBpmCache = new Map<string, number | null>();
-  private trackBpmJobs = new Map<string, Promise<number | null>>();
-  private tempoRestoreTimer: number | null = null;
+      smartDjEnabled: true,
+      tempoSyncEnabled: true,
+      djCrossfadeBars: 4,
+    });
+    return {
+      crossfadeEnabled: loaded.crossfadeEnabled ?? true,
+      crossfadeDuration: loaded.crossfadeDuration ?? 3.0,
+      bufferAheadEnabled: loaded.bufferAheadEnabled ?? true,
+      gaplessEnabled: loaded.gaplessEnabled ?? true,
+      smartDjEnabled: loaded.smartDjEnabled ?? true,
+      tempoSyncEnabled: loaded.tempoSyncEnabled ?? true,
+      djCrossfadeBars: loaded.djCrossfadeBars === 8 || loaded.djCrossfadeBars === 16 ? loaded.djCrossfadeBars : 4,
+    };
+  })();
   public isTransitioning = false;
   public nextTrack: AudioTrack | null = null;
   private isNextTrackBuffered = false;
@@ -565,6 +551,14 @@ class AudioEngine {
   private repeatMode: 'off' | 'all' | 'one' = 'all';
   private transitionTimer: number | null = null;
   private highResTicker: number | null = null;
+
+  // Smart DJ Auto-Mix & BPM Analysis State
+  public currentTrackBpm: number | null = null;
+  public nextTrackBpm: number | null = null;
+  public isAnalyzingBpm = false;
+  public activeTempoSyncRatio: number | null = null;
+  private tempoSyncTimer: number | null = null;
+  private bpmAnalysisSeq = 0;
 
   // Subwoofer Bass Engine & Cutoff Configuration (Persisted)
   public subConfig: SubwooferConfig = loadStoredConfig<SubwooferConfig>(
@@ -685,15 +679,6 @@ class AudioEngine {
   );
   private peqFilters: BiquadFilterNode[] = [];
 
-  public binauralConfig: BinauralAcousticConfig = loadStoredConfig<BinauralAcousticConfig>(
-    STORAGE_KEYS.BINAURAL,
-    {
-      crossfeedEnabled: false,
-      crossfeedLevel: 0.28,
-      roomPreset: 'off',
-    }
-  );
-
 
   private updateListeners: Array<() => void> = [];
   private progressListeners: Array<() => void> = [];
@@ -722,23 +707,10 @@ class AudioEngine {
   private subBassFreqScratch: Uint8Array<ArrayBuffer> | null = null;
   private subBassTimeScratch: Float32Array<ArrayBuffer> | null = null;
 
-  private lastOutputDevices: Array<{ deviceId: string; label: string }> = [];
-
   constructor() {
     this.createAudioElements();
-    this.attachMediaSessionHandlers();
     this.attachNativeMediaCommandListener();
     this.attachDeviceChangeListener();
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
-      navigator.mediaDevices
-        .enumerateDevices()
-        .then((devices) => {
-          this.lastOutputDevices = devices
-            .filter((d) => d.kind === 'audiooutput')
-            .map((d) => ({ deviceId: d.deviceId, label: d.label }));
-        })
-        .catch(() => {});
-    }
     // Immediately push persisted DSP & driver configuration to native bridge on startup
     try {
       this.syncNativeDspConfig();
@@ -769,39 +741,6 @@ class AudioEngine {
             const outputs = devices.filter((d) => d.kind === 'audiooutput');
             const nextSig = outputs.map((d) => `${d.deviceId}:${d.label}`).join('|');
             sigChanged = this.lastOutputDeviceSig === '' || nextSig !== this.lastOutputDeviceSig;
-
-            // Bluetooth & Headphone Disconnection Protection (Auto-pause on Becoming Noisy)
-            if (this.isPlaying && this.lastOutputDevices.length > 0) {
-              const isHeadphoneOrBt = (label: string) =>
-                /bluetooth|headphone|headset|earphone|kulaklık|airpod|buds|handsfree|a2dp|wh-|wf-|anker|sony|jbl|bose|sennheiser/i.test(
-                  label
-                );
-
-              const hadHeadphones = this.lastOutputDevices.some((d) => isHeadphoneOrBt(d.label));
-              const hasHeadphonesNow = outputs.some((d) => isHeadphoneOrBt(d.label));
-              const deviceCountDecreased = outputs.length < this.lastOutputDevices.length;
-              const selectedSinkMissing =
-                Boolean(this.selectedSinkId) && !outputs.some((d) => d.deviceId === this.selectedSinkId);
-
-              if (selectedSinkMissing || (hadHeadphones && !hasHeadphonesNow) || (deviceCountDecreased && hadHeadphones)) {
-                console.warn(
-                  '[AURA Audio] Bluetooth / Kulaklık bağlantısı kesildi. Hoparlör patlamasını önlemek için müzik otomatik duraklatıldı.'
-                );
-                this.pause();
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(
-                    new CustomEvent('aurasub-device-disconnected', {
-                      detail: {
-                        reason: 'headphone_or_bluetooth_disconnected',
-                        message: 'Bluetooth / Kulaklık bağlantısı kesildi, müzik otomatik duraklatıldı.',
-                      },
-                    })
-                  );
-                }
-              }
-            }
-
-            this.lastOutputDevices = outputs.map((d) => ({ deviceId: d.deviceId, label: d.label }));
             this.lastOutputDeviceSig = nextSig;
             if (this.selectedSinkId && !outputs.some((d) => d.deviceId === this.selectedSinkId)) {
               this.selectedSinkId = '';
@@ -1476,26 +1415,16 @@ class AudioEngine {
         if (this.mediaCallbacks.onPause) this.mediaCallbacks.onPause();
         else this.pause();
       });
-      navigator.mediaSession.setActionHandler('stop', () => {
-        if (this.mediaCallbacks.onPause) this.mediaCallbacks.onPause();
-        this.stop();
-      });
       navigator.mediaSession.setActionHandler('previoustrack', () => {
-        if (this.currentTime > 3) {
-          if (this.mediaCallbacks.onSeek) this.mediaCallbacks.onSeek(0);
-          else this.seek(0);
-        } else if (this.mediaCallbacks.onPrevious) {
-          this.mediaCallbacks.onPrevious();
-        }
+        if (this.mediaCallbacks.onPrevious) this.mediaCallbacks.onPrevious();
       });
       navigator.mediaSession.setActionHandler('nexttrack', () => {
         if (this.mediaCallbacks.onNext) this.mediaCallbacks.onNext();
       });
       navigator.mediaSession.setActionHandler('seekto', (details) => {
-        if (details.seekTime != null && Number.isFinite(details.seekTime)) {
+        if (details.seekTime != null) {
           if (this.mediaCallbacks.onSeek) this.mediaCallbacks.onSeek(details.seekTime);
           else this.seek(details.seekTime);
-          this.updateMediaSession(true);
         }
       });
       navigator.mediaSession.setActionHandler('seekbackward', (details) => {
@@ -1503,14 +1432,12 @@ class AudioEngine {
         const target = Math.max(0, this.currentTime - offset);
         if (this.mediaCallbacks.onSeek) this.mediaCallbacks.onSeek(target);
         else this.seek(target);
-        this.updateMediaSession(true);
       });
       navigator.mediaSession.setActionHandler('seekforward', (details) => {
         const offset = details.seekOffset || 10;
         const target = Math.min(this.duration, this.currentTime + offset);
         if (this.mediaCallbacks.onSeek) this.mediaCallbacks.onSeek(target);
         else this.seek(target);
-        this.updateMediaSession(true);
       });
     } catch (e) {
       console.warn('MediaSession handler registration:', e);
@@ -1521,46 +1448,36 @@ class AudioEngine {
     if (typeof window === 'undefined' || !('mediaSession' in navigator)) return;
 
     try {
-      if (!this.currentTrack) {
-        this.lastMediaMetadataKey = '';
-        this.lastMediaPlaybackState = 'none';
-        try {
-          navigator.mediaSession.metadata = null;
-          navigator.mediaSession.playbackState = 'none';
-        } catch {}
-        return;
-      }
+      if (this.currentTrack) {
+        const rawCover = this.currentTrack.coverUrl || '';
+        const usableCover = isUsableCoverUrl(rawCover) ? rawCover : '';
+        const safeCover =
+          usableCover &&
+          !(usableCover.startsWith('data:image/') && usableCover.length > 1_200_000)
+            ? usableCover
+            : '';
+        const metaKey = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${this.currentTrack.format}|${getCoverSignature(safeCover)}`;
 
-      const rawCover = this.currentTrack.coverUrl || '';
-      const usableCover = isUsableCoverUrl(rawCover) ? rawCover : '';
-      const safeCover =
-        usableCover &&
-        !(usableCover.startsWith('data:image/') && usableCover.length > 1_200_000)
-          ? usableCover
-          : '';
-      const albumTitle =
-        this.currentTrack.album && this.currentTrack.album.trim().length > 0
-          ? this.currentTrack.album
-          : `${this.currentTrack.format} · AURA Hi RES Müzik Çalar`;
-      const metaKey = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${albumTitle}|${this.currentTrack.format}|${getCoverSignature(safeCover)}`;
+        if (metaKey !== this.lastMediaMetadataKey) {
+          this.lastMediaMetadataKey = metaKey;
+          const coverMime = safeCover.startsWith('data:image/png') ? 'image/png' : 'image/jpeg';
+          const artworkList: MediaImage[] = safeCover
+            ? [
+                { src: safeCover, sizes: '512x512', type: coverMime },
+                { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+              ]
+            : [
+                { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+                { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+              ];
 
-      if (metaKey !== this.lastMediaMetadataKey) {
-        this.lastMediaMetadataKey = metaKey;
-        const coverMime = safeCover.startsWith('data:image/png') ? 'image/png' : 'image/jpeg';
-        const resolutions = ['96x96', '128x128', '192x192', '256x256', '384x384', '512x512'];
-        const artworkList: MediaImage[] = safeCover
-          ? resolutions.map((sz) => ({ src: safeCover, sizes: sz, type: coverMime }))
-          : [
-              { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-              { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
-            ];
-
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: this.currentTrack.title,
-          artist: this.currentTrack.artist,
-          album: albumTitle,
-          artwork: artworkList,
-        });
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: this.currentTrack.title,
+            artist: this.currentTrack.artist,
+            album: `${this.currentTrack.format} · AURA Hi RES Müzik Çalar`,
+            artwork: artworkList,
+          });
+        }
       }
 
       const nextPlaybackState = this.isPlaying ? 'playing' : 'paused';
@@ -1576,16 +1493,14 @@ class AudioEngine {
         this.duration > 0 &&
         Number.isFinite(this.duration) &&
         Number.isFinite(this.currentTime) &&
-        (forcePositionSync || now - this.lastMediaPositionSyncMs >= 500)
+        (forcePositionSync || now - this.lastMediaPositionSyncMs >= 1000)
       ) {
         this.lastMediaPositionSyncMs = now;
-        try {
-          navigator.mediaSession.setPositionState({
-            duration: Math.max(0.1, this.duration),
-            playbackRate: 1,
-            position: Math.min(this.duration, Math.max(0, this.currentTime)),
-          });
-        } catch {}
+        navigator.mediaSession.setPositionState({
+          duration: Math.max(0.1, this.duration),
+          playbackRate: 1,
+          position: Math.min(this.duration, Math.max(0, this.currentTime)),
+        });
       }
     } catch {
       // Ignored
@@ -1622,51 +1537,6 @@ class AudioEngine {
     return generated;
   }
 
-  private async detectTrackBpm(track: AudioTrack): Promise<number | null> {
-    if (this.trackBpmCache.has(track.id)) return this.trackBpmCache.get(track.id) ?? null;
-    const existingJob = this.trackBpmJobs.get(track.id);
-    if (existingJob) return existingJob;
-
-    const job = (async () => {
-      try {
-        let audioBuffer = track.buffer;
-        if (!audioBuffer && track.sourceType === 'demo' && this.ctx) {
-          audioBuffer = this.getOrCreateDemoBuffer(track.id, this.ctx);
-        }
-        if (!audioBuffer && track.file && track.file.size <= 32 * 1024 * 1024 && this.ctx) {
-          const encodedAudio = await track.file.arrayBuffer();
-          audioBuffer = await this.ctx.decodeAudioData(encodedAudio.slice(0));
-        }
-        const bpm = audioBuffer ? this.beatMatchDJ.detectBPM(audioBuffer) : null;
-        this.trackBpmCache.set(track.id, bpm);
-        if (this.currentTrack?.id === track.id && this.currentBpm !== bpm) {
-          this.currentBpm = bpm;
-          this.notify();
-        }
-        return bpm;
-      } catch (error) {
-        console.warn(`Could not detect BPM for "${track.title}":`, error);
-        this.trackBpmCache.set(track.id, null);
-        return null;
-      } finally {
-        this.trackBpmJobs.delete(track.id);
-      }
-    })();
-    this.trackBpmJobs.set(track.id, job);
-    return job;
-  }
-
-  private getCrossfadeDuration(trackDuration = this.duration): number {
-    const beatMatchedDuration =
-      this.transitionConfig.djModeEnabled && this.currentBpm
-        ? this.beatMatchDJ.getBeatMatchedFadeDuration(
-            this.currentBpm,
-            this.transitionConfig.crossfadeBars
-          )
-        : this.transitionConfig.crossfadeDuration;
-    return Math.min(beatMatchedDuration, trackDuration * 0.45);
-  }
-
   private syncNativePlaybackNotification() {
     if (!this.currentTrack) return;
     const dur = this.duration || this.currentTrack.duration || 0;
@@ -1687,8 +1557,6 @@ class AudioEngine {
     }
     this.lastNotificationStateKey = key;
     this.lastPositionSyncMs = Date.now();
-
-    NativeBridge.updateWidgetState(this.currentTrack.title, this.currentTrack.artist, this.isPlaying);
 
     const spec = `${this.currentTrack.format} · ${activeBits}-Bit PCM · ${(
       this.currentTrack.sampleRate / 1000
@@ -1833,57 +1701,10 @@ class AudioEngine {
     }
     const peqOutputNode = peqLastNode;
 
-    // Binaural stage sits after EQ and before the main/subwoofer split.
-    this.acousticSplitter = this.ctx.createChannelSplitter(2);
-    this.acousticMerger = this.ctx.createChannelMerger(2);
-    this.acousticDirectGainL = this.ctx.createGain();
-    this.acousticDirectGainR = this.ctx.createGain();
-    this.acousticDelayLtoR = this.ctx.createDelay(0.01);
-    this.acousticDelayRtoL = this.ctx.createDelay(0.01);
-    this.acousticDelayLtoR.delayTime.value = 0.00026;
-    this.acousticDelayRtoL.delayTime.value = 0.00026;
-    this.acousticFilterLtoR = this.ctx.createBiquadFilter();
-    this.acousticFilterRtoL = this.ctx.createBiquadFilter();
-    this.acousticFilterLtoR.type = 'lowpass';
-    this.acousticFilterRtoL.type = 'lowpass';
-    this.acousticFilterLtoR.frequency.value = 700;
-    this.acousticFilterRtoL.frequency.value = 700;
-    this.acousticCrossGainLtoR = this.ctx.createGain();
-    this.acousticCrossGainRtoL = this.ctx.createGain();
-
-    this.acousticSplitter.connect(this.acousticDirectGainL, 0);
-    this.acousticDirectGainL.connect(this.acousticMerger, 0, 0);
-    this.acousticSplitter.connect(this.acousticDirectGainR, 1);
-    this.acousticDirectGainR.connect(this.acousticMerger, 0, 1);
-
-    this.acousticSplitter.connect(this.acousticDelayLtoR, 0);
-    this.acousticDelayLtoR.connect(this.acousticFilterLtoR);
-    this.acousticFilterLtoR.connect(this.acousticCrossGainLtoR);
-    this.acousticCrossGainLtoR.connect(this.acousticMerger, 0, 1);
-
-    this.acousticSplitter.connect(this.acousticDelayRtoL, 1);
-    this.acousticDelayRtoL.connect(this.acousticFilterRtoL);
-    this.acousticFilterRtoL.connect(this.acousticCrossGainRtoL);
-    this.acousticCrossGainRtoL.connect(this.acousticMerger, 0, 0);
-
-    this.acousticConvolver = this.ctx.createConvolver();
-    this.acousticConvolver.normalize = true;
-    this.acousticDryGain = this.ctx.createGain();
-    this.acousticWetGain = this.ctx.createGain();
-    this.acousticRoomSum = this.ctx.createGain();
-
-    peqOutputNode.connect(this.acousticSplitter);
-    this.acousticMerger.connect(this.acousticDryGain);
-    this.acousticMerger.connect(this.acousticConvolver);
-    this.acousticConvolver.connect(this.acousticWetGain);
-    this.acousticDryGain.connect(this.acousticRoomSum);
-    this.acousticWetGain.connect(this.acousticRoomSum);
-    const acousticOutputNode = this.acousticRoomSum;
-
     // 4. Main Branch Gain (leave headroom when subwoofer branch is active to prevent limiter pumping)
     this.mainBranchGain = this.ctx.createGain();
     this.mainBranchGain.gain.value = this.subConfig.enabled ? 0.78 : 1.0;
-    acousticOutputNode.connect(this.mainBranchGain);
+    peqOutputNode.connect(this.mainBranchGain);
 
     // 5. Subwoofer Branch (Linkwitz-Riley 24dB/octave low-pass)
     this.subFilter1 = this.ctx.createBiquadFilter();
@@ -1932,7 +1753,7 @@ class AudioEngine {
     this.subAnalyser.smoothingTimeConstant = 0.7;
 
     // Chain Subwoofer Branch
-    acousticOutputNode.connect(this.subFilter1);
+    eqOutputNode.connect(this.subFilter1);
     this.subFilter1.connect(this.subFilter2);
     this.subFilter2.connect(this.subPreDriveGain);
     this.subPreDriveGain.connect(this.subWaveShaper);
@@ -2141,11 +1962,10 @@ class AudioEngine {
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = this.isMuted ? 0 : Math.pow(this.volume, 2);
 
-    this.acousticRoomSum.connect(this.limiterNode);
+    this.viperOutGain.connect(this.limiterNode);
     this.limiterNode.connect(this.masterGain);
     this.applyDolbyDspToNodes(true);
     this.applyViperDspToNodes(true);
-    this.applyBinauralDspToNodes(true);
 
     // 9. Stereo Splitter & Analysers
     this.splitterNode = this.ctx.createChannelSplitter(2);
@@ -2306,8 +2126,12 @@ class AudioEngine {
   public preloadNextTrack(track: AudioTrack | null) {
     this.nextTrack = track;
     this.isNextTrackBuffered = false;
+    this.nextTrackBpm = track ? track.bpm || getCachedTrackBpm(track.id) : null;
     if (!track) return;
-    void this.detectTrackBpm(track);
+
+    // Pre-analyze incoming track BPM in the background for Tempo Sync (±8%)
+    void this.analyzeTrackBpmAsync(track, 'next');
+
     if (!this.transitionConfig.bufferAheadEnabled) return;
 
     const standbyEl = this.standbyAudioElement;
@@ -2316,6 +2140,7 @@ class AudioEngine {
       if (this.ctx) {
         this.nextBuffer = this.getOrCreateDemoBuffer(track.id, this.ctx);
         this.isNextTrackBuffered = true;
+        void this.analyzeTrackBpmAsync(track, 'next', this.nextBuffer);
       }
     } else if (track.sourceType === 'gdrive' && track.driveFileId && standbyEl) {
       const existingUrl =
@@ -2362,6 +2187,88 @@ class AudioEngine {
         this.isNextTrackBuffered = true;
       }
     }
+  }
+
+  private async analyzeTrackBpmAsync(
+    track: AudioTrack,
+    role: 'current' | 'next',
+    existingBuffer?: AudioBuffer | null
+  ) {
+    const targetId = track.id;
+    const seq = role === 'current' ? ++this.bpmAnalysisSeq : this.bpmAnalysisSeq;
+    const cached = track.bpm || getCachedTrackBpm(targetId);
+
+    if (cached) {
+      if (role === 'current' && this.currentTrack?.id === targetId) {
+        this.currentTrackBpm = cached;
+        this.currentTrack.bpm = cached;
+        this.isAnalyzingBpm = false;
+        this.notify();
+      } else if (role === 'next' && this.nextTrack?.id === targetId) {
+        this.nextTrackBpm = cached;
+        this.nextTrack.bpm = cached;
+        this.notify();
+      }
+      return;
+    }
+
+    if (role === 'current') {
+      this.isAnalyzingBpm = true;
+      this.notify();
+    }
+
+    const bpm = await detectTrackBpm(track, this.ctx, existingBuffer);
+    if (role === 'current') {
+      if (seq === this.bpmAnalysisSeq && this.currentTrack?.id === targetId) {
+        this.isAnalyzingBpm = false;
+        if (bpm) {
+          this.currentTrackBpm = bpm;
+          this.currentTrack.bpm = bpm;
+        }
+        this.notify();
+      }
+    } else if (role === 'next' && this.nextTrack?.id === targetId && bpm) {
+      this.nextTrackBpm = bpm;
+      this.nextTrack.bpm = bpm;
+      this.notify();
+    }
+  }
+
+  public getEffectiveCrossfadeDuration(trackDurationSec = this.duration): number {
+    if (!this.transitionConfig.crossfadeEnabled) return 0;
+    const dur = trackDurationSec > 0 ? trackDurationSec : 180;
+    if (this.transitionConfig.smartDjEnabled) {
+      const activeBpm = this.currentTrackBpm || this.currentTrack?.bpm || null;
+      return calculateSmartDjCrossfadeSeconds(
+        activeBpm,
+        this.transitionConfig.djCrossfadeBars || 4,
+        dur,
+        this.transitionConfig.crossfadeDuration
+      );
+    }
+    return Math.min(this.transitionConfig.crossfadeDuration, dur * 0.45);
+  }
+
+  public getSmartDjStatus() {
+    const activeBpm = this.currentTrackBpm || this.currentTrack?.bpm || null;
+    const nextBpm = this.nextTrackBpm || this.nextTrack?.bpm || null;
+    const bars = this.transitionConfig.djCrossfadeBars || 4;
+    const smartDuration = this.getEffectiveCrossfadeDuration(this.duration);
+    const previewSync =
+      this.transitionConfig.smartDjEnabled && this.transitionConfig.tempoSyncEnabled
+        ? computeTempoSyncRatio(activeBpm, nextBpm, 0.08)
+        : { ratio: 1.0, isMatched: false, effectiveIncomingBpm: null };
+    return {
+      currentBpm: activeBpm,
+      nextBpm,
+      isAnalyzingBpm: this.isAnalyzingBpm,
+      smartDjEnabled: Boolean(this.transitionConfig.smartDjEnabled),
+      tempoSyncEnabled: Boolean(this.transitionConfig.tempoSyncEnabled),
+      bars,
+      smartCrossfadeSeconds: smartDuration,
+      activeTempoSyncRatio: this.activeTempoSyncRatio,
+      nextSyncPreviewRatio: previewSync.isMatched ? previewSync.ratio : null,
+    };
   }
 
   // --- High-Resolution Playback Monitoring & Crossfade Trigger ---
@@ -2485,11 +2392,9 @@ class AudioEngine {
       }
     }
 
-    // 2. Crossfade / Gapless Trigger
+    // 2. Crossfade / Smart DJ / Gapless Trigger
     if (this.nextTrack) {
-      const fadeDuration = this.transitionConfig.crossfadeEnabled || this.transitionConfig.djModeEnabled
-        ? this.getCrossfadeDuration(duration)
-        : 0;
+      const fadeDuration = this.getEffectiveCrossfadeDuration(duration);
 
       const triggerThreshold = Math.max(0.08, fadeDuration);
       if (remaining <= triggerThreshold && remaining > 0) {
@@ -2500,7 +2405,7 @@ class AudioEngine {
 
   /**
    * Executes an equal-power crossfade between Deck A and Deck B (or buffer sources),
-   * providing sample-accurate, gapless transitions.
+   * providing sample-accurate, beat-bar aligned Smart DJ transitions with ±8% Tempo Sync.
    */
   public async startTransition() {
     if (this.isTransitioning || !this.nextTrack || !this.ctx) return;
@@ -2513,18 +2418,25 @@ class AudioEngine {
     const outgoingGain = outgoingDeckId === 'A' ? this.deckAGain : this.deckBGain;
     const incomingGain = incomingDeckId === 'A' ? this.deckAGain : this.deckBGain;
 
+    const outgoingBpm = this.currentTrackBpm || this.currentTrack?.bpm || null;
     const incomingTrack = this.nextTrack;
+    const incomingBpm = this.nextTrackBpm || incomingTrack.bpm || getCachedTrackBpm(incomingTrack.id);
     const currentDur = this.duration || 10;
-    const fadeDuration = this.transitionConfig.crossfadeEnabled || this.transitionConfig.djModeEnabled
-      ? this.getCrossfadeDuration(currentDur)
-      : 0;
+    const fadeDuration = this.getEffectiveCrossfadeDuration(currentDur);
+
+    const syncEval =
+      this.transitionConfig.smartDjEnabled && this.transitionConfig.tempoSyncEnabled
+        ? computeTempoSyncRatio(outgoingBpm, incomingBpm, 0.08)
+        : { ratio: 1.0, isMatched: false, effectiveIncomingBpm: null };
+    const startPlaybackRate = syncEval.isMatched ? syncEval.ratio : 1.0;
+    this.activeTempoSyncRatio = syncEval.isMatched ? syncEval.ratio : null;
+
+    if (this.tempoSyncTimer) {
+      clearInterval(this.tempoSyncTimer);
+      this.tempoSyncTimer = null;
+    }
 
     const now = this.ctx.currentTime;
-    const incomingBpm = this.trackBpmCache.get(incomingTrack.id) ?? null;
-    const tempoRatio = this.transitionConfig.djModeEnabled && this.transitionConfig.syncTempo
-      ? this.beatMatchDJ.getTempoMatchRatio(this.currentBpm, incomingBpm)
-      : null;
-    let incomingBufferSource: AudioBufferSourceNode | null = null;
 
     // 1. Prepare incoming deck gain
     if (incomingGain) {
@@ -2532,7 +2444,7 @@ class AudioEngine {
       incomingGain.gain.setValueAtTime(0, now);
     }
 
-    // 2. Start incoming track
+    // 2. Start incoming track with Tempo Sync (±8%)
     if (incomingTrack.sourceType === 'demo') {
       this.isBufferPlaying = true;
       const buf =
@@ -2550,8 +2462,11 @@ class AudioEngine {
       const source = this.ctx.createBufferSource();
       source.buffer = buf;
       source.loop = this.repeatMode === 'one';
-      if (tempoRatio !== null) source.playbackRate.setValueAtTime(tempoRatio, now);
-      incomingBufferSource = source;
+      source.playbackRate.setValueAtTime(startPlaybackRate, now);
+      if (syncEval.isMatched && fadeDuration > 0.2) {
+        // Gradually glide back to natural 1.0x tempo after beat-mix completes
+        source.playbackRate.linearRampToValueAtTime(1.0, now + fadeDuration + 4.0);
+      }
 
       if (incomingDeckId === 'A') {
         if (this.bufferSourceA) {
@@ -2588,7 +2503,12 @@ class AudioEngine {
           incomingElement.load();
         }
         incomingElement.currentTime = 0;
-        incomingElement.playbackRate = tempoRatio ?? 1;
+        try {
+          if ('preservesPitch' in incomingElement) {
+            (incomingElement as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+          }
+          incomingElement.playbackRate = startPlaybackRate;
+        } catch {}
         try {
           if (srcUrl) {
             await incomingElement.play();
@@ -2596,26 +2516,62 @@ class AudioEngine {
         } catch (e) {
           console.warn('Incoming deck play error:', e);
         }
+
+        if (syncEval.isMatched) {
+          const settleDelayMs = Math.max(800, fadeDuration * 1000);
+          const steps = 20;
+          let stepIdx = 0;
+          window.setTimeout(() => {
+            if (this.tempoSyncTimer) clearInterval(this.tempoSyncTimer);
+            this.tempoSyncTimer = window.setInterval(() => {
+              stepIdx++;
+              const alpha = Math.min(1, stepIdx / steps);
+              const eased = startPlaybackRate + (1.0 - startPlaybackRate) * alpha;
+              try {
+                if (this.activeAudioElement === incomingElement) {
+                  incomingElement.playbackRate = eased;
+                }
+              } catch {}
+              if (alpha >= 1) {
+                if (this.tempoSyncTimer) clearInterval(this.tempoSyncTimer);
+                this.tempoSyncTimer = null;
+                this.activeTempoSyncRatio = null;
+                this.notify();
+              }
+            }, 200);
+          }, settleDelayMs);
+        }
       }
     }
 
-    // 3. Automate Gains (Equal power crossfade curve)
+    // 3. Automate Gains (Cosine Equal-Power DJ Crossfade Curve)
     if (fadeDuration > 0.05) {
-      const fadeSteps = 64;
-      const fadeInCurve = new Float32Array(fadeSteps);
-      const fadeOutCurve = new Float32Array(fadeSteps);
-      for (let step = 0; step < fadeSteps; step++) {
-        const progress = step / (fadeSteps - 1);
-        fadeInCurve[step] = Math.sin(progress * Math.PI * 0.5);
-        fadeOutCurve[step] = Math.cos(progress * Math.PI * 0.5);
+      const curveSteps = 64;
+      const outCurve = new Float32Array(curveSteps);
+      const inCurve = new Float32Array(curveSteps);
+      for (let i = 0; i < curveSteps; i++) {
+        const p = i / (curveSteps - 1);
+        outCurve[i] = Math.cos(p * Math.PI * 0.5);
+        inCurve[i] = Math.sin(p * Math.PI * 0.5);
       }
+
       if (outgoingGain) {
         outgoingGain.gain.cancelScheduledValues(now);
-        outgoingGain.gain.setValueCurveAtTime(fadeOutCurve, now, fadeDuration);
+        outgoingGain.gain.setValueAtTime(1.0, now);
+        try {
+          outgoingGain.gain.setValueCurveAtTime(outCurve, now, fadeDuration);
+        } catch {
+          outgoingGain.gain.linearRampToValueAtTime(0.0, now + fadeDuration);
+        }
       }
       if (incomingGain) {
         incomingGain.gain.cancelScheduledValues(now);
-        incomingGain.gain.setValueCurveAtTime(fadeInCurve, now, fadeDuration);
+        incomingGain.gain.setValueAtTime(0.0, now);
+        try {
+          incomingGain.gain.setValueCurveAtTime(inCurve, now, fadeDuration);
+        } catch {
+          incomingGain.gain.linearRampToValueAtTime(1.0, now + fadeDuration);
+        }
       }
     } else {
       // Gapless instantaneous cut (0ms silence)
@@ -2626,20 +2582,9 @@ class AudioEngine {
     // 4. Switch active deck & notify
     this.activeDeck = incomingDeckId;
     this.currentTrack = incomingTrack;
-    this.currentBpm = incomingBpm;
+    this.currentTrackBpm = incomingBpm || null;
     this.isNextTrackBuffered = false;
-    if (tempoRatio !== null) {
-      if (this.tempoRestoreTimer) clearTimeout(this.tempoRestoreTimer);
-      this.tempoRestoreTimer = window.setTimeout(() => {
-        if (this.activeDeck === incomingDeckId && incomingElement) {
-          incomingElement.playbackRate = 1;
-        }
-        if (incomingBufferSource && incomingBufferSource.playbackRate) {
-          incomingBufferSource.playbackRate.setValueAtTime(1, this.ctx?.currentTime ?? 0);
-        }
-        this.tempoRestoreTimer = null;
-      }, fadeDuration * 1000 + 2000);
-    }
+    void this.analyzeTrackBpmAsync(incomingTrack, 'current', this.currentBuffer);
 
     if (this.mediaCallbacks.onTrackTransition) {
       this.mediaCallbacks.onTrackTransition(incomingTrack);
@@ -2653,6 +2598,7 @@ class AudioEngine {
         try {
           outgoingElement.pause();
           outgoingElement.currentTime = 0;
+          outgoingElement.playbackRate = 1.0;
         } catch {}
       }
       if (outgoingDeckId === 'A' && this.bufferSourceA) {
@@ -2672,8 +2618,11 @@ class AudioEngine {
         outgoingGain.gain.setValueAtTime(0.0, this.ctx!.currentTime);
       }
       this.isTransitioning = false;
+      if (!syncEval.isMatched) {
+        this.activeTempoSyncRatio = null;
+      }
 
-      // Immediately buffer the NEXT track for this newly active deck!
+      // Immediately buffer & analyze the NEXT track for this newly active deck!
       this.computeNextTrack();
       this.preloadNextTrack(this.nextTrack);
     }, Math.max(50, fadeDuration * 1000 + 40));
@@ -2685,7 +2634,6 @@ class AudioEngine {
     const seq = ++this.currentSetTrackSeq;
     await this.initContext();
     if (seq !== this.currentSetTrackSeq) return;
-    void this.detectTrackBpm(track);
 
     if (this.transitionTimer) {
       clearTimeout(this.transitionTimer);
@@ -2702,7 +2650,6 @@ class AudioEngine {
 
     this.stopAllAudio();
     this.currentTrack = track;
-    this.currentBpm = this.trackBpmCache.get(track.id) ?? null;
     this.currentTime = 0;
     this.isNextTrackBuffered = false;
     this.isDirectHtmlFallback = false;
@@ -2767,6 +2714,10 @@ class AudioEngine {
         activeEl.load();
       }
     }
+
+    this.currentTrackBpm = track.bpm || getCachedTrackBpm(track.id);
+    this.activeTempoSyncRatio = null;
+    void this.analyzeTrackBpmAsync(track, 'current', this.currentBuffer);
 
     this.computeNextTrack();
     this.preloadNextTrack(this.nextTrack);
@@ -3089,7 +3040,6 @@ class AudioEngine {
     this.currentSetTrackSeq++;
     this.stopAllAudio();
     this.currentTrack = null;
-    this.currentBpm = null;
     this.nextTrack = null;
     this.currentBuffer = null;
     this.nextBuffer = null;
@@ -3112,20 +3062,22 @@ class AudioEngine {
     this.isWinNativePlaying = false;
     this.isDirectHtmlFallback = false;
     this.currentTime = 0;
-    if (this.tempoRestoreTimer) {
-      clearTimeout(this.tempoRestoreTimer);
-      this.tempoRestoreTimer = null;
+    this.activeTempoSyncRatio = null;
+    if (this.tempoSyncTimer) {
+      clearInterval(this.tempoSyncTimer);
+      this.tempoSyncTimer = null;
     }
     if (this.deckA) {
       this.deckA.currentTime = 0;
-      this.deckA.playbackRate = 1;
+      this.deckA.playbackRate = 1.0;
     }
     if (this.deckB) {
       this.deckB.currentTime = 0;
-      this.deckB.playbackRate = 1;
+      this.deckB.playbackRate = 1.0;
     }
     if (this.directFallbackAudio) {
       this.directFallbackAudio.currentTime = 0;
+      this.directFallbackAudio.playbackRate = 1.0;
     }
   }
 
@@ -3224,15 +3176,7 @@ class AudioEngine {
   }
 
   public setTransitionConfig(updates: Partial<PlaybackTransitionConfig>) {
-    const crossfadeBars = updates.crossfadeBars;
-    this.transitionConfig = {
-      ...this.transitionConfig,
-      ...updates,
-      crossfadeBars:
-        crossfadeBars === 4 || crossfadeBars === 8 || crossfadeBars === 16
-          ? crossfadeBars
-          : this.transitionConfig.crossfadeBars,
-    };
+    this.transitionConfig = { ...this.transitionConfig, ...updates };
     saveStoredConfig(STORAGE_KEYS.TRANSITION, this.transitionConfig);
     this.configVersion++;
     this.notify();
@@ -3928,18 +3872,6 @@ class AudioEngine {
     return this.nativeDirectState;
   }
 
-  public getAudioSignalPathMode(): AudioSignalPathMode {
-    if (!this.isPlaying) return 'idle';
-    if (this.isNativeDirectPlaying) return 'native-direct';
-    if (this.isWinNativePlaying) return 'windows-native';
-    if (this.isDirectHtmlFallback) return 'html-fallback';
-    return this.ctx ? 'web-audio' : 'html-fallback';
-  }
-
-  public getCurrentTrack(): AudioTrack | null {
-    return this.currentTrack;
-  }
-
   public getContextDiagnostics(): { sampleRate: number; baseLatency: number; outputLatency: number } {
     return {
       sampleRate: this.ctx ? this.ctx.sampleRate : 48000,
@@ -4185,113 +4117,6 @@ class AudioEngine {
       this.buildAudioGraph();
     }
     this.notify();
-  }
-
-  private applyBinauralDspToNodes(forceImpulseResponse = false) {
-    if (!this.ctx) return;
-
-    const now = this.ctx.currentTime;
-    const crossfeedGain = this.binauralConfig.crossfeedEnabled
-      ? Math.max(0, Math.min(0.5, this.binauralConfig.crossfeedLevel))
-      : 0;
-
-    this.acousticDirectGainL?.gain.setTargetAtTime(1, now, 0.02);
-    this.acousticDirectGainR?.gain.setTargetAtTime(1, now, 0.02);
-    this.acousticCrossGainLtoR?.gain.setTargetAtTime(crossfeedGain, now, 0.02);
-    this.acousticCrossGainRtoL?.gain.setTargetAtTime(crossfeedGain, now, 0.02);
-
-    const roomPresets: Record<Exclude<AcousticRoomPreset, 'off'>, { duration: number; decay: number; wet: number }> = {
-      studio: { duration: 0.45, decay: 3.5, wet: 0.18 },
-      car: { duration: 0.25, decay: 4.5, wet: 0.24 },
-      hall: { duration: 1.8, decay: 2.2, wet: 0.3 },
-    };
-    const roomPreset = this.binauralConfig.roomPreset;
-
-    if (roomPreset !== 'off') {
-      if (
-        forceImpulseResponse ||
-        this.activeAcousticRoomPreset !== roomPreset ||
-        !this.acousticConvolver?.buffer
-      ) {
-        const preset = roomPresets[roomPreset] || roomPresets.studio;
-        this.acousticConvolver!.buffer = this.generateAcousticImpulseResponse(
-          preset.duration,
-          preset.decay
-        );
-        this.activeAcousticRoomPreset = roomPreset;
-      }
-      this.acousticWetGain?.gain.setTargetAtTime(roomPresets[roomPreset].wet, now, 0.03);
-    } else {
-      this.acousticWetGain?.gain.setTargetAtTime(0, now, 0.03);
-      this.activeAcousticRoomPreset = 'off';
-    }
-  }
-
-  private generateAcousticImpulseResponse(duration: number, decay: number): AudioBuffer {
-    if (!this.ctx) throw new Error('AudioContext is not initialized');
-
-    const length = Math.floor(this.ctx.sampleRate * duration);
-    const impulse = this.ctx.createBuffer(2, length, this.ctx.sampleRate);
-
-    for (let channel = 0; channel < 2; channel++) {
-      const data = impulse.getChannelData(channel);
-      for (let i = 0; i < length; i++) {
-        const envelope = (1 - i / length) ** decay;
-        data[i] = (Math.random() * 2 - 1) * envelope;
-      }
-    }
-
-    return impulse;
-  }
-
-  public setBinauralConfig(updates: Partial<BinauralAcousticConfig>) {
-    const previousRoomPreset = this.binauralConfig.roomPreset;
-    this.binauralConfig = {
-      ...this.binauralConfig,
-      ...updates,
-      crossfeedLevel:
-        updates.crossfeedLevel === undefined
-          ? this.binauralConfig.crossfeedLevel
-          : Math.max(0, Math.min(0.5, updates.crossfeedLevel)),
-    };
-    saveStoredConfig(STORAGE_KEYS.BINAURAL, this.binauralConfig);
-    this.applyBinauralDspToNodes(
-      updates.roomPreset !== undefined && updates.roomPreset !== previousRoomPreset
-    );
-    this.configVersion++;
-    this.notify();
-  }
-
-  public getDeviceAudioProfileSnapshot(): DeviceAudioProfileSettings {
-    return {
-      eqBands: this.eqBands.map((band) => ({ ...band })),
-      parametricEqConfig: {
-        ...this.parametricEqConfig,
-        bands: this.parametricEqConfig.bands.map((band) => ({ ...band })),
-      },
-      preAmpGainDb: this.preAmpGainDb,
-      subConfig: { ...this.subConfig },
-      dolbyConfig: { ...this.dolbyConfig },
-      viperConfig: { ...this.viperConfig },
-      binauralConfig: { ...this.binauralConfig },
-      limiterEnabled: this.limiterEnabled,
-    };
-  }
-
-  public applyDeviceAudioProfile(settings: DeviceAudioProfileSettings) {
-    settings.eqBands.forEach((band, index) => {
-      if (this.eqBands[index]) this.setEqualizerGain(index, band.gain);
-    });
-    this.setParametricEqConfig({
-      ...settings.parametricEqConfig,
-      bands: settings.parametricEqConfig.bands.map((band) => ({ ...band })),
-    });
-    this.setPreAmp(settings.preAmpGainDb);
-    this.setSubwooferConfig({ ...settings.subConfig });
-    this.setDolbyConfig({ ...settings.dolbyConfig });
-    this.setViperConfig({ ...settings.viperConfig });
-    this.setBinauralConfig({ ...settings.binauralConfig });
-    this.setLimiter(settings.limiterEnabled);
   }
 
   public applyHeadphoneProfile(profileId: string) {

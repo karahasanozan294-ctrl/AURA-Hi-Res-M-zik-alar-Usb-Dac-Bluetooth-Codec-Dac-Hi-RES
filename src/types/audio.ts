@@ -4,8 +4,6 @@ export type BitDepth = '16' | '24' | '32';
 
 export type AudioOutputDriver = 'audiotrack' | 'aaudio' | 'hires' | 'opensles';
 
-export type AudioSignalPathMode = 'idle' | 'web-audio' | 'native-direct' | 'windows-native' | 'html-fallback';
-
 export type SampleFormatMode = 'codec' | 'auto' | '16' | '24' | '32' | 'float32' | '32_8_24';
 
 export type SampleRateMode = 'follow' | 'codec' | 'auto' | 'fixed';
@@ -122,6 +120,7 @@ export interface AudioTrack {
   genre?: string;
   year?: string;
   addedAt?: number;
+  bpm?: number;
 }
 
 export interface EqualizerBand {
@@ -182,14 +181,16 @@ export interface EqualizerPreset {
   gains: number[]; // 10 bands
 }
 
+export type DjCrossfadeBars = 4 | 8 | 16;
+
 export interface PlaybackTransitionConfig {
   crossfadeEnabled: boolean;
   crossfadeDuration: number; // in seconds (0 to 12s)
   bufferAheadEnabled: boolean;
   gaplessEnabled: boolean;
-  djModeEnabled: boolean;
-  syncTempo: boolean;
-  crossfadeBars: 4 | 8 | 16;
+  smartDjEnabled?: boolean;
+  tempoSyncEnabled?: boolean;
+  djCrossfadeBars?: DjCrossfadeBars;
 }
 
 export type ColorMode = 'dark' | 'light';
@@ -276,23 +277,4 @@ export interface ParametricEqConfig {
   selectedProfileId: string;
   preAmpDb: number;
   bands: ParametricEqBand[];
-}
-
-export type AcousticRoomPreset = 'off' | 'studio' | 'car' | 'hall';
-
-export interface BinauralAcousticConfig {
-  crossfeedEnabled: boolean;
-  crossfeedLevel: number;
-  roomPreset: AcousticRoomPreset;
-}
-
-export interface DeviceAudioProfileSettings {
-  eqBands: EqualizerBand[];
-  parametricEqConfig: ParametricEqConfig;
-  preAmpGainDb: number;
-  subConfig: SubwooferConfig;
-  dolbyConfig: DolbyAudioConfig;
-  viperConfig: ViperConfig;
-  binauralConfig: BinauralAcousticConfig;
-  limiterEnabled: boolean;
 }

@@ -39,14 +39,23 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mkdir -p ~/.android
+          SECRET_KS_OK=0
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > ~/.android/aura-signing.keystore
-            echo "AURA_KEYSTORE_PATH=$HOME/.android/aura-signing.keystore" >> $GITHUB_ENV
-            echo "AURA_KEYSTORE_PASS=${KEYSTORE_PASS:-android}" >> $GITHUB_ENV
-            echo "AURA_KEY_ALIAS=${KEY_ALIAS:-androiddebugkey}" >> $GITHUB_ENV
-            echo "AURA_KEY_PASS=${KEY_PASS:-android}" >> $GITHUB_ENV
-            echo "Using persistent repository secret keystore."
-          elif [ -f ".github/keystore/aura-debug.p12" ]; then
+            if printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 --decode > ~/.android/aura-signing.keystore 2>/dev/null && \
+               keytool -list -keystore ~/.android/aura-signing.keystore -storepass "${KEYSTORE_PASS:-android}" >/dev/null 2>&1; then
+              SECRET_KS_OK=1
+              cp ~/.android/aura-signing.keystore ~/.android/debug.keystore
+              echo "AURA_KEYSTORE_PATH=$HOME/.android/aura-signing.keystore" >> $GITHUB_ENV
+              echo "AURA_KEYSTORE_PASS=${KEYSTORE_PASS:-android}" >> $GITHUB_ENV
+              echo "AURA_KEY_ALIAS=${KEY_ALIAS:-androiddebugkey}" >> $GITHUB_ENV
+              echo "AURA_KEY_PASS=${KEY_PASS:-android}" >> $GITHUB_ENV
+              echo "Using persistent repository secret keystore."
+            else
+              echo "::warning::ANDROID_KEYSTORE_BASE64 secret could not be decoded or verified with keytool; falling back to repository/debug keystore."
+              rm -f ~/.android/aura-signing.keystore
+            fi
+          fi
+          if [ "$SECRET_KS_OK" -ne 1 ] && [ -f ".github/keystore/aura-debug.p12" ]; then
             rm -f ~/.android/aura-signing.keystore ~/.android/debug.keystore
             keytool -importkeystore \
               -srckeystore .github/keystore/aura-debug.p12 \
@@ -63,7 +72,7 @@ jobs:
             echo "AURA_KEY_PASS=android" >> $GITHUB_ENV
             echo "Using permanent repository keystore (.github/keystore/aura-debug.p12) for in-place APK updates:"
             keytool -list -v -keystore ~/.android/aura-signing.keystore -storepass android | grep -E "Alias name:|SHA256:" || true
-          else
+          elif [ "$SECRET_KS_OK" -ne 1 ]; then
             keytool -genkeypair -v \
               -keystore ~/.android/debug.keystore \
               -storepass android \
@@ -225,11 +234,26 @@ jobs:
             exit 1
           fi
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${FILES[@]}" --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
-          else
-            gh release create "$TAG" "${FILES[@]}" --target "${{ github.sha }}" --title "$TITLE" --notes "$NOTES" --latest
+          RELEASE_OK=0
+          for ATTEMPT in 1 2 3; do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              if gh release upload "$TAG" "${FILES[@]}" --clobber && \
+                 gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest; then
+                RELEASE_OK=1
+                break
+              fi
+            else
+              if gh release create "$TAG" "${FILES[@]}" --target "${{ github.sha }}" --title "$TITLE" --notes "$NOTES" --latest; then
+                RELEASE_OK=1
+                break
+              fi
+            fi
+            echo "Release upload attempt $ATTEMPT failed; retrying in $((ATTEMPT * 10))s..."
+            sleep $((ATTEMPT * 10))
+          done
+          if [ "$RELEASE_OK" -ne 1 ]; then
+            echo "Failed to upload APK/AAB to GitHub Releases after 3 attempts."
+            exit 1
           fi
 
           {

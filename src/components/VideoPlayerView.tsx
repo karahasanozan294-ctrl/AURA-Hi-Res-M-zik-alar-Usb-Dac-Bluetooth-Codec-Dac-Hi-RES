@@ -1010,7 +1010,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         ref={folderInputRef}
         type="file"
         multiple
-        webkitdirectory=""
+        {...({ webkitdirectory: '' } as Record<string, string>)}
         className="hidden"
         onChange={(e) => {
           if (e.target.files) handleImportFileList(e.target.files);

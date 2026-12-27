@@ -36,7 +36,6 @@ export interface NowPlayingCoverCardProps {
   isPlaying: boolean;
   currentTime?: number;
   duration?: number;
-  currentBpm?: number | null;
   onPlayPause: () => void;
   onNext: () => void;
   onPrevious: () => void;
@@ -61,6 +60,10 @@ export interface NowPlayingCoverCardProps {
   designSkin?: DesignSkinId;
   coverAuraSync?: boolean;
   cdSpinEnabled?: boolean;
+  trackBpm?: number | null;
+  isAnalyzingBpm?: boolean;
+  smartDjEnabled?: boolean;
+  activeTempoSyncRatio?: number | null;
 }
 
 export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
@@ -68,7 +71,6 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   isPlaying,
   currentTime,
   duration,
-  currentBpm = null,
   onPlayPause,
   onNext,
   onPrevious,
@@ -92,6 +94,10 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   designSkin = 'obsidian_studio',
   coverAuraSync = true,
   cdSpinEnabled = true,
+  trackBpm = null,
+  isAnalyzingBpm = false,
+  smartDjEnabled = false,
+  activeTempoSyncRatio = null,
 }) => {
   const { t } = useLanguage();
   const { currentTime: liveCurrentTime, duration: liveDuration } = useAudioProgress(true);
@@ -1323,17 +1329,33 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           {/* Tile 1: Editorial Left-Aligned Title + Compact Utility Actions */}
           <div className="w-full aura-deck-surface border rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2.5">
             <div className="min-w-0 flex-1 text-left">
-              <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight leading-tight truncate">
-                {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
-              </h1>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight leading-tight truncate">
+                  {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
+                </h1>
+                {(trackBpm || currentTrack?.bpm || isAnalyzingBpm) && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings && onOpenSettings('transitions')}
+                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono tabular-nums font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                      smartDjEnabled
+                        ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
+                        : 'bg-white/8 border-white/15 text-white/80 hover:text-white'
+                    }`}
+                    title="Akıllı DJ & BPM Ayarları"
+                  >
+                    <Activity className="w-2.5 h-2.5 shrink-0" />
+                    <span>
+                      {trackBpm || currentTrack?.bpm
+                        ? `${trackBpm || currentTrack?.bpm} BPM`
+                        : 'BPM...'}
+                    </span>
+                  </button>
+                )}
+              </div>
               <p className="text-xs font-medium text-white/70 truncate mt-0.5">
                 {currentTrack?.artist || t.emptyNoMatchesHint}
                 {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
-                {currentBpm !== null && (
-                  <span className="ml-2 inline-flex rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                    {currentBpm} BPM
-                  </span>
-                )}
               </p>
             </div>
             {renderActionRow(true)}
@@ -1356,17 +1378,33 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
         <div className="w-full flex flex-col gap-2.5 px-1 mt-1.5">
           <div className="w-full flex items-center justify-between gap-2">
             <div className="min-w-0 flex-1 text-left">
-              <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight truncate">
-                {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
-              </h1>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight truncate">
+                  {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
+                </h1>
+                {(trackBpm || currentTrack?.bpm || isAnalyzingBpm) && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings && onOpenSettings('transitions')}
+                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono tabular-nums font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                      smartDjEnabled
+                        ? 'border-amber-400/45 text-amber-300 bg-amber-400/10'
+                        : 'border-white/20 text-white/75'
+                    }`}
+                    title="Akıllı DJ & BPM Ayarları"
+                  >
+                    <Activity className="w-2.5 h-2.5 shrink-0" />
+                    <span>
+                      {trackBpm || currentTrack?.bpm
+                        ? `${trackBpm || currentTrack?.bpm} BPM`
+                        : 'BPM...'}
+                    </span>
+                  </button>
+                )}
+              </div>
               <p className="text-xs sm:text-sm font-medium text-white/65 truncate mt-0.5">
                 {currentTrack?.artist || t.emptyNoMatchesHint}
                 {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
-                {currentBpm !== null && (
-                  <span className="ml-2 inline-flex rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                    {currentBpm} BPM
-                  </span>
-                )}
               </p>
             </div>
             {renderActionRow(true)}
@@ -1402,7 +1440,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             </div>
           )}
 
-          {/* Track Title & Artist */}
+          {/* Track Title, Artist & Live BPM Tempo Badge */}
           <div className="w-full flex flex-col items-center text-center px-1">
             <h1
               className={`text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight truncate max-w-full ${
@@ -1411,15 +1449,37 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             >
               {currentTrack?.title || `${t.brandShort} ${t.brandSuffix}`}
             </h1>
-            <p className="text-xs sm:text-sm font-medium text-white/70 mt-0.5 truncate max-w-full">
-              {currentTrack?.artist || t.emptyNoMatchesHint}
-              {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
-              {currentBpm !== null && (
-                <span className="ml-2 inline-flex rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                  {currentBpm} BPM
-                </span>
+            <div className="flex items-center justify-center gap-2 mt-0.5 max-w-full flex-wrap">
+              <p className="text-xs sm:text-sm font-medium text-white/70 truncate max-w-[240px] sm:max-w-xs">
+                {currentTrack?.artist || t.emptyNoMatchesHint}
+                {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
+              </p>
+              {(trackBpm || currentTrack?.bpm || isAnalyzingBpm) && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSettings && onOpenSettings('transitions')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono tabular-nums font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    smartDjEnabled
+                      ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
+                      : 'bg-black/40 border-white/15 text-white/80 hover:border-white/30'
+                  }`}
+                  title="Akıllı DJ & BPM Ayarları"
+                >
+                  <Activity className="w-2.5 h-2.5 shrink-0" />
+                  <span>
+                    {trackBpm || currentTrack?.bpm
+                      ? `${trackBpm || currentTrack?.bpm} BPM`
+                      : 'BPM analiz...'}
+                  </span>
+                  {activeTempoSyncRatio && Math.abs(activeTempoSyncRatio - 1) > 0.002 && (
+                    <span className="text-emerald-300">
+                      {activeTempoSyncRatio > 1 ? '+' : ''}
+                      {((activeTempoSyncRatio - 1) * 100).toFixed(1)}%
+                    </span>
+                  )}
+                </button>
               )}
-            </p>
+            </div>
           </div>
 
           {renderSecondaryRow()}
