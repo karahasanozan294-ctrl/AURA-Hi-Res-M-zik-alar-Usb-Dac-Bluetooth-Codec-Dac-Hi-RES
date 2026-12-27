@@ -7,11 +7,14 @@ import {
   AcousticRoomPreset,
   BinauralAcousticConfig,
   CrossfeedMode,
+  MidSideConfig,
   ParametricEqBand,
   ParametricEqConfig,
   UpsamplingTargetRate,
 } from '../types/audio';
 import { CROSSFEED_PRESETS, UPSAMPLING_OPTIONS } from '../audio/dspProcessors';
+import type { RealAudioQualitySnapshot } from '../utils/audioQuality';
+import { formatSampleRateKhz } from '../utils/audioQuality';
 
 import {
   X,
@@ -181,6 +184,10 @@ interface SettingsModalProps {
   onRemoveParametricBand?: (index: number) => void;
   binauralConfig?: BinauralAcousticConfig;
   onBinauralConfigChange?: (updates: Partial<BinauralAcousticConfig>) => void;
+  midSideConfig?: MidSideConfig;
+  onMidSideConfigChange?: (updates: Partial<MidSideConfig>) => void;
+  realAudioQuality?: RealAudioQualitySnapshot;
+  currentTrack?: AudioTrack | null;
   deviceProfileState?: DeviceAudioProfileState;
   onSaveDeviceProfile?: () => void;
   onAutoSwitchDeviceProfile?: (enabled: boolean) => void;
@@ -253,6 +260,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onRemoveParametricBand,
   binauralConfig = audioEngine.binauralConfig,
   onBinauralConfigChange = (updates) => audioEngine.setBinauralConfig(updates),
+  midSideConfig = audioEngine.midSideConfig,
+  onMidSideConfigChange = (updates) => audioEngine.setMidSideConfig(updates),
+  realAudioQuality,
+  currentTrack,
   deviceProfileState,
   onSaveDeviceProfile,
   onAutoSwitchDeviceProfile,
@@ -331,6 +342,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [limiterGrDb, setLimiterGrDb] = useState(0);
   const [limiterPeakGrDb, setLimiterPeakGrDb] = useState(0);
+  const [liveTelemetry, setLiveTelemetry] = useState({ drDb: 0, lufs: -70, peakDbfs: -70, rmsDbfs: -70 });
+  const [profileQuickSaved, setProfileQuickSaved] = useState(false);
 
   useEffect(() => {
     if (!isOpen || (activeTab !== 'output' && activeTab !== 'subwoofer' && activeTab !== 'dynamicbass')) {
@@ -347,6 +360,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (Math.abs(lastPeak) < 0.05) lastPeak = 0;
       }
       setLimiterPeakGrDb(lastPeak);
+      if (activeTab === 'output') {
+        setLiveTelemetry(audioEngine.getLiveAudioTelemetry());
+      }
     };
     sample();
     const timer = window.setInterval(sample, 90);
@@ -2326,8 +2342,213 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ? `${t.activeLabel} (${outputFmtLabel})`
                 : `${t.readyLabel} (${outputFmtLabel})`;
 
+            const srcFmt = (realAudioQuality?.sourceFormat || currentTrack?.format || 'FLAC').toUpperCase();
+            const srcBitsNum = currentTrack?.bitDepth ? Number(currentTrack.bitDepth) : (realAudioQuality?.actualBitsNumeric || 24);
+            const srcBitsLabel = `${srcBitsNum}-Bit`;
+            const srcRateHz = realAudioQuality?.sourceSampleRateHz || currentTrack?.sampleRate || 48000;
+            const srcRateLabel = formatSampleRateKhz(srcRateHz);
+            const srcBitrateLabel =
+              realAudioQuality?.sourceBitrateLabel ||
+              (currentTrack?.bitrateKbps ? `${currentTrack.bitrateKbps} kbps` : '—');
+            const outRateHz = realAudioQuality?.actualSampleRateHz || (nativeDirect?.active && nativeDirect.sampleRate ? nativeDirect.sampleRate : idleRateHz);
+            const outRateLabel = formatSampleRateKhz(outRateHz);
+            const outBitsLabel = realAudioQuality?.actualBitDepthShort || idleBitsTag.replace(' bit', '-Bit');
+            const outDriverLabel = realAudioQuality?.driverLabel || driverDisplayName;
+            const outDeviceLabel =
+              realAudioQuality?.deviceName ||
+              hardwareInfo?.activeBluetooth?.deviceName ||
+              hardwareInfo?.activeUsbDac?.deviceName ||
+              nativeDirect?.activeDeviceName ||
+              deviceProfileState?.currentDeviceLabel ||
+              t.internalSpeaker;
+            const isLosslessRateMatch = Math.abs(srcRateHz - outRateHz) <= 100;
+            const isPureBypassActive =
+              Boolean(dsdStatus.effectsLockedByDoP) ||
+              Boolean(dacConfig.bitPerfectTransfer && dacConfig.hardwareBypassEnabled);
+            const activeDspNames: string[] = [];
+            if (isPipeline64On) activeDspNames.push('64-Bit DSP');
+            if (viperConfig.enabled) activeDspNames.push('ViPER4Android FX');
+            if (dolbyConfig.enabled) activeDspNames.push('Dolby Audio');
+            if (subConfig.enabled) activeDspNames.push('Subwoofer');
+            if (subConfig.dynamicBassEnabled) activeDspNames.push('Dinamik Bas');
+            if (midSideConfig.enabled) activeDspNames.push('Mid/Side');
+            if (activeCrossfeedMode !== 'off') activeDspNames.push('Crossfeed');
+            if (tpdfEnabled) activeDspNames.push('TPDF');
+            const activeProfileBadge =
+              deviceProfileState?.profiles?.[deviceProfileState.currentDeviceId]?.deviceLabel ||
+              deviceProfileState?.currentDeviceLabel ||
+              'Varsayılan';
+            const btCodecName =
+              bt?.connected && bt.codecName && bt.codecName !== 'Bağlı değil'
+                ? bt.codecName
+                : bluetoothConfig.codec.replace('_', ' ');
+            const btBitrateDisplay =
+              bt?.connected && bt.bitrateLabel && !/securityexception|privileged/i.test(bt.bitrateLabel)
+                ? bt.bitrateLabel
+                : `${bluetoothConfig.bitrateKbps} kbps`;
+            const btRateDisplay = bt?.connected && bt.sampleRateHz ? formatSampleRateKhz(bt.sampleRateHz) : formatSampleRateKhz(bluetoothConfig.sampleRate);
+            const categoryLabelMap: Record<string, string> = {
+              bluetooth: 'Bluetooth',
+              car: 'Araç Kiti',
+              usb: 'USB DAC',
+              wired: 'Kablolu Kulaklık',
+              speaker: 'Dahili Hoparlör',
+            };
+            const lufsPct = Math.max(0, Math.min(100, ((liveTelemetry.lufs + 48) / 48) * 100));
+            const drScore = Math.max(0, Math.round(liveTelemetry.drDb));
+            const drDisplay = liveTelemetry.drDb >= 0.5 ? `DR${drScore}` : 'DR--';
+
             return (
               <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+                {/* 0. KAPSAMLI SES BİLGİSİ & SİNYAL YOLU KARTI (Ana Ekran Alt Kapsül Referanslı) */}
+                <div
+                  className="rounded-2xl border border-white/15 p-4 sm:p-5 flex flex-col gap-4 shadow-xl"
+                  style={{
+                    backgroundColor: '#0c0c0f',
+                    backgroundImage: 'radial-gradient(rgba(255,255,255,0.085) 1px, transparent 1px)',
+                    backgroundSize: '12px 12px',
+                  }}
+                >
+                  {/* Header + Top-Right Lossless/Resampled Badge */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_8px] ${
+                          realAudioQuality?.isLiveNativePlayback || audioEngine.isPlaying
+                            ? 'bg-emerald-400 shadow-emerald-400/70'
+                            : 'bg-amber-400 shadow-amber-400/60'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <h3 className="text-xs sm:text-sm font-bold text-white uppercase tracking-wider truncate">
+                          Ses Bilgisi &amp; Sinyal Yolu
+                        </h3>
+                        <p className="text-[11px] font-mono text-white/55 truncate mt-0.5 tabular-nums">
+                          <span className="text-amber-400 font-bold">{srcFmt}</span>
+                          {' · '}
+                          <span className="text-cyan-300 font-bold">{srcBitsLabel}</span>
+                          {' · '}
+                          <span>{srcRateLabel}</span>
+                          {' · '}
+                          <span>{srcBitrateLabel}</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`shrink-0 px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold tracking-wide uppercase flex items-center gap-1.5 ${
+                        isLosslessRateMatch
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                          : 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isLosslessRateMatch ? 'bg-emerald-400' : 'bg-amber-400'
+                        }`}
+                      />
+                      <span>
+                        {isLosslessRateMatch ? 'KAYIPSIZ AKIŞ' : 'YENİDEN ÖRNEKLENDİ'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 3-Stage Vertical Flow: Kaynak -> DSP İşleme -> Çıkış */}
+                  <div className="relative pl-6 flex flex-col gap-3.5">
+                    <div
+                      className="absolute left-[9px] top-3 bottom-3 w-[2px] rounded-full"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, rgba(251,191,36,0.8) 0%, rgba(56,189,248,0.8) 50%, rgba(52,211,153,0.9) 100%)',
+                      }}
+                    />
+
+                    {/* Stage 1: KAYNAK */}
+                    <div className="relative rounded-xl bg-black/55 border border-white/10 px-3.5 py-2.5">
+                      <span className="absolute -left-[21px] top-3.5 w-3 h-3 rounded-full bg-amber-400 border-2 border-[#0c0c0f] shadow-[0_0_8px_rgba(251,191,36,0.7)]" />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-400">
+                          KAYNAK
+                        </span>
+                        <span className="text-[10px] font-mono text-white/45">
+                          2 ch Stereo
+                        </span>
+                      </div>
+                      <div className="mt-1 text-xs font-mono tabular-nums text-white/90 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span className="font-bold text-amber-400">{srcFmt}</span>
+                        <span className="text-white/30">·</span>
+                        <span className="font-bold text-sky-400">{srcBitsLabel}</span>
+                        <span className="text-white/30">·</span>
+                        <span className="font-bold text-white">{srcRateLabel}</span>
+                        <span className="text-white/30">·</span>
+                        <span className="text-white/75">{srcBitrateLabel}</span>
+                      </div>
+                    </div>
+
+                    {/* Stage 2: DSP İŞLEME */}
+                    <div className="relative rounded-xl bg-black/55 border border-white/10 px-3.5 py-2.5">
+                      <span
+                        className={`absolute -left-[21px] top-3.5 w-3 h-3 rounded-full border-2 border-[#0c0c0f] ${
+                          isPureBypassActive
+                            ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]'
+                            : 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.7)]'
+                        }`}
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-sky-400">
+                          DSP İŞLEME
+                        </span>
+                        <span className="text-[10px] font-mono text-white/50 truncate max-w-[170px]">
+                          Profil: {activeProfileBadge}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-xs font-mono text-white/90 leading-relaxed">
+                        {isPureBypassActive ? (
+                          <span className="font-bold text-emerald-300">
+                            Saf Akış (Baypas){dsdStatus.effectsLockedByDoP ? ' · DoP 0x05/0xFA' : ' · Bit-Perfect'}
+                          </span>
+                        ) : activeDspNames.length > 0 ? (
+                          <span>{activeDspNames.join(' · ')}</span>
+                        ) : (
+                          <span className="text-white/60">Düz Akış (Aktif Efekt Yok)</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Stage 3: ÇIKIŞ */}
+                    <div className="relative rounded-xl bg-black/55 border border-white/10 px-3.5 py-2.5">
+                      <span
+                        className={`absolute -left-[21px] top-3.5 w-3 h-3 rounded-full border-2 border-[#0c0c0f] ${
+                          isLosslessRateMatch
+                            ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
+                            : 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]'
+                        }`}
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-emerald-400">
+                          ÇIKIŞ
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono font-semibold ${
+                            isLosslessRateMatch ? 'text-emerald-300' : 'text-amber-300'
+                          }`}
+                        >
+                          {isLosslessRateMatch ? 'Hi-Res Kayıpsız' : `${srcRateLabel} → ${outRateLabel}`}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-xs font-mono tabular-nums text-white/90 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span className="font-bold text-white">{outDriverLabel}</span>
+                        <span className="text-white/30">·</span>
+                        <span className="text-emerald-300 font-semibold truncate max-w-[180px]">{outDeviceLabel}</span>
+                        <span className="text-white/30">·</span>
+                        <span className="font-bold text-white">{outRateLabel}</span>
+                        <span className="text-white/30">·</span>
+                        <span className="font-bold text-sky-400">{outBitsLabel}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* 1. OUTPUT DRIVER */}
                 <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-blue-500/30 flex flex-col gap-4">
                   <div className="flex items-center justify-between gap-2">
@@ -3009,6 +3230,244 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   {/* 4. Otomatik Anti-Clipping Limiter + Live GR dB Meter */}
                   {renderAntiClippingStrip(false)}
+
+                  {/* 5. Cihaz Bazlı Otomatik Profil */}
+                  {deviceProfileState && (
+                    <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-amber-500/30 flex flex-col gap-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                            <Bluetooth className="w-4 h-4 text-amber-400 shrink-0" />
+                            <span>Cihaz Bazlı Otomatik Profil</span>
+                          </h3>
+                          <p className="text-[11px] text-neutral-400 mt-0.5">
+                            Kulaklık, Bluetooth veya USB DAC bağlandığında son kullanılan DSP/EQ ayarlarını otomatik geri yükler
+                          </p>
+                        </div>
+                        <span className="text-[10px] font-mono font-bold text-amber-300 shrink-0">
+                          {categoryLabelMap[deviceProfileState.currentDeviceCategory] || 'Çıkış'}
+                        </span>
+                      </div>
+
+                      <div className="bg-neutral-950/90 border border-neutral-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-neutral-100 truncate">
+                            {deviceProfileState.currentDeviceLabel}
+                          </div>
+                          <div className="text-[10px] font-mono text-neutral-400 mt-0.5 tabular-nums">
+                            {Object.keys(deviceProfileState.profiles).length} kayıtlı cihaz · Otomatik kayıt aktif
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {onAutoSwitchDeviceProfile && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAutoSwitchDeviceProfile(!deviceProfileState.autoSwitchEnabled)
+                              }
+                              className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                                deviceProfileState.autoSwitchEnabled
+                                  ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950'
+                                  : 'bg-neutral-900 text-neutral-300 border border-neutral-800'
+                              }`}
+                            >
+                              {deviceProfileState.autoSwitchEnabled ? 'Oto-Yükle Açık' : 'Kapalı'}
+                            </button>
+                          )}
+                          {onSaveDeviceProfile && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSaveDeviceProfile();
+                                setProfileQuickSaved(true);
+                                window.setTimeout(() => setProfileQuickSaved(false), 1600);
+                              }}
+                              className="min-h-[44px] px-3 py-2 rounded-xl bg-neutral-900 border border-amber-500/35 text-amber-300 hover:bg-amber-500/15 text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              {profileQuickSaved ? 'Kaydedildi' : 'Şimdi Kaydet'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 6. Mid/Side (Orta/Yan) Sahne Kontrolü */}
+                  <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-amber-500/30 flex flex-col gap-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                          <Sliders className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span>Mid/Side (Orta/Yan) Sahne Kontrolü</span>
+                        </h3>
+                        <p className="text-[11px] text-neutral-400 mt-0.5">
+                          Vokalleri (Mid) ve stereo genişliğini (Side) bağımsız dB sürgüleriyle hassas ayarlayın
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={dsdStatus.effectsLockedByDoP}
+                          onClick={() =>
+                            onMidSideConfigChange({ midGainDb: 0, sideGainDb: 0 })
+                          }
+                          className="min-h-[44px] px-2.5 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-300 hover:border-amber-500/40 text-xs font-mono font-bold cursor-pointer"
+                          title="0 dB sıfırla"
+                        >
+                          0 dB
+                        </button>
+                        <button
+                          type="button"
+                          disabled={dsdStatus.effectsLockedByDoP}
+                          onClick={() =>
+                            onMidSideConfigChange({ enabled: !midSideConfig.enabled })
+                          }
+                          className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                            midSideConfig.enabled && !dsdStatus.effectsLockedByDoP
+                              ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950 shadow-md shadow-amber-500/20'
+                              : 'bg-neutral-900 text-neutral-300 border border-neutral-800 hover:border-amber-500/40'
+                          }`}
+                        >
+                          {midSideConfig.enabled ? 'Aktif' : 'Kapalı'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="bg-neutral-950/90 border border-neutral-800 rounded-xl p-3 flex flex-col gap-2">
+                        <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                          <span className="text-neutral-300 font-bold">Mid (Vokal / Orta)</span>
+                          <span className="text-amber-400 font-bold">
+                            {midSideConfig.midGainDb > 0 ? `+${midSideConfig.midGainDb.toFixed(1)}` : midSideConfig.midGainDb.toFixed(1)} dB
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-12}
+                          max={12}
+                          step={0.5}
+                          disabled={dsdStatus.effectsLockedByDoP}
+                          value={midSideConfig.midGainDb}
+                          onChange={(e) =>
+                            onMidSideConfigChange({
+                              enabled: true,
+                              midGainDb: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                        <div className="flex justify-between text-[10px] font-mono text-neutral-500">
+                          <span>-12 dB</span>
+                          <span>Merkez</span>
+                          <span>+12 dB</span>
+                        </div>
+                      </div>
+
+                      <div className="bg-neutral-950/90 border border-neutral-800 rounded-xl p-3 flex flex-col gap-2">
+                        <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                          <span className="text-neutral-300 font-bold">Side (Stereo Genişlik)</span>
+                          <span className="text-orange-400 font-bold">
+                            {midSideConfig.sideGainDb > 0 ? `+${midSideConfig.sideGainDb.toFixed(1)}` : midSideConfig.sideGainDb.toFixed(1)} dB
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-12}
+                          max={12}
+                          step={0.5}
+                          disabled={dsdStatus.effectsLockedByDoP}
+                          value={midSideConfig.sideGainDb}
+                          onChange={(e) =>
+                            onMidSideConfigChange({
+                              enabled: true,
+                              sideGainDb: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-orange-500 cursor-pointer"
+                        />
+                        <div className="flex justify-between text-[10px] font-mono text-neutral-500">
+                          <span>Mono</span>
+                          <span>Doğal</span>
+                          <span>Geniş +12 dB</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 7. Canlı Telemetri ve DR Ölçer */}
+                <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-amber-500/30 flex flex-col gap-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                        <Activity className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span>Canlı Telemetri ve DR Ölçer</span>
+                      </h3>
+                      <p className="text-[11px] text-neutral-400 mt-0.5">
+                        Çalan parçanın dinamik aralığı (DR), anlık LUFS seviyesi ve aktif Bluetooth kodek bilgisi
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono font-bold text-amber-400 tabular-nums shrink-0">
+                      {drDisplay}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="bg-neutral-950/90 border border-neutral-800 rounded-xl p-3 flex flex-col gap-1">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-neutral-500">
+                        Dinamik Aralık (DR)
+                      </span>
+                      <div className="flex items-baseline gap-2 font-mono tabular-nums">
+                        <span className="text-lg font-bold text-amber-400">{drDisplay}</span>
+                        <span className="text-[11px] text-neutral-400">
+                          {liveTelemetry.drDb >= 0.5 ? `${liveTelemetry.drDb.toFixed(1)} dB` : 'Beklemede'}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-neutral-500">
+                        {liveTelemetry.drDb >= 11
+                          ? 'Yüksek stüdyo dinamiği'
+                          : liveTelemetry.drDb >= 7
+                            ? 'Dengeli mastering'
+                            : liveTelemetry.drDb >= 0.5
+                              ? 'Yoğun / sıkıştırılmış miks'
+                              : 'Oynatma başladığında ölçülür'}
+                      </span>
+                    </div>
+
+                    <div className="bg-neutral-950/90 border border-neutral-800 rounded-xl p-3 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-neutral-500">
+                        <span>Anlık LUFS</span>
+                        <span className="text-emerald-400 font-bold tabular-nums">
+                          {liveTelemetry.lufs > -65 ? `${liveTelemetry.lufs.toFixed(1)} LUFS` : '-- LUFS'}
+                        </span>
+                      </div>
+                      <div className="h-2.5 w-full rounded-full bg-neutral-900 border border-neutral-800 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-500 transition-[width] duration-75"
+                          style={{ width: `${liveTelemetry.lufs > -65 ? lufsPct : 0}%` }}
+                        />
+                      </div>
+                      <div className="flex justify-between text-[10px] font-mono text-neutral-500 tabular-nums">
+                        <span>-48</span>
+                        <span>-14 Ref</span>
+                        <span>0 dB</span>
+                      </div>
+                    </div>
+
+                    <div className="bg-neutral-950/90 border border-neutral-800 rounded-xl p-3 flex flex-col gap-1">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-neutral-500 flex items-center gap-1.5">
+                        <Bluetooth className="w-3 h-3 text-sky-400" />
+                        <span>Bluetooth Kodek</span>
+                      </span>
+                      <div className="text-sm font-mono font-bold text-sky-300 truncate">
+                        {btCodecName}
+                      </div>
+                      <div className="text-[11px] font-mono text-neutral-400 tabular-nums truncate">
+                        {btBitrateDisplay} · {btRateDisplay}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Audio Output Routing Selector */}

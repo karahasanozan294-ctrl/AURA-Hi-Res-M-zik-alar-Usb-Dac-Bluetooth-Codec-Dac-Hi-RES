@@ -14,6 +14,7 @@ import {
   DynamicBassMode,
   EqualizerBand,
   HeadphoneProfile,
+  MidSideConfig,
   ParametricEqBand,
   ParametricEqConfig,
   PequeFilterType,
@@ -379,6 +380,7 @@ const STORAGE_KEYS = {
   DOLBY: 'aurasub_dolby_config',
   VIPER: 'aurasub_viper_config',
   BINAURAL: 'aurasub_binaural_config',
+  MID_SIDE: 'aurasub_mid_side_config',
   DAC: 'aurasub_dac_config',
   BLUETOOTH: 'aurasub_bluetooth_config',
   TRANSITION: 'aurasub_transition_config',
@@ -520,6 +522,22 @@ class AudioEngine {
   private binauralRoomSum: GainNode | null = null;
   private activeBinauralRoomPreset: AcousticRoomPreset | '' = '';
   private activeBinauralRoomSr = 0;
+
+  // Mid/Side (Orta/Yan) Stereo Matrix Nodes
+  private msSplitter: ChannelSplitterNode | null = null;
+  private msMidL: GainNode | null = null;
+  private msMidR: GainNode | null = null;
+  private msSideL: GainNode | null = null;
+  private msSideR: GainNode | null = null;
+  private msMidGain: GainNode | null = null;
+  private msSideGain: GainNode | null = null;
+  private msSideToL: GainNode | null = null;
+  private msSideToR: GainNode | null = null;
+  private msMerger: ChannelMergerNode | null = null;
+
+  // Live DR / LUFS rolling telemetry smoothing
+  private smoothLufs = -70;
+  private smoothDrDb = 0;
 
   private limiterNode: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
@@ -665,6 +683,16 @@ class AudioEngine {
       crossfeedEnabled: resolvedMode !== 'off',
     };
   })();
+
+  // Mid/Side (Orta/Yan) Stereo Matrix Configuration (Persisted)
+  public midSideConfig: MidSideConfig = loadStoredConfig<MidSideConfig>(
+    STORAGE_KEYS.MID_SIDE,
+    {
+      enabled: false,
+      midGainDb: 0,
+      sideGainDb: 0,
+    }
+  );
 
   // High-Resolution DAC Configuration (Persisted)
   public dacConfig: DacConfig = (() => {
@@ -2119,6 +2147,41 @@ class AudioEngine {
     this.binauralRoomConvolver.connect(this.binauralWetGain);
     this.binauralWetGain.connect(this.binauralRoomSum);
 
+    // 6g. Mid/Side (Orta/Yan) Studio Stereo Matrix Stage
+    this.msSplitter = this.ctx.createChannelSplitter(2);
+    this.msMidL = this.ctx.createGain();
+    this.msMidL.gain.value = 0.5;
+    this.msMidR = this.ctx.createGain();
+    this.msMidR.gain.value = 0.5;
+    this.msSideL = this.ctx.createGain();
+    this.msSideL.gain.value = 0.5;
+    this.msSideR = this.ctx.createGain();
+    this.msSideR.gain.value = -0.5;
+    this.msMidGain = this.ctx.createGain();
+    this.msSideGain = this.ctx.createGain();
+    this.msSideToL = this.ctx.createGain();
+    this.msSideToL.gain.value = 1.0;
+    this.msSideToR = this.ctx.createGain();
+    this.msSideToR.gain.value = -1.0;
+    this.msMerger = this.ctx.createChannelMerger(2);
+
+    this.binauralRoomSum.connect(this.msSplitter);
+    this.msSplitter.connect(this.msMidL, 0);
+    this.msSplitter.connect(this.msMidR, 1);
+    this.msMidL.connect(this.msMidGain);
+    this.msMidR.connect(this.msMidGain);
+    this.msSplitter.connect(this.msSideL, 0);
+    this.msSplitter.connect(this.msSideR, 1);
+    this.msSideL.connect(this.msSideGain);
+    this.msSideR.connect(this.msSideGain);
+
+    this.msMidGain.connect(this.msMerger, 0, 0);
+    this.msMidGain.connect(this.msMerger, 0, 1);
+    this.msSideGain.connect(this.msSideToL);
+    this.msSideToL.connect(this.msMerger, 0, 0);
+    this.msSideGain.connect(this.msSideToR);
+    this.msSideToR.connect(this.msMerger, 0, 1);
+
     // 7. Master Brickwall Limiter
     this.limiterNode = this.ctx.createDynamicsCompressor();
     this.limiterNode.threshold.value = this.limiterEnabled ? -0.4 : 0;
@@ -2131,11 +2194,12 @@ class AudioEngine {
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = this.isMuted ? 0 : Math.pow(this.volume, 2);
 
-    this.binauralRoomSum.connect(this.limiterNode);
+    this.msMerger.connect(this.limiterNode);
     this.limiterNode.connect(this.masterGain);
     this.applyDolbyDspToNodes(true);
     this.applyViperDspToNodes(true);
     this.applyBinauralDspToNodes(true);
+    this.applyMidSideDspToNodes(true);
 
     // 9. Stereo Splitter & Analysers
     this.splitterNode = this.ctx.createChannelSplitter(2);
@@ -2242,6 +2306,9 @@ class AudioEngine {
       ditherEnabled: dopLocked ? false : this.dacConfig.dither === 'tpdf',
       noiseShapingEnabled: dopLocked ? false : Boolean(this.dacConfig.noiseShapingEnabled),
       sincResamplerEnabled: !dopLocked && this.dacConfig.upsamplingTargetRate !== 'original',
+      midSideEnabled: dopLocked ? false : this.midSideConfig.enabled,
+      midGainDb: dopLocked ? 0 : this.midSideConfig.midGainDb,
+      sideGainDb: dopLocked ? 0 : this.midSideConfig.sideGainDb,
       eqGains: dopLocked ? this.eqBands.map(() => 0) : this.eqBands.map((b) => b.gain),
       dolbyEnabled: dopLocked ? false : this.dolbyConfig.enabled,
       dolbyProfile: this.dolbyConfig.profile,
@@ -3526,6 +3593,7 @@ class AudioEngine {
     this.applyDolbyDspToNodes(false);
     this.applyViperDspToNodes(false);
     this.applyBinauralDspToNodes(false);
+    this.applyMidSideDspToNodes(false);
     if (this.limiterNode && this.ctx) {
       const limOn = !this.getDsdStatus().effectsLockedByDoP && this.limiterEnabled;
       this.limiterNode.threshold.setTargetAtTime(limOn ? -0.4 : 0, this.ctx.currentTime, 0.02);
@@ -4210,6 +4278,99 @@ class AudioEngine {
     return Math.min(0, this.limiterNode.reduction || 0);
   }
 
+  public getLiveAudioTelemetry(): {
+    drDb: number;
+    lufs: number;
+    peakDbfs: number;
+    rmsDbfs: number;
+  } {
+    if (!this.isPlaying) {
+      this.smoothLufs = this.smoothLufs * 0.8 + -70 * 0.2;
+      this.smoothDrDb = this.smoothDrDb * 0.85;
+      return {
+        drDb: this.smoothDrDb < 0.2 ? 0 : Math.round(this.smoothDrDb * 10) / 10,
+        lufs: this.smoothLufs <= -65 ? -70 : Math.round(this.smoothLufs * 10) / 10,
+        peakDbfs: -70,
+        rmsDbfs: -70,
+      };
+    }
+
+    if (this.isNativeDirectPlaying) {
+      const m = this.getCachedNativeMeterTelemetry();
+      if (m) {
+        const lRms = Math.max(0, m.leftRms || 0) / 1.45;
+        const rRms = Math.max(0, m.rightRms || 0) / 1.45;
+        const meanSq = Math.max(1e-10, lRms * lRms + rRms * rRms);
+        const peak = Math.max(m.leftPeak || 0, m.rightPeak || 0);
+        const avgRms = Math.sqrt(meanSq * 0.5);
+        const rawLufs =
+          typeof m.lufs === 'number' && Number.isFinite(m.lufs) && m.lufs > -69
+            ? m.lufs
+            : Math.max(-70, -0.691 + 10 * Math.log10(meanSq));
+        const rawDr =
+          typeof m.drDb === 'number' && Number.isFinite(m.drDb) && m.drDb > 0
+            ? m.drDb
+            : avgRms > 1e-4 && peak > avgRms
+              ? Math.min(24, Math.max(0, 20 * Math.log10(peak / avgRms)))
+              : 0;
+        this.smoothLufs = this.smoothLufs <= -65 ? rawLufs : this.smoothLufs * 0.65 + rawLufs * 0.35;
+        this.smoothDrDb = this.smoothDrDb <= 0.1 ? rawDr : this.smoothDrDb * 0.78 + rawDr * 0.22;
+        return {
+          drDb: Math.round(this.smoothDrDb * 10) / 10,
+          lufs: Math.round(this.smoothLufs * 10) / 10,
+          peakDbfs: peak > 1e-4 ? Math.max(-70, Math.round(20 * Math.log10(peak) * 10) / 10) : -70,
+          rmsDbfs: avgRms > 1e-4 ? Math.max(-70, Math.round(20 * Math.log10(avgRms) * 10) / 10) : -70,
+        };
+      }
+    }
+
+    if (!this.leftAnalyser || !this.rightAnalyser) {
+      return { drDb: 0, lufs: -70, peakDbfs: -70, rmsDbfs: -70 };
+    }
+
+    if (!this.leftTimeScratch || this.leftTimeScratch.length !== this.leftAnalyser.fftSize) {
+      this.leftTimeScratch = new Float32Array(this.leftAnalyser.fftSize);
+    }
+    if (!this.rightTimeScratch || this.rightTimeScratch.length !== this.rightAnalyser.fftSize) {
+      this.rightTimeScratch = new Float32Array(this.rightAnalyser.fftSize);
+    }
+    this.leftAnalyser.getFloatTimeDomainData(this.leftTimeScratch);
+    this.rightAnalyser.getFloatTimeDomainData(this.rightTimeScratch);
+
+    let lSq = 0;
+    let rSq = 0;
+    let peak = 0;
+    const len = this.leftTimeScratch.length;
+    for (let i = 0; i < len; i++) {
+      const l = this.leftTimeScratch[i];
+      const r = this.rightTimeScratch[i];
+      lSq += l * l;
+      rSq += r * r;
+      const al = Math.abs(l);
+      const ar = Math.abs(r);
+      if (al > peak) peak = al;
+      if (ar > peak) peak = ar;
+    }
+
+    const meanSqSum = Math.max(1e-10, lSq / len + rSq / len);
+    const avgRms = Math.sqrt(meanSqSum * 0.5);
+    const rawLufs = Math.max(-70, -0.691 + 10 * Math.log10(meanSqSum));
+    const rawDr =
+      avgRms > 1e-4 && peak > avgRms
+        ? Math.min(24, Math.max(0, 20 * Math.log10(peak / avgRms)))
+        : 0;
+
+    this.smoothLufs = this.smoothLufs <= -65 ? rawLufs : this.smoothLufs * 0.65 + rawLufs * 0.35;
+    this.smoothDrDb = this.smoothDrDb <= 0.1 ? rawDr : this.smoothDrDb * 0.78 + rawDr * 0.22;
+
+    return {
+      drDb: Math.round(this.smoothDrDb * 10) / 10,
+      lufs: Math.round(this.smoothLufs * 10) / 10,
+      peakDbfs: peak > 1e-4 ? Math.max(-70, Math.round(20 * Math.log10(peak) * 10) / 10) : -70,
+      rmsDbfs: avgRms > 1e-4 ? Math.max(-70, Math.round(20 * Math.log10(avgRms) * 10) / 10) : -70,
+    };
+  }
+
   public getHardwareSampleRate(): number {
     if (this.isNativeDirectPlaying && this.nativeDirectState?.sampleRate) {
       return this.nativeDirectState.sampleRate;
@@ -4664,6 +4825,33 @@ class AudioEngine {
     this.notify();
   }
 
+  private applyMidSideDspToNodes(immediate = false) {
+    if (!this.ctx || !this.msMidGain || !this.msSideGain) return;
+    const t = this.ctx.currentTime;
+    const tau = immediate ? 0.001 : 0.025;
+    const dopLocked = this.getDsdStatus().effectsLockedByDoP;
+    const active = !dopLocked && this.midSideConfig.enabled;
+    const midLin = active ? Math.pow(10, Math.max(-12, Math.min(12, this.midSideConfig.midGainDb)) / 20) : 1.0;
+    const sideLin = active ? Math.pow(10, Math.max(-12, Math.min(12, this.midSideConfig.sideGainDb)) / 20) : 1.0;
+    this.msMidGain.gain.setTargetAtTime(midLin, t, tau);
+    this.msSideGain.gain.setTargetAtTime(sideLin, t, tau);
+  }
+
+  public setMidSideConfig(updates: Partial<MidSideConfig>) {
+    const next: MidSideConfig = {
+      ...this.midSideConfig,
+      ...updates,
+    };
+    next.midGainDb = Math.max(-12, Math.min(12, Number(next.midGainDb) || 0));
+    next.sideGainDb = Math.max(-12, Math.min(12, Number(next.sideGainDb) || 0));
+    this.midSideConfig = next;
+    saveStoredConfig(STORAGE_KEYS.MID_SIDE, this.midSideConfig);
+    this.applyMidSideDspToNodes(false);
+    this.configVersion++;
+    this.syncNativeDspConfig();
+    this.notify();
+  }
+
   public getDeviceAudioProfileSettings(): DeviceAudioProfileSettings {
     return {
       eqBands: this.eqBands.map((band) => ({ ...band })),
@@ -4676,6 +4864,7 @@ class AudioEngine {
       dolbyConfig: { ...this.dolbyConfig },
       viperConfig: { ...this.viperConfig },
       binauralConfig: { ...this.binauralConfig },
+      midSideConfig: { ...this.midSideConfig },
       limiterEnabled: this.limiterEnabled,
     };
   }
@@ -4782,6 +4971,17 @@ class AudioEngine {
       this.binauralConfig = { ...this.binauralConfig, ...settings.binauralConfig };
       saveStoredConfig(STORAGE_KEYS.BINAURAL, this.binauralConfig);
       this.applyBinauralDspToNodes(false);
+    }
+
+    // 8. Mid/Side (Orta/Yan) Sahne Kontrolü
+    if (settings.midSideConfig) {
+      this.midSideConfig = {
+        enabled: Boolean(settings.midSideConfig.enabled),
+        midGainDb: Math.max(-12, Math.min(12, Number(settings.midSideConfig.midGainDb) || 0)),
+        sideGainDb: Math.max(-12, Math.min(12, Number(settings.midSideConfig.sideGainDb) || 0)),
+      };
+      saveStoredConfig(STORAGE_KEYS.MID_SIDE, this.midSideConfig);
+      this.applyMidSideDspToNodes(false);
     }
 
     // Rebuild audio graph once if PEQ filter topology changed while AudioContext is initialized

@@ -265,6 +265,8 @@ export class DeviceAudioProfileManager {
   private currentDeviceCategory: AudioOutputCategory = 'speaker';
   private isDetecting = false;
   private detectSequence = 0;
+  private autoSaveTimer: number | null = null;
+  private suppressAutoSaveUntil = 0;
 
   constructor(
     private readonly onApplyProfile: (
@@ -320,6 +322,10 @@ export class DeviceAudioProfileManager {
       window.removeEventListener('aurasub-hw-changed', this.handleDeviceChange);
     }
     this.detectSequence++;
+    if (this.autoSaveTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+    }
     if (typeof navigator !== 'undefined') {
       navigator.mediaDevices?.removeEventListener?.('devicechange', this.handleDeviceChange);
     }
@@ -409,11 +415,30 @@ export class DeviceAudioProfileManager {
     this.notify();
   }
 
+  public scheduleAutoSaveForCurrentDevice(settings: DeviceAudioProfileSettings, delayMs = 900) {
+    if (!this.started || !this.autoSwitchEnabled || !this.currentDeviceId) return;
+    if (Date.now() < this.suppressAutoSaveUntil) return;
+    if (this.autoSaveTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.autoSaveTimer);
+    }
+    if (typeof window === 'undefined') return;
+    this.autoSaveTimer = window.setTimeout(() => {
+      this.autoSaveTimer = null;
+      if (!this.currentDeviceId || Date.now() < this.suppressAutoSaveUntil) return;
+      try {
+        this.saveProfileForCurrentDevice(settings);
+      } catch (err) {
+        console.warn('Auto-save device profile skipped:', err);
+      }
+    }, delayMs);
+  }
+
   private applyCurrentDeviceProfile(reason: 'auto' | 'manual') {
     const targetId = this.currentDeviceId || 'default_speaker';
     const profile = this.profiles[targetId];
     if (!profile) return;
     try {
+      this.suppressAutoSaveUntil = Date.now() + 1800;
       this.onApplyProfile(profile.settings, profile.deviceLabel, reason);
     } catch (error) {
       console.error(`Could not apply audio profile for "${profile.deviceLabel}":`, error);

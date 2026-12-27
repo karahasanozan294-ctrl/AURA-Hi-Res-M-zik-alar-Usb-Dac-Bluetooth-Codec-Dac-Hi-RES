@@ -304,6 +304,12 @@ export interface BinauralAcousticConfig {
   roomPreset: AcousticRoomPreset;
 }
 
+export interface MidSideConfig {
+  enabled: boolean;
+  midGainDb: number; // -12 to +12 dB (Vokal / Orta)
+  sideGainDb: number; // -12 to +12 dB (Stereo Genişlik / Yan)
+}
+
 export interface DeviceAudioProfileSettings {
   eqBands: EqualizerBand[];
   parametricEqConfig: ParametricEqConfig;
@@ -312,7 +318,7 @@ export interface DeviceAudioProfileSettings {
   dolbyConfig: DolbyAudioConfig;
   viperConfig: ViperConfig;
   binauralConfig: BinauralAcousticConfig;
+  midSideConfig?: MidSideConfig;
   limiterEnabled: boolean;
 }
-
 

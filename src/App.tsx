@@ -35,6 +35,7 @@ import {
   DacConfig,
   DesignSkinId,
   DolbyAudioConfig,
+  MidSideConfig,
   PlaybackTransitionConfig,
   SleepTimerConfig,
   SubwooferConfig,
@@ -115,6 +116,7 @@ export default function App() {
   const [dolbyConfig, setDolbyConfig] = useState<DolbyAudioConfig>(audioEngine.dolbyConfig);
   const [viperConfig, setViperConfig] = useState<ViperConfig>(audioEngine.viperConfig);
   const [binauralConfig, setBinauralConfig] = useState<BinauralAcousticConfig>(audioEngine.binauralConfig);
+  const [midSideConfig, setMidSideConfig] = useState<MidSideConfig>(audioEngine.midSideConfig);
   const [dacConfig, setDacConfig] = useState<DacConfig>(audioEngine.dacConfig);
   const [bluetoothConfig, setBluetoothConfig] = useState<BluetoothCodecConfig>(audioEngine.bluetoothConfig);
   const [transitionConfig, setTransitionConfig] = useState<PlaybackTransitionConfig>(audioEngine.transitionConfig);
@@ -393,11 +395,15 @@ export default function App() {
         setDolbyConfig({ ...audioEngine.dolbyConfig });
         setViperConfig({ ...audioEngine.viperConfig });
         setBinauralConfig({ ...audioEngine.binauralConfig });
+        setMidSideConfig({ ...audioEngine.midSideConfig });
         setDacConfig({ ...audioEngine.dacConfig });
         setBluetoothConfig({ ...audioEngine.bluetoothConfig });
         setTransitionConfig({ ...audioEngine.transitionConfig });
         setEqBands([...audioEngine.eqBands]);
         setParametricEqConfig({ ...audioEngine.parametricEqConfig });
+        deviceProfileManagerRef.current?.scheduleAutoSaveForCurrentDevice(
+          audioEngine.getDeviceAudioProfileSettings()
+        );
       }
 
       const nextSmartDj = audioEngine.getSmartDjStatus();
@@ -1512,6 +1518,10 @@ export default function App() {
         onRemoveParametricBand={(idx) => audioEngine.removeParametricBand(idx)}
         binauralConfig={binauralConfig}
         onBinauralConfigChange={(updates) => audioEngine.setBinauralConfig(updates)}
+        midSideConfig={midSideConfig}
+        onMidSideConfigChange={(updates) => audioEngine.setMidSideConfig(updates)}
+        realAudioQuality={realAudioQuality}
+        currentTrack={currentTrack}
         deviceProfileState={deviceProfileState}
         onSaveDeviceProfile={() =>
           deviceProfileManagerRef.current?.saveProfileForCurrentDevice(

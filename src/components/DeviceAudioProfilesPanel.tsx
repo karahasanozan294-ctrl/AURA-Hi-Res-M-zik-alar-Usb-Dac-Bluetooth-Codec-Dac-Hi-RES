@@ -78,6 +78,7 @@ function summarizeDspModules(settings: DeviceAudioProfileSettings): string[] {
   const roomLabel = ROOM_LABELS[settings.binauralConfig?.roomPreset || 'off'];
   if (roomLabel) active.push(roomLabel);
   if (settings.binauralConfig?.crossfeedEnabled) active.push('Crossfeed');
+  if (settings.midSideConfig?.enabled) active.push('Mid/Side');
   return active;
 }
 

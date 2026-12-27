@@ -112,6 +112,8 @@ export interface NativeMeterTelemetry {
   rightPeak: number;
   subEnergy: number;
   limiterGrDb?: number;
+  drDb?: number;
+  lufs?: number;
   spectrum: number[];
 }
 
@@ -138,6 +140,9 @@ export interface NativeDspConfig {
   ditherEnabled?: boolean;
   noiseShapingEnabled?: boolean;
   sincResamplerEnabled?: boolean;
+  midSideEnabled?: boolean;
+  midGainDb?: number;
+  sideGainDb?: number;
   eqGains: number[];
   dolbyEnabled?: boolean;
   dolbyProfile?: string;

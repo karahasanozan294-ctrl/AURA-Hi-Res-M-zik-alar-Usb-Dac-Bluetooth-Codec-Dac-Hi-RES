@@ -1045,6 +1045,8 @@ public class MainActivity extends BridgeActivity {
     private volatile float meterSubEnergy = 0f;
     private volatile float lastSubBranchRms = 0f;
     private volatile float meterLimiterGrDb = 0f;
+    private volatile float meterDrDb = 0f;
+    private volatile float meterLufs = -70f;
     private final float[] meterSpectrum = new float[32];
 
     // Native Real-Time DSP Engine State (64-Bit / 32-Bit Pipeline, Subwoofer, Dynamic Bass, 10-Band EQ, PreAmp, Limiter)
@@ -1095,6 +1097,9 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean dspDitherEnabled = true;
     private volatile boolean dspNoiseShapingEnabled = false;
     private volatile boolean dspSincResamplerEnabled = false;
+    private volatile boolean dspMidSideEnabled = false;
+    private volatile double dspMidGainDb = 0.0;
+    private volatile double dspSideGainDb = 0.0;
     private final double[] dspEqGains = new double[10];
     private volatile boolean dspDirty = true;
 
@@ -1605,6 +1610,10 @@ public class MainActivity extends BridgeActivity {
         final double cfCross = "studio".equals(cfMode) ? 0.42 : ("bs2b".equals(cfMode) ? 0.31 : ("light".equals(cfMode) ? 0.18 : 0.0));
         final int cfDelaySamples = cfOn ? Math.max(1, Math.min(CROSSFEED_RING_SIZE - 4, (int) Math.round(0.0003 * sr))) : 0;
 
+        final boolean msOn = channels > 1 && dspMidSideEnabled;
+        final double msMidLin = msOn ? Math.pow(10.0, Math.max(-12.0, Math.min(12.0, dspMidGainDb)) / 20.0) : 1.0;
+        final double msSideLin = msOn ? Math.pow(10.0, Math.max(-12.0, Math.min(12.0, dspSideGainDb)) / 20.0) : 1.0;
+
         double subSqSum = 0.0;
         double leftSq = 0.0;
         double rightSq = 0.0;
@@ -1780,6 +1789,13 @@ public class MainActivity extends BridgeActivity {
                 outR = outR * cfDirect + dL * cfCross;
             }
 
+            if (msOn) {
+                double mid = 0.5 * (outL + outR) * msMidLin;
+                double side = 0.5 * (outL - outR) * msSideLin;
+                outL = mid + side;
+                outR = mid - side;
+            }
+
             if (limiterOn) {
                 double aL = Math.abs(outL);
                 if (aL > 0.85) {
@@ -1835,6 +1851,15 @@ public class MainActivity extends BridgeActivity {
             meterRightRms = Math.min(1.0f, rRms * 1.45f);
             meterLeftPeak = Math.min(1.2f, lPeak);
             meterRightPeak = Math.min(1.2f, rPeak);
+            double meanSqSum = Math.max(1e-10, (double) lRms * lRms + (double) rRms * rRms);
+            float rawLufs = (float) Math.max(-70.0, -0.691 + 10.0 * Math.log10(meanSqSum));
+            double avgRms = Math.sqrt(meanSqSum * 0.5);
+            double peakVal = Math.max(lPeak, rPeak);
+            float rawDr = (avgRms > 1e-4 && peakVal > avgRms)
+                    ? (float) Math.min(24.0, Math.max(0.0, 20.0 * Math.log10(peakVal / avgRms)))
+                    : 0f;
+            meterLufs = meterLufs <= -65f ? rawLufs : meterLufs * 0.65f + rawLufs * 0.35f;
+            meterDrDb = meterDrDb <= 0.1f ? rawDr : meterDrDb * 0.78f + rawDr * 0.22f;
             float rawSub = dspSubEnabled ? Math.min(1.0f, lastSubBranchRms * 1.25f) : Math.min(1.0f, (lRms + rRms) * 0.65f);
             meterSubEnergy = meterSubEnergy * 0.45f + rawSub * 0.55f;
 
@@ -3191,6 +3216,8 @@ public class MainActivity extends BridgeActivity {
         meterRightPeak = 0f;
         meterSubEnergy = 0f;
         meterLimiterGrDb = 0f;
+        meterDrDb = 0f;
+        meterLufs = -70f;
         for (int i = 0; i < meterSpectrum.length; i++) {
             meterSpectrum[i] = 0f;
         }
@@ -5869,6 +5896,9 @@ public class MainActivity extends BridgeActivity {
                 dspDitherEnabled = cfg.optBoolean("ditherEnabled", dspDitherEnabled);
                 dspNoiseShapingEnabled = cfg.optBoolean("noiseShapingEnabled", dspNoiseShapingEnabled);
                 dspSincResamplerEnabled = cfg.optBoolean("sincResamplerEnabled", dspSincResamplerEnabled);
+                dspMidSideEnabled = cfg.optBoolean("midSideEnabled", dspMidSideEnabled);
+                dspMidGainDb = Math.max(-12.0, Math.min(12.0, cfg.optDouble("midGainDb", dspMidGainDb)));
+                dspSideGainDb = Math.max(-12.0, Math.min(12.0, cfg.optDouble("sideGainDb", dspSideGainDb)));
 
                 dspDirty = true;
                 syncFallbackAudioEffects();
@@ -6030,6 +6060,8 @@ public class MainActivity extends BridgeActivity {
                 obj.put("rightPeak", meterRightPeak);
                 obj.put("subEnergy", meterSubEnergy);
                 obj.put("limiterGrDb", meterLimiterGrDb);
+                obj.put("drDb", meterDrDb);
+                obj.put("lufs", meterLufs);
                 JSONArray arr = new JSONArray();
                 for (float v : meterSpectrum) {
                     arr.put(v);
