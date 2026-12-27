@@ -30,6 +30,7 @@ import {
   ViperProfile,
 } from '../types/audio';
 import { resolveCrossfeedParams } from './dspProcessors';
+import { AutoEqDatabaseEntry, findAutoEqEntryById } from './autoEqDatabase';
 import {
   generateAcousticBassTrack,
   generateCyberpunkSynthTrack,
@@ -711,6 +712,8 @@ class AudioEngine {
       sampleRateMode: 'follow',
       pipeline64Bit: 'disabled',
       dsdPlaybackMode: 'auto',
+      audioDuckingEnabled: true,
+      audioDuckingLevelPct: 20,
       selectedUsbDac: {
         id: 'usb-dac-reference',
         name: 'USB Audio Class 2.0 DAC (Direct Asynchronous)',
@@ -728,6 +731,11 @@ class AudioEngine {
       ...loaded,
       noiseShapingEnabled: Boolean(loaded.noiseShapingEnabled),
       upsamplingTargetRate: loaded.upsamplingTargetRate ?? 'original',
+      audioDuckingEnabled: loaded.audioDuckingEnabled !== false,
+      audioDuckingLevelPct:
+        typeof loaded.audioDuckingLevelPct === 'number'
+          ? Math.max(10, Math.min(50, Math.round(loaded.audioDuckingLevelPct)))
+          : 20,
     };
   })();
   public dsdStreamInfo: {
@@ -2300,6 +2308,11 @@ class AudioEngine {
       targetSampleRate: this.dacConfig.targetSampleRate,
       pipeline64Bit: this.dacConfig.pipeline64Bit || 'disabled',
       dsdMode: this.dacConfig.dsdPlaybackMode || 'auto',
+      audioDuckingEnabled: this.dacConfig.audioDuckingEnabled !== false,
+      audioDuckingLevelPct:
+        typeof this.dacConfig.audioDuckingLevelPct === 'number'
+          ? Math.max(10, Math.min(50, Math.round(this.dacConfig.audioDuckingLevelPct)))
+          : 20,
       crossfeedMode: dopLocked
         ? 'off'
         : this.binauralConfig.crossfeedMode || (this.binauralConfig.crossfeedEnabled ? 'bs2b' : 'off'),
@@ -4630,7 +4643,11 @@ class AudioEngine {
   }
 
   public applyHeadphoneProfile(profileId: string) {
-    const profile = HEADPHONE_PROFILES.find((p) => p.id === profileId) || HEADPHONE_PROFILES[0];
+    const dbProfile = findAutoEqEntryById(profileId);
+    const profile =
+      dbProfile ||
+      HEADPHONE_PROFILES.find((p) => p.id === profileId) ||
+      HEADPHONE_PROFILES[0];
     const newConfig: ParametricEqConfig = {
       ...this.parametricEqConfig,
       enabled: profileId !== 'flat',
@@ -4644,6 +4661,22 @@ class AudioEngine {
     };
     this.setParametricEqConfig(newConfig);
     this.setPreAmp(profile.preAmp);
+  }
+
+  public applyAutoEqDatabaseProfile(entry: AutoEqDatabaseEntry) {
+    const newConfig: ParametricEqConfig = {
+      ...this.parametricEqConfig,
+      enabled: true,
+      selectedProfileId: entry.id,
+      preAmpDb: entry.preAmp,
+      bands: entry.bands.map((b, idx) => ({
+        id: `autoeq-${entry.id}-${idx}-${Date.now()}`,
+        ...b,
+        enabled: true,
+      })),
+    };
+    this.setParametricEqConfig(newConfig);
+    this.setPreAmp(entry.preAmp);
   }
 
   public importAutoEqTxt(text: string): boolean {

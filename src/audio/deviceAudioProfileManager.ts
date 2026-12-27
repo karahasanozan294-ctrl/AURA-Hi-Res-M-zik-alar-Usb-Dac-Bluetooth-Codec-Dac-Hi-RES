@@ -273,7 +273,8 @@ export class DeviceAudioProfileManager {
       settings: DeviceAudioProfileSettings,
       deviceLabel: string,
       reason: 'auto' | 'manual'
-    ) => void
+    ) => void,
+    private readonly onFallbackToDefault?: (deviceLabel: string) => void
   ) {}
 
   private readonly handleDeviceChange = () => {
@@ -436,7 +437,13 @@ export class DeviceAudioProfileManager {
   private applyCurrentDeviceProfile(reason: 'auto' | 'manual') {
     const targetId = this.currentDeviceId || 'default_speaker';
     const profile = this.profiles[targetId];
-    if (!profile) return;
+    if (!profile) {
+      if (reason === 'auto' && this.onFallbackToDefault) {
+        this.suppressAutoSaveUntil = Date.now() + 1800;
+        this.onFallbackToDefault(this.currentDeviceLabel);
+      }
+      return;
+    }
     try {
       this.suppressAutoSaveUntil = Date.now() + 1800;
       this.onApplyProfile(profile.settings, profile.deviceLabel, reason);

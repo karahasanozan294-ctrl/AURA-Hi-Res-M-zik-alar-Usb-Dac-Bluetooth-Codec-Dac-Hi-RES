@@ -171,6 +171,8 @@ export interface DacConfig {
   sampleRateMode?: SampleRateMode;
   pipeline64Bit?: Pipeline64Mode;
   dsdPlaybackMode?: DsdPlaybackMode;
+  audioDuckingEnabled?: boolean;
+  audioDuckingLevelPct?: number; // 10 to 50 (default 20%)
 }
 
 export interface BluetoothCodecConfig {

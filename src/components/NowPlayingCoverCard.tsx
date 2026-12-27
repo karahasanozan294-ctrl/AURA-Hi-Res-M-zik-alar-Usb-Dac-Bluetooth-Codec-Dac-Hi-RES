@@ -64,6 +64,9 @@ export interface NowPlayingCoverCardProps {
   isAnalyzingBpm?: boolean;
   smartDjEnabled?: boolean;
   activeTempoSyncRatio?: number | null;
+  activeAutoEqLabel?: string;
+  activeAutoEqEnabled?: boolean;
+  onOpenAutoEqSheet?: () => void;
 }
 
 export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
@@ -98,6 +101,9 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   isAnalyzingBpm = false,
   smartDjEnabled = false,
   activeTempoSyncRatio = null,
+  activeAutoEqLabel,
+  activeAutoEqEnabled = false,
+  onOpenAutoEqSheet,
 }) => {
   const { t } = useLanguage();
   const { currentTime: liveCurrentTime, duration: liveDuration } = useAudioProgress(true);
@@ -107,41 +113,66 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   const [activeLineIndex, setActiveLineIndex] = useState<number>(-1);
   const [isDisliked, setIsDisliked] = useState(false);
   const [showRgbDetails, setShowRgbDetails] = useState(false);
+  const [showVinylLyrics, setShowVinylLyrics] = useState(false);
   const [coverLoadError, setCoverLoadError] = useState(false);
 
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const vinylActiveLineRef = useRef<HTMLDivElement | null>(null);
+  const vinylScrollRef = useRef<HTMLDivElement | null>(null);
   const scrubberRef = useRef<HTMLDivElement | null>(null);
   const cdDiscRef = useRef<HTMLDivElement | null>(null);
   const cdAngleRef = useRef<number>(0);
 
   const [rgbInfo, setRgbInfo] = useState<RgbColorInfo>({
-    r: 194,
-    g: 102,
-    b: 42,
-    hex: '#C2662A',
-    rgbString: 'rgb(194, 102, 42)',
+    r: 245,
+    g: 158,
+    b: 11,
+    hex: '#F59E0B',
+    rgbString: 'rgb(245, 158, 11)',
     bpc: 8,
     bpp: 24,
     totalColors: '16.777.216 (24-Bit)',
     colorGamut: 'Display-P3 Wide Gamut',
-    luminance: 0.48,
-    ambientGlow: '0 20px 60px rgba(194, 102, 42, 0.35), 0 0 85px rgba(194, 102, 42, 0.18)',
+    luminance: 0.65,
+    ambientGlow: '0 0 48px rgba(245, 158, 11, 0.36), 0 0 96px rgba(245, 158, 11, 0.18)',
   });
+  const [prevGlowHex, setPrevGlowHex] = useState<string>('#F59E0B');
+  const [glowCrossfading, setGlowCrossfading] = useState(false);
+  const [glowFadeActive, setGlowFadeActive] = useState(false);
 
   useEffect(() => {
     setCoverLoadError(false);
     setIsDisliked(false);
+    setShowVinylLyrics(false);
     let isCancelled = false;
-    extract24BitRgbFromImage(currentTrack?.coverUrl, currentTrack?.coverColor || '#c2662a').then(
+    let rafId = 0;
+    let timerId = 0;
+    extract24BitRgbFromImage(currentTrack?.coverUrl, currentTrack?.coverColor || '#f59e0b').then(
       (info) => {
         if (!isCancelled) {
-          setRgbInfo(info);
+          setRgbInfo((current) => {
+            if (current.hex !== info.hex) {
+              setPrevGlowHex(current.hex);
+              setGlowCrossfading(true);
+              setGlowFadeActive(false);
+              rafId = window.requestAnimationFrame(() => {
+                setGlowFadeActive(true);
+              });
+              timerId = window.setTimeout(() => {
+                setGlowCrossfading(false);
+                setGlowFadeActive(false);
+              }, 640);
+            }
+            return info;
+          });
         }
       }
     );
     return () => {
       isCancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
     };
   }, [currentTrack?.id, currentTrack?.coverUrl, currentTrack?.coverColor]);
 
@@ -214,8 +245,26 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
           block: 'center',
         });
       }
+      if (showVinylLyrics && viewMode === 'cover' && vinylActiveLineRef.current && vinylScrollRef.current) {
+        vinylActiveLineRef.current.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
+      }
     }
-  }, [effectiveCurrentTime, hasSyncedLyrics, syncedLines, activeLineIndex, viewMode]);
+  }, [effectiveCurrentTime, hasSyncedLyrics, syncedLines, activeLineIndex, viewMode, showVinylLyrics]);
+
+  useEffect(() => {
+    if (showVinylLyrics && viewMode === 'cover' && vinylActiveLineRef.current && vinylScrollRef.current) {
+      const timer = window.setTimeout(() => {
+        vinylActiveLineRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
+      }, 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [showVinylLyrics, viewMode]);
 
   const waveformBars = useMemo(() => {
     const barCount = 52;
@@ -973,16 +1022,36 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
 
   return (
     <div className="relative w-full max-w-md lg:max-w-lg h-full mx-auto flex flex-col items-center justify-evenly px-3 sm:px-5 py-1 sm:py-3 text-white select-none">
-      {/* Ambient Dynamic Color Aura Backdrop */}
+      {/* Dynamic Album Cover Ambient Glow Radial Halo (above dotted bg, behind vinyl) */}
       {coverAuraSync && designSkin !== 'pure_oled' && (
         <div
-          className={`absolute inset-x-0 top-0 -z-10 pointer-events-none transition-opacity duration-700 ${
-            isLiquidGlass ? 'h-[420px] opacity-60' : 'h-[360px] opacity-45'
-          }`}
+          aria-hidden="true"
+          className="absolute inset-x-0 -top-6 -z-10 h-[440px] pointer-events-none flex items-center justify-center transition-opacity duration-[600ms] ease-out"
           style={{
-            background: `radial-gradient(circle at 50% 35%, ${rgbInfo.hex}55 0%, ${rgbInfo.hex}22 36%, transparent 72%)`,
+            opacity: isPlaying ? (isLiquidGlass ? 0.85 : 0.72) : 0.32,
           }}
-        />
+        >
+          {/* Previous track halo fading out cleanly over 600ms */}
+          {glowCrossfading && (
+            <div
+              className="absolute w-[min(120vw,520px)] h-[min(120vw,520px)] rounded-full transition-opacity duration-[600ms] ease-in-out"
+              style={{
+                opacity: glowFadeActive ? 0 : 1,
+                background: `radial-gradient(circle at 50% 50%, ${prevGlowHex}75 0%, ${prevGlowHex}36 32%, ${prevGlowHex}12 56%, transparent 74%)`,
+                filter: 'blur(18px)',
+              }}
+            />
+          )}
+          {/* Active dominant vibrant color halo fading smoothly to 0% */}
+          <div
+            className="w-[min(120vw,520px)] h-[min(120vw,520px)] rounded-full transition-opacity duration-[600ms] ease-in-out"
+            style={{
+              opacity: glowCrossfading ? (glowFadeActive ? 1 : 0) : 1,
+              background: `radial-gradient(circle at 50% 50%, ${rgbInfo.hex}75 0%, ${rgbInfo.hex}36 32%, ${rgbInfo.hex}12 56%, transparent 74%)`,
+              filter: 'blur(18px)',
+            }}
+          />
+        </div>
       )}
 
       {/* ================================================================= */}
@@ -1027,7 +1096,17 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
 
               <div
                 data-album-overlay="true"
-                className="relative w-full aspect-square rounded-full flex items-center justify-center transition-shadow duration-500"
+                role="button"
+                tabIndex={0}
+                onClick={() => setShowVinylLyrics((v) => !v)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setShowVinylLyrics((v) => !v);
+                  }
+                }}
+                title={showVinylLyrics ? 'Plağa dön' : 'Senkronize şarkı sözleri'}
+                className="relative w-full aspect-square rounded-full flex items-center justify-center transition-shadow duration-500 cursor-pointer"
                 style={{
                   boxShadow:
                     isPlaying && coverAuraSync
@@ -1104,6 +1183,64 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                     <div className="w-2.5 h-2.5 rounded-full bg-[#111113]/90 border border-white/35" />
                   </div>
                 </div>
+
+                {showVinylLyrics && (
+                  <div
+                    className="absolute inset-0 z-25 rounded-full bg-black/70 backdrop-blur-[2px] border border-amber-400/25 flex flex-col items-center justify-between px-6 py-7 text-center overflow-hidden"
+                    aria-label="Senkronize şarkı sözleri"
+                  >
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300/90 shrink-0">
+                      <Mic2 className="w-3 h-3" />
+                      <span>{hasSyncedLyrics ? 'Senkronize LRC' : 'Şarkı Sözü'}</span>
+                    </div>
+
+                    <div
+                      ref={vinylScrollRef}
+                      className="w-full flex-1 overflow-y-auto my-2 flex flex-col items-center justify-start gap-2 px-1 [scrollbar-width:none]"
+                    >
+                      {hasSyncedLyrics ? (
+                        <div className="w-full py-10 flex flex-col gap-2.5">
+                          {syncedLines.map((line, idx) => {
+                            const isActive = idx === activeLineIndex;
+                            const isNear = Math.abs(idx - activeLineIndex) === 1;
+                            return (
+                              <div
+                                key={idx}
+                                ref={isActive ? vinylActiveLineRef : null}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSeek(line.time);
+                                }}
+                                className={`px-2 py-0.5 rounded-lg transition-all duration-300 leading-snug ${
+                                  isActive
+                                    ? 'text-amber-300 font-extrabold text-[13px] sm:text-sm scale-[1.04] drop-shadow-[0_0_10px_rgba(251,191,36,0.45)]'
+                                    : isNear
+                                      ? 'text-white/75 font-medium text-xs'
+                                      : 'text-white/40 text-[11px]'
+                                }`}
+                              >
+                                {line.text || '♪'}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : currentTrack?.lyrics ? (
+                        <div className="whitespace-pre-line text-xs text-white/85 leading-relaxed py-6">
+                          {currentTrack.lyrics}
+                        </div>
+                      ) : (
+                        <div className="flex-1 h-full flex flex-col items-center justify-center gap-1.5 text-white/60">
+                          <FileText className="w-6 h-6 opacity-50" />
+                          <span className="text-xs font-medium">{t.noLyricsShort}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <span className="text-[9px] font-mono text-white/50 shrink-0">
+                      Plağa dönmek için dokun
+                    </span>
+                  </div>
+                )}
 
                 {showRgbDetails && (
                   <div
@@ -1352,6 +1489,21 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                     </span>
                   </button>
                 )}
+                {onOpenAutoEqSheet && (
+                  <button
+                    type="button"
+                    onClick={onOpenAutoEqSheet}
+                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold max-w-[115px] whitespace-nowrap transition-colors cursor-pointer ${
+                      activeAutoEqEnabled
+                        ? 'bg-amber-400/15 border-amber-400/45 text-amber-300 hover:bg-amber-400/25'
+                        : 'bg-white/8 border-white/15 text-white/75 hover:text-white'
+                    }`}
+                    title="Hızlı Kulaklık Profili (AutoEQ)"
+                  >
+                    <Headphones className="w-2.5 h-2.5 shrink-0" />
+                    <span className="truncate">{activeAutoEqLabel || 'AutoEQ'}</span>
+                  </button>
+                )}
               </div>
               <p className="text-xs font-medium text-white/70 truncate mt-0.5">
                 {currentTrack?.artist || t.emptyNoMatchesHint}
@@ -1399,6 +1551,21 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                         ? `${trackBpm || currentTrack?.bpm} BPM`
                         : 'BPM...'}
                     </span>
+                  </button>
+                )}
+                {onOpenAutoEqSheet && (
+                  <button
+                    type="button"
+                    onClick={onOpenAutoEqSheet}
+                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold max-w-[115px] whitespace-nowrap transition-colors cursor-pointer ${
+                      activeAutoEqEnabled
+                        ? 'border-amber-400/45 text-amber-300 bg-amber-400/10'
+                        : 'border-white/20 text-white/75 hover:text-white'
+                    }`}
+                    title="Hızlı Kulaklık Profili (AutoEQ)"
+                  >
+                    <Headphones className="w-2.5 h-2.5 shrink-0" />
+                    <span className="truncate">{activeAutoEqLabel || 'AutoEQ'}</span>
                   </button>
                 )}
               </div>
@@ -1477,6 +1644,21 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
                       {((activeTempoSyncRatio - 1) * 100).toFixed(1)}%
                     </span>
                   )}
+                </button>
+              )}
+              {onOpenAutoEqSheet && (
+                <button
+                  type="button"
+                  onClick={onOpenAutoEqSheet}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold max-w-[140px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    activeAutoEqEnabled
+                      ? 'bg-amber-400/15 border-amber-400/45 text-amber-300 hover:bg-amber-400/25'
+                      : 'bg-black/40 border-white/15 text-white/80 hover:border-white/30'
+                  }`}
+                  title="Hızlı Kulaklık Profili (AutoEQ)"
+                >
+                  <Headphones className="w-2.5 h-2.5 shrink-0" />
+                  <span className="truncate">{activeAutoEqLabel || 'AutoEQ'}</span>
                 </button>
               )}
             </div>

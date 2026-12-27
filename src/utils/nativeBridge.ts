@@ -136,6 +136,8 @@ export interface NativeDspConfig {
   targetSampleRate?: number;
   pipeline64Bit?: string;
   dsdMode?: string;
+  audioDuckingEnabled?: boolean;
+  audioDuckingLevelPct?: number;
   crossfeedMode?: string;
   ditherEnabled?: boolean;
   noiseShapingEnabled?: boolean;
@@ -211,6 +213,8 @@ interface AuraSubNativeInterface {
   requestAllPermissions(): void;
   requestNotificationPermission(): void;
   requestStoragePermission(): void;
+  isBatteryOptimizationIgnored?(): boolean;
+  requestIgnoreBatteryOptimization?(): void;
   getAudioHardwareInfo(): string;
   scanInternalMusic(): string;
   listDeviceMusicFolders?(): string;
@@ -581,6 +585,23 @@ export const NativeBridge = {
       } catch {}
     }
     return this.getPermissionStatus();
+  },
+
+  isBatteryOptimizationIgnored(): boolean {
+    if (typeof window !== 'undefined' && window.AuraSubNative?.isBatteryOptimizationIgnored) {
+      try {
+        return !!window.AuraSubNative.isBatteryOptimizationIgnored();
+      } catch {}
+    }
+    return false;
+  },
+
+  requestIgnoreBatteryOptimization(): void {
+    if (typeof window !== 'undefined' && window.AuraSubNative?.requestIgnoreBatteryOptimization) {
+      try {
+        window.AuraSubNative.requestIgnoreBatteryOptimization();
+      } catch {}
+    }
   },
 
   showPlaybackNotification(

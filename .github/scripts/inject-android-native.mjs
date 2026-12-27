@@ -16,12 +16,16 @@ if (fs.existsSync(manifestPath)) {
     '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
     '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />',
     '    <uses-permission android:name="android.permission.WAKE_LOCK" />',
+    '    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />',
   ].join('\n');
 
   if (!manifest.includes('android.permission.POST_NOTIFICATIONS')) {
     manifest = manifest.replace('<application', `${permissionsBlock}\n    <application`);
   } else if (!manifest.includes('android.permission.READ_MEDIA_VIDEO')) {
     manifest = manifest.replace('<application', '    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />\n    <application');
+  }
+  if (!manifest.includes('android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS')) {
+    manifest = manifest.replace('<application', '    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />\n    <application');
   }
   if (!manifest.includes('android:requestLegacyExternalStorage')) {
     manifest = manifest.replace(/<application\b/, '<application android:requestLegacyExternalStorage="true"');
@@ -845,10 +849,13 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Base64;
 import android.util.LruCache;
 import android.view.View;
@@ -939,8 +946,112 @@ public class MainActivity extends BridgeActivity {
     private final Object dspLock = new Object();
     private PowerManager.WakeLock playbackWakeLock = null;
     private AudioFocusRequest activeAudioFocusRequest = null;
+    private volatile boolean dspAudioDuckingEnabled = true;
+    private volatile float dspAudioDuckingFactor = 0.20f;
+    private volatile float focusDuckGain = 1.0f;
+    private volatile boolean pausedByAudioFocus = false;
+    private volatile boolean pausedByDopDuck = false;
+    private final Handler audioFocusHandler = new Handler(Looper.getMainLooper());
+    private Runnable focusRampRunnable = null;
+
+    private float getEffectivePlaybackVolume() {
+        if (nativeDsdDopLocked) {
+            return 1.0f;
+        }
+        return Math.max(0f, Math.min(1f, nativeVolume * focusDuckGain));
+    }
+
+    private void applyEffectiveOutputVolumeNow() {
+        float effVol = getEffectivePlaybackVolume();
+        if (NATIVE_CPP_LOADED && "opensles".equals(activeOutputDriverKind)) {
+            try { nativeNdkSetOpenSlVolume(effVol); } catch (Throwable ignored) {}
+        }
+        AudioTrack tr = currentAudioTrack;
+        if (tr != null) {
+            try { tr.setVolume(effVol); } catch (Exception ignored) {}
+        }
+        MediaPlayer mp = fallbackMediaPlayer;
+        if (usingFallbackMediaPlayer && mp != null) {
+            try { mp.setVolume(effVol, effVol); } catch (Exception ignored) {}
+        }
+    }
+
+    private void cancelFocusRamp() {
+        if (focusRampRunnable != null) {
+            audioFocusHandler.removeCallbacks(focusRampRunnable);
+            focusRampRunnable = null;
+        }
+    }
+
+    private void rampFocusDuckGain(final float targetGain, final int durationMs) {
+        audioFocusHandler.post(() -> {
+            cancelFocusRamp();
+            final float startGain = focusDuckGain;
+            final float clampedTarget = Math.max(0.05f, Math.min(1.0f, targetGain));
+            if (durationMs <= 0 || Math.abs(clampedTarget - startGain) < 0.005f) {
+                focusDuckGain = clampedTarget;
+                applyEffectiveOutputVolumeNow();
+                return;
+            }
+            final long startTime = android.os.SystemClock.uptimeMillis();
+            focusRampRunnable = new Runnable() {
+                @Override
+                public void run() {
+                    long elapsed = android.os.SystemClock.uptimeMillis() - startTime;
+                    float t = Math.min(1.0f, elapsed / (float) durationMs);
+                    // Smoothstep easing for natural fade in/out
+                    float eased = t * t * (3.0f - 2.0f * t);
+                    focusDuckGain = startGain + (clampedTarget - startGain) * eased;
+                    applyEffectiveOutputVolumeNow();
+                    if (t < 1.0f) {
+                        audioFocusHandler.postDelayed(this, 16L);
+                    } else {
+                        focusRampRunnable = null;
+                    }
+                }
+            };
+            audioFocusHandler.post(focusRampRunnable);
+        });
+    }
+
     private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener = focusChange -> {
-        // Keep playback uninterrupted on transient ducks; handle permanent loss gracefully if needed
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            if (nativeDsdDopLocked) {
+                // DSD DoP must remain bit-exact; pause instead of scaling samples to avoid digital crackling
+                if (sharedIsPlaying || nativePlaying) {
+                    pausedByDopDuck = true;
+                    cancelFocusRamp();
+                    dispatchMediaCommandToJs("pause", 0.0);
+                }
+            } else if (dspAudioDuckingEnabled) {
+                rampFocusDuckGain(dspAudioDuckingFactor, 250);
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            cancelFocusRamp();
+            if (sharedIsPlaying || nativePlaying) {
+                pausedByAudioFocus = true;
+                dispatchMediaCommandToJs("pause", 0.0);
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            if (pausedByDopDuck || pausedByAudioFocus) {
+                pausedByDopDuck = false;
+                pausedByAudioFocus = false;
+                focusDuckGain = 1.0f;
+                applyEffectiveOutputVolumeNow();
+                dispatchMediaCommandToJs("play", 0.0);
+            } else if (focusDuckGain < 0.995f) {
+                rampFocusDuckGain(1.0f, 500);
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            pausedByDopDuck = false;
+            pausedByAudioFocus = false;
+            cancelFocusRamp();
+            focusDuckGain = 1.0f;
+            applyEffectiveOutputVolumeNow();
+            if (sharedIsPlaying || nativePlaying) {
+                dispatchMediaCommandToJs("pause", 0.0);
+            }
+        }
     };
 
     private static final boolean NATIVE_CPP_LOADED;
@@ -2035,6 +2146,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     private synchronized void updatePlaybackWakeLock(boolean active) {
+        updatePlaybackWakeLock(active, false);
+    }
+
+    private synchronized void updatePlaybackWakeLock(boolean active, boolean renew) {
         try {
             if (active) {
                 if (playbackWakeLock == null) {
@@ -2044,8 +2159,13 @@ public class MainActivity extends BridgeActivity {
                         playbackWakeLock.setReferenceCounted(false);
                     }
                 }
-                if (playbackWakeLock != null && !playbackWakeLock.isHeld()) {
-                    playbackWakeLock.acquire(4 * 60 * 60 * 1000L);
+                if (playbackWakeLock != null) {
+                    if (renew && playbackWakeLock.isHeld()) {
+                        playbackWakeLock.release();
+                    }
+                    if (!playbackWakeLock.isHeld()) {
+                        playbackWakeLock.acquire(4 * 60 * 60 * 1000L);
+                    }
                 }
             } else {
                 if (playbackWakeLock != null && playbackWakeLock.isHeld()) {
@@ -2056,9 +2176,14 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void updateForegroundPlaybackService(boolean isPlaying, String title, String artist, String spec) {
+        updateForegroundPlaybackService(isPlaying, title, artist, spec, false);
+    }
+
+    private void updateForegroundPlaybackService(boolean isPlaying, String title, String artist, String spec, boolean trackChanged) {
         try {
             Intent svc = new Intent(MainActivity.this, AuraPlaybackService.class);
             svc.putExtra("isPlaying", isPlaying);
+            svc.putExtra("trackChanged", trackChanged);
             svc.putExtra("title", title != null ? title : "AURA Hi RES Müzik Çalar");
             svc.putExtra("artist", artist != null ? artist : "Hi-Res Audio");
             svc.putExtra("spec", spec != null ? spec : "24-Bit Lossless");
@@ -2129,6 +2254,35 @@ public class MainActivity extends BridgeActivity {
         MainActivity inst = activeInstance;
         if (inst != null) {
             inst.dispatchMediaCommandToJs(command, seekSec);
+        }
+    }
+
+    public static void dispatchViaMediaSessionOrStatic(String action) {
+        MainActivity inst = activeInstance;
+        if (inst != null && inst.mediaSession != null && inst.mediaSession.isActive()) {
+            try {
+                if ("app.aurasub.hiresplayer.ACTION_PREV".equals(action)) {
+                    inst.mediaSession.getController().getTransportControls().skipToPrevious();
+                    return;
+                } else if ("app.aurasub.hiresplayer.ACTION_NEXT".equals(action)) {
+                    inst.mediaSession.getController().getTransportControls().skipToNext();
+                    return;
+                } else if ("app.aurasub.hiresplayer.ACTION_PLAY_PAUSE".equals(action)) {
+                    if (sharedIsPlaying) {
+                        inst.mediaSession.getController().getTransportControls().pause();
+                    } else {
+                        inst.mediaSession.getController().getTransportControls().play();
+                    }
+                    return;
+                }
+            } catch (Throwable ignored) {}
+        }
+        if ("app.aurasub.hiresplayer.ACTION_PREV".equals(action)) {
+            dispatchStaticMediaCommand("prev", 0.0);
+        } else if ("app.aurasub.hiresplayer.ACTION_NEXT".equals(action)) {
+            dispatchStaticMediaCommand("next", 0.0);
+        } else if ("app.aurasub.hiresplayer.ACTION_PLAY_PAUSE".equals(action)) {
+            dispatchStaticMediaCommand("toggle", 0.0);
         }
     }
 
@@ -2694,6 +2848,8 @@ public class MainActivity extends BridgeActivity {
                             ).build()
                     );
             mediaSession.setPlaybackState(stateBuilder.build());
+            mediaSession.setActive(true);
+            sharedSessionToken = mediaSession.getSessionToken();
         } catch (Exception ignored) {}
     }
 
@@ -2750,7 +2906,7 @@ public class MainActivity extends BridgeActivity {
         sharedSpec = safeSpec;
         sharedIsPlaying = isPlaying;
 
-        updatePlaybackWakeLock(isPlaying);
+        updatePlaybackWakeLock(isPlaying, trackOrCoverChanged);
 
         Bitmap immediateArt = null;
         if (!safeCoverUrl.isEmpty()) {
@@ -2776,7 +2932,7 @@ public class MainActivity extends BridgeActivity {
             if (gen != notifGeneration.get()) return;
             publishMediaSessionMetadata(safeTitle, safeArtist, safeSpec, durationMs, safeCoverUrl, syncArt);
             updateMediaSessionState(positionMs, durationMs, isPlaying);
-            updateForegroundPlaybackService(isPlaying, safeTitle, safeArtist, safeSpec);
+            updateForegroundPlaybackService(isPlaying, safeTitle, safeArtist, safeSpec, trackOrCoverChanged);
             if (!needAsyncArt) {
                 AuraSubWidgetProvider.updateWidgetState(MainActivity.this, safeTitle, safeArtist, isPlaying, syncArt, trackOrCoverChanged && safeCoverUrl.isEmpty());
             } else {
@@ -2784,8 +2940,10 @@ public class MainActivity extends BridgeActivity {
             }
             if (!isNotificationGranted() || needAsyncArt) return;
             try {
+                MediaSession.Token liveToken = (mediaSession != null) ? mediaSession.getSessionToken() : sharedSessionToken;
+                sharedSessionToken = liveToken;
                 Notification notif = buildPlaybackNotification(
-                        MainActivity.this, safeTitle, safeArtist, safeSpec, isPlaying, syncArt, sharedSessionToken
+                        MainActivity.this, safeTitle, safeArtist, safeSpec, isPlaying, syncArt, liveToken
                 );
                 NotificationManagerCompat.from(MainActivity.this).notify(NOTIFICATION_ID, notif);
             } catch (Exception ignored) {}
@@ -2808,11 +2966,13 @@ public class MainActivity extends BridgeActivity {
                 try {
                     publishMediaSessionMetadata(safeTitle, safeArtist, safeSpec, durationMs, safeCoverUrl, finalArt);
                     updateMediaSessionState(positionMs, durationMs, sharedIsPlaying);
-                    updateForegroundPlaybackService(sharedIsPlaying, safeTitle, safeArtist, safeSpec);
+                    updateForegroundPlaybackService(sharedIsPlaying, safeTitle, safeArtist, safeSpec, false);
                     AuraSubWidgetProvider.updateWidgetState(MainActivity.this, safeTitle, safeArtist, sharedIsPlaying, finalArt, false);
                     if (!isNotificationGranted()) return;
+                    MediaSession.Token liveToken = (mediaSession != null) ? mediaSession.getSessionToken() : sharedSessionToken;
+                    sharedSessionToken = liveToken;
                     Notification notif = buildPlaybackNotification(
-                            MainActivity.this, safeTitle, safeArtist, safeSpec, sharedIsPlaying, finalArt, sharedSessionToken
+                            MainActivity.this, safeTitle, safeArtist, safeSpec, sharedIsPlaying, finalArt, liveToken
                     );
                     NotificationManagerCompat.from(MainActivity.this).notify(NOTIFICATION_ID, notif);
                 } catch (Exception ignored) {}
@@ -3842,6 +4002,44 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean isBatteryOptimizationIgnored() {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                    if (pm != null) {
+                        return pm.isIgnoringBatteryOptimizations(getPackageName());
+                    }
+                }
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void requestIgnoreBatteryOptimization() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                        String pkg = getPackageName();
+                        if (pm != null && pm.isIgnoringBatteryOptimizations(pkg)) {
+                            return;
+                        }
+                        try {
+                            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                            intent.setData(Uri.parse("package:" + pkg));
+                            startActivity(intent);
+                        } catch (Throwable fallbackErr) {
+                            Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                            startActivity(fallback);
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            });
+        }
+
+        @JavascriptInterface
         public void requestStoragePermission() {
             runOnUiThread(() -> {
                 if (Build.VERSION.SDK_INT >= 33) {
@@ -4681,7 +4879,7 @@ public class MainActivity extends BridgeActivity {
                                 track.setPreferredDevice(trackPrefDev);
                             }
                         } catch (Exception ignored) {}
-                        track.setVolume(useDoP ? 1.0f : nativeVolume);
+                        track.setVolume(useDoP ? 1.0f : getEffectivePlaybackVolume());
                         track.play();
 
                         nativeSampleRate = openedRate;
@@ -5326,7 +5524,7 @@ public class MainActivity extends BridgeActivity {
                                             else if (realFmt == 4) trackPcmEncoding = 22;
                                             else trackPcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
 
-                                            try { nativeNdkSetOpenSlVolume(nativeVolume); } catch (Throwable ignored) {}
+                                            try { nativeNdkSetOpenSlVolume(getEffectivePlaybackVolume()); } catch (Throwable ignored) {}
                                             activeOutputDriverKind = "opensles";
                                             nativeActiveDriver = "OpenSL ES";
                                             driverOpened = true;
@@ -5366,7 +5564,7 @@ public class MainActivity extends BridgeActivity {
                                             track.setPreferredDevice(trackPrefDev);
                                         }
                                     } catch (Exception ignored) {}
-                                    track.setVolume(nativeVolume);
+                                    track.setVolume(getEffectivePlaybackVolume());
                                     track.play();
                                     driverOpened = true;
                                 }
@@ -5486,7 +5684,7 @@ public class MainActivity extends BridgeActivity {
                                                 try {
                                                     if (trackPrefDev != null && Build.VERSION.SDK_INT >= 23) track.setPreferredDevice(trackPrefDev);
                                                 } catch (Exception ignored) {}
-                                                track.setVolume(nativeVolume);
+                                                track.setVolume(getEffectivePlaybackVolume());
                                                 track.play();
                                                 workSize = encodeStereoDoubleToTarget(outDoubleBuf, outFrames, nativeChannels, trackPcmEncoding, false, 1.0, dspWorkBuf, null);
                                                 written = track.write(dspWorkBuf, 0, workSize);
@@ -5511,7 +5709,7 @@ public class MainActivity extends BridgeActivity {
                                                 try {
                                                     if (trackPrefDev != null && Build.VERSION.SDK_INT >= 23) track.setPreferredDevice(trackPrefDev);
                                                 } catch (Exception ignored) {}
-                                                track.setVolume(nativeVolume);
+                                                track.setVolume(getEffectivePlaybackVolume());
                                                 track.play();
                                                 workSize = encodeStereoDoubleToTarget(outDoubleBuf, outFrames, nativeChannels, trackPcmEncoding, false, 1.0, dspWorkBuf, null);
                                                 written = track.write(dspWorkBuf, 0, workSize);
@@ -5540,7 +5738,7 @@ public class MainActivity extends BridgeActivity {
                                                         track.setPreferredDevice(trackPrefDev);
                                                     }
                                                 } catch (Exception ignored) {}
-                                                track.setVolume(nativeVolume);
+                                                track.setVolume(getEffectivePlaybackVolume());
                                                 track.play();
                                                 workSize = encodeStereoDoubleToTarget(outDoubleBuf, outFrames, nativeChannels, trackPcmEncoding, false, 1.0, dspWorkBuf, null);
                                                 written = track.write(dspWorkBuf, 0, workSize);
@@ -5645,7 +5843,7 @@ public class MainActivity extends BridgeActivity {
                                 syncFallbackAudioEffects();
                             } catch (Exception ignored) {}
 
-                            mp.setVolume(nativeVolume, nativeVolume);
+                            mp.setVolume(getEffectivePlaybackVolume(), getEffectivePlaybackVolume());
                             mp.setOnCompletionListener(p -> {
                                 if (mySession == playbackSessionSeq) {
                                     nativeEnded = true;
@@ -5770,17 +5968,7 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void nativeSetVolume(float vol) {
             nativeVolume = Math.max(0f, Math.min(1f, vol));
-            if (NATIVE_CPP_LOADED && "opensles".equals(activeOutputDriverKind)) {
-                try { nativeNdkSetOpenSlVolume(nativeVolume); } catch (Throwable ignored) {}
-            }
-            AudioTrack tr = currentAudioTrack;
-            if (tr != null) {
-                try { tr.setVolume(nativeVolume); } catch (Exception ignored) {}
-            }
-            MediaPlayer mp = fallbackMediaPlayer;
-            if (usingFallbackMediaPlayer && mp != null) {
-                try { mp.setVolume(nativeVolume, nativeVolume); } catch (Exception ignored) {}
-            }
+            applyEffectiveOutputVolumeNow();
         }
 
         @JavascriptInterface
@@ -5843,6 +6031,14 @@ public class MainActivity extends BridgeActivity {
                     if (nativeDsdActive) {
                         trackReconfigureRequested = true;
                     }
+                }
+
+                boolean nextDuckEnabled = cfg.optBoolean("audioDuckingEnabled", dspAudioDuckingEnabled);
+                int duckPct = Math.max(10, Math.min(50, cfg.optInt("audioDuckingLevelPct", Math.round(dspAudioDuckingFactor * 100f))));
+                dspAudioDuckingEnabled = nextDuckEnabled;
+                dspAudioDuckingFactor = duckPct / 100.0f;
+                if (!nextDuckEnabled && focusDuckGain < 0.995f) {
+                    rampFocusDuckGain(1.0f, 300);
                 }
 
                 JSONArray eqArr = cfg.optJSONArray("eqGains");
@@ -7314,14 +7510,10 @@ public class AuraPlaybackService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && intent.getAction() != null) {
             String action = intent.getAction();
-            if ("app.aurasub.hiresplayer.ACTION_PREV".equals(action)) {
-                MainActivity.dispatchStaticMediaCommand("prev", 0.0);
-                return START_NOT_STICKY;
-            } else if ("app.aurasub.hiresplayer.ACTION_PLAY_PAUSE".equals(action)) {
-                MainActivity.dispatchStaticMediaCommand("toggle", 0.0);
-                return START_NOT_STICKY;
-            } else if ("app.aurasub.hiresplayer.ACTION_NEXT".equals(action)) {
-                MainActivity.dispatchStaticMediaCommand("next", 0.0);
+            if ("app.aurasub.hiresplayer.ACTION_PREV".equals(action)
+                    || "app.aurasub.hiresplayer.ACTION_PLAY_PAUSE".equals(action)
+                    || "app.aurasub.hiresplayer.ACTION_NEXT".equals(action)) {
+                MainActivity.dispatchViaMediaSessionOrStatic(action);
                 return START_NOT_STICKY;
             } else if ("app.aurasub.hiresplayer.ACTION_CLOSE".equals(action)) {
                 releaseWakeLock();
@@ -7350,6 +7542,7 @@ public class AuraPlaybackService extends Service {
         String spec = intent != null && intent.getStringExtra("spec") != null
                 ? intent.getStringExtra("spec") : MainActivity.sharedSpec;
 
+        boolean trackChanged = intent != null && intent.getBooleanExtra("trackChanged", false);
         try {
             Notification mediaNotif = MainActivity.buildPlaybackNotification(
                     this,
@@ -7367,7 +7560,7 @@ public class AuraPlaybackService extends Service {
                 } else {
                     startForeground(NOTIFICATION_ID, mediaNotif);
                 }
-                acquireWakeLock();
+                acquireWakeLock(trackChanged);
             } else {
                 releaseWakeLock();
                 if (Build.VERSION.SDK_INT >= 24) {
@@ -7385,7 +7578,7 @@ public class AuraPlaybackService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void acquireWakeLock() {
+    private void acquireWakeLock(boolean renew) {
         try {
             if (wakeLock == null) {
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -7394,8 +7587,13 @@ public class AuraPlaybackService extends Service {
                     wakeLock.setReferenceCounted(false);
                 }
             }
-            if (wakeLock != null && !wakeLock.isHeld()) {
-                wakeLock.acquire(4 * 60 * 60 * 1000L);
+            if (wakeLock != null) {
+                if (renew && wakeLock.isHeld()) {
+                    wakeLock.release();
+                }
+                if (!wakeLock.isHeld()) {
+                    wakeLock.acquire(4 * 60 * 60 * 1000L);
+                }
             }
         } catch (Throwable ignored) {}
     }

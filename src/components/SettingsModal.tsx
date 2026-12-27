@@ -315,15 +315,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const [batteryOptIgnored, setBatteryOptIgnored] = useState<boolean>(() =>
+    NativeBridge.isBatteryOptimizationIgnored()
+  );
+
   useEffect(() => {
     if (isOpen && (activeTab === 'hardware' || activeTab === 'output')) {
       refreshHardwareAndPermissions();
+      setBatteryOptIgnored(NativeBridge.isBatteryOptimizationIgnored());
       const onHwChanged = () => {
         refreshHardwareAndPermissions();
+        setBatteryOptIgnored(NativeBridge.isBatteryOptimizationIgnored());
+      };
+      const onFocus = () => {
+        setBatteryOptIgnored(NativeBridge.isBatteryOptimizationIgnored());
       };
       window.addEventListener('aurasub-hw-changed', onHwChanged);
+      window.addEventListener('focus', onFocus);
       return () => {
         window.removeEventListener('aurasub-hw-changed', onHwChanged);
+        window.removeEventListener('focus', onFocus);
       };
     }
   }, [isOpen, activeTab, hardwareSampleRate]);
@@ -3293,6 +3304,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   )}
 
+                  {/* Bildirimlerde Yumuşak Kısma (Audio Ducking) & AudioFocus */}
+                  <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-amber-500/30 flex flex-col gap-3.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                          <Volume2 className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span>Bildirimlerde Yumuşak Kısma (Audio Ducking)</span>
+                        </h3>
+                        <p className="text-[11px] text-neutral-400 mt-0.5 leading-relaxed">
+                          Bildirim geldiğinde müziği 250 ms içinde kısar, bitince 500 ms içinde eski seviyesine çıkarır. Arama/sesli mesajda otomatik duraklatıp devam ettirir; DSD DoP (Bit-Perfect) aktifken cızırtıyı önlemek için geçici duraklatma uygular.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDacConfigChange({
+                            audioDuckingEnabled: dacConfig.audioDuckingEnabled === false,
+                          })
+                        }
+                        className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                          dacConfig.audioDuckingEnabled !== false
+                            ? 'bg-amber-400 text-neutral-950'
+                            : 'bg-neutral-900 text-neutral-300 border border-neutral-800'
+                        }`}
+                      >
+                        {dacConfig.audioDuckingEnabled !== false ? 'Açık' : 'Kapalı'}
+                      </button>
+                    </div>
+
+                    <div
+                      className={`flex flex-col gap-2 transition-opacity ${
+                        dacConfig.audioDuckingEnabled !== false ? 'opacity-100' : 'opacity-45 pointer-events-none'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-neutral-300 font-semibold">Kısma Seviyesi</span>
+                        <span className="font-mono font-bold tabular-nums text-amber-400">
+                          %{Math.max(10, Math.min(50, dacConfig.audioDuckingLevelPct ?? 20))}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={50}
+                        step={5}
+                        value={Math.max(10, Math.min(50, dacConfig.audioDuckingLevelPct ?? 20))}
+                        onChange={(e) =>
+                          onDacConfigChange({
+                            audioDuckingLevelPct: Number(e.target.value),
+                          })
+                        }
+                        className="w-full h-2 rounded-lg appearance-none bg-neutral-800 accent-amber-400 cursor-pointer"
+                        aria-label="Audio Ducking kısma seviyesi"
+                      />
+                      <div className="flex justify-between text-[10px] font-mono text-neutral-500">
+                        <span>%10 (Çok Kısık)</span>
+                        <span>%20 (Varsayılan)</span>
+                        <span>%50 (Hafif)</span>
+                      </div>
+                    </div>
+                  </div>
+
                   {/* 6. Mid/Side (Orta/Yan) Sahne Kontrolü */}
                   <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-amber-500/30 flex flex-col gap-3.5">
                     <div className="flex items-start justify-between gap-2">
@@ -3950,6 +4023,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
                   </div>
                 </div>
+              </div>
+
+              {/* Background Uninterrupted Playback / Battery Optimization Card */}
+              <div className="bg-[#17171a] p-4 rounded-2xl border border-amber-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-amber-400/12 border border-amber-400/35 flex items-center justify-center text-amber-400 shrink-0">
+                    <ShieldCheck className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-neutral-100">
+                        Arka Plan Kesintisiz Çalışma İzni (Pil Optimizasyonunu Kapat)
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold border ${
+                          batteryOptIgnored
+                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                            : 'bg-amber-400/15 text-amber-300 border-amber-400/30'
+                        }`}
+                      >
+                        {NativeBridge.isNativeApk()
+                          ? batteryOptIgnored
+                            ? 'Muaf / Korumalı'
+                            : 'Kısıtlı'
+                          : 'Android APK'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-neutral-400 leading-relaxed mt-1">
+                      Ekran kapalıyken şarkı geçişlerinde müzik durmasını ve bildirim kontrollerinin kilitlenmesini önlemek için uygulamayı pil optimizasyonundan muaf tutun.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (NativeBridge.isNativeApk()) {
+                      NativeBridge.requestIgnoreBatteryOptimization();
+                      window.setTimeout(() => {
+                        setBatteryOptIgnored(NativeBridge.isBatteryOptimizationIgnored());
+                      }, 800);
+                    } else {
+                      setHwStatusMessage(
+                        'Pil optimizasyonunu kapatma ayarı yalnızca Android APK uygulamasında açılır.'
+                      );
+                    }
+                  }}
+                  className={`shrink-0 py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                    batteryOptIgnored
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 hover:bg-emerald-500/25'
+                      : 'bg-amber-400 hover:bg-amber-300 text-neutral-950'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>{batteryOptIgnored ? 'İzin Aktif' : 'Optimizasyonu Kapat'}</span>
+                </button>
               </div>
 
               {/* Hardware Telemetry Metrics Grid */}

@@ -39,6 +39,22 @@ export type LibraryCategoryId =
   | 'favorites';
 
 type SortOption = 'default' | 'title' | 'artist' | 'format' | 'duration';
+type SmartFilterId = 'all' | 'hires' | 'bpm120';
+
+const matchesSmartFilter = (track: AudioTrack, filter: SmartFilterId): boolean => {
+  if (filter === 'all') return true;
+  if (filter === 'hires') {
+    return (
+      ['FLAC', 'ALAC', 'WAV', 'DSF', 'DFF'].includes(track.format) ||
+      Number(track.bitDepth) >= 24 ||
+      track.sampleRate > 48000
+    );
+  }
+  if (filter === 'bpm120') {
+    return (track.bpm || 0) >= 120;
+  }
+  return true;
+};
 
 interface MusicLibraryProps {
   tracks: AudioTrack[];
@@ -128,6 +144,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
   const [selectedAlbumName, setSelectedAlbumName] = useState<string | null>(null);
   const [selectedArtistName, setSelectedArtistName] = useState<string | null>(null);
   const [selectedFormatFilter, setSelectedFormatFilter] = useState<string | null>(null);
+  const [smartFilter, setSmartFilter] = useState<SmartFilterId>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('default');
   const [isDragging, setIsDragging] = useState(false);
@@ -275,11 +292,24 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
     });
   };
 
+  const hiResCount = useMemo(
+    () => tracks.filter((tr) => matchesSmartFilter(tr, 'hires')).length,
+    [tracks]
+  );
+  const bpm120Count = useMemo(
+    () => tracks.filter((tr) => matchesSmartFilter(tr, 'bpm120')).length,
+    [tracks]
+  );
+
   const applySearchFilter = (list: AudioTrack[]): AudioTrack[] => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return sortTracks(list);
+    const bySmart =
+      smartFilter === 'all'
+        ? list
+        : list.filter((tr) => matchesSmartFilter(tr, smartFilter));
+    if (!q) return sortTracks(bySmart);
     return sortTracks(
-      list.filter(
+      bySmart.filter(
         (t) =>
           t.title.toLowerCase().includes(q) ||
           t.artist.toLowerCase().includes(q) ||
@@ -599,11 +629,12 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
     activeTrackList = tracks.filter((tr) => tr.format === selectedFormatFilter);
   }
 
-  // Global search override when user types inside Kitaplık Home
-  const isSearchingHome = activeCategory === 'home' && searchQuery.trim().length > 0;
+  // Global search or smart filter override when user filters inside Kitaplık Home
+  const isSearchingHome =
+    activeCategory === 'home' && (searchQuery.trim().length > 0 || smartFilter !== 'all');
   const displayedHomeSearchTracks = useMemo(
     () => (isSearchingHome ? applySearchFilter(tracks) : []),
-    [isSearchingHome, tracks, searchQuery, sortBy]
+    [isSearchingHome, tracks, searchQuery, sortBy, smartFilter]
   );
 
   return (
@@ -768,19 +799,68 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
         </div>
       </div>
 
+      {/* BPM ve Format Akıllı Filtre Çipleri */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none]">
+        {(
+          [
+            { id: 'all' as SmartFilterId, label: 'Tümü', count: tracks.length },
+            { id: 'hires' as SmartFilterId, label: 'FLAC / Hi-Res', count: hiResCount },
+            { id: 'bpm120' as SmartFilterId, label: '120+ BPM', count: bpm120Count },
+          ] as const
+        ).map((chip) => {
+          const active = smartFilter === chip.id;
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => setSmartFilter(chip.id)}
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                active
+                  ? 'bg-amber-400 border-amber-300 text-neutral-950 shadow-sm shadow-amber-500/20'
+                  : 'bg-neutral-900/85 border-neutral-800 text-neutral-300 hover:border-amber-400/45 hover:text-neutral-100'
+              }`}
+            >
+              <span>{chip.label}</span>
+              <span
+                className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-full ${
+                  active ? 'bg-black/15 text-neutral-950' : 'bg-white/5 text-neutral-400'
+                }`}
+              >
+                {chip.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* ================================================================= */}
-      {/* VIEW 1: SEARCH RESULTS OVERRIDE ON KITAPILIK HOME                 */}
+      {/* VIEW 1: SEARCH / SMART FILTER RESULTS OVERRIDE ON KITAPILIK HOME  */}
       {/* ================================================================= */}
       {isSearchingHome && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between px-1">
             <span className="text-xs font-semibold text-neutral-400">
-              {t.searchResults} ({displayedHomeSearchTracks.length})
+              {searchQuery.trim()
+                ? `${t.searchResults} (${displayedHomeSearchTracks.length})`
+                : `${smartFilter === 'hires' ? 'FLAC / Hi-Res' : '120+ BPM'} (${displayedHomeSearchTracks.length})`}
             </span>
+            {smartFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setSmartFilter('all')}
+                className="text-[11px] font-semibold text-amber-400 hover:underline cursor-pointer"
+              >
+                Filtreyi Temizle
+              </button>
+            )}
           </div>
           {displayedHomeSearchTracks.length === 0 ? (
             <div className="p-8 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center text-sm text-neutral-400">
-              “{searchQuery}” — 0
+              {searchQuery.trim()
+                ? `“${searchQuery}” — 0`
+                : smartFilter === 'bpm120'
+                  ? 'Henüz 120+ BPM olarak analiz edilmiş parça bulunamadı.'
+                  : 'FLAC / Hi-Res formatında parça bulunamadı.'}
             </div>
           ) : (
             displayedHomeSearchTracks.map(renderTrackRow)

@@ -23,7 +23,9 @@ import { NowPlayingCoverCard } from './components/NowPlayingCoverCard';
 import { DesignStudioModal } from './components/DesignStudioModal';
 import { PowerampBottomDock } from './components/PowerampBottomDock';
 import { PowerSavingOverlay } from './components/PowerSavingOverlay';
+import { QuickAutoEqSheet } from './components/QuickAutoEqSheet';
 import { SettingsModal, SettingsTabId } from './components/SettingsModal';
+import { AUTO_EQ_DATABASE } from './audio/autoEqDatabase';
 import { SpectrumVisualizer } from './components/SpectrumVisualizer';
 import { StreamTelemetry } from './components/StreamTelemetry';
 import { VideoPlayerView } from './components/VideoPlayerView';
@@ -122,6 +124,7 @@ export default function App() {
   const [transitionConfig, setTransitionConfig] = useState<PlaybackTransitionConfig>(audioEngine.transitionConfig);
   const [eqBands, setEqBands] = useState(audioEngine.eqBands);
   const [parametricEqConfig, setParametricEqConfig] = useState(audioEngine.parametricEqConfig);
+  const [isAutoEqSheetOpen, setIsAutoEqSheetOpen] = useState(false);
   const [hardwareInfo, setHardwareInfo] = useState<AudioHardwareInfo | null>(null);
   const deviceProfileManagerRef = React.useRef<DeviceAudioProfileManager | null>(null);
   const [deviceProfileState, setDeviceProfileState] = useState<DeviceAudioProfileState>({
@@ -543,12 +546,7 @@ export default function App() {
 
   // Bluetooth & Audio Output Auto Profile Manager (enumerateDevices + devicechange + native hw events)
   useEffect(() => {
-    const manager = new DeviceAudioProfileManager((settings, deviceLabel, reason) => {
-      audioEngine.applyDeviceAudioProfile(settings);
-      const msg =
-        reason === 'auto'
-          ? `${deviceLabel} bağlandı · Kayıtlı ses profili otomatik yüklendi`
-          : `${deviceLabel} ses profili uygulandı`;
+    const showProfileNotice = (msg: string) => {
       setDeviceProfileNotice(msg);
       if (profileNoticeTimerRef.current) {
         window.clearTimeout(profileNoticeTimerRef.current);
@@ -556,7 +554,22 @@ export default function App() {
       profileNoticeTimerRef.current = window.setTimeout(() => {
         setDeviceProfileNotice(null);
       }, 4200);
-    });
+    };
+
+    const manager = new DeviceAudioProfileManager(
+      (settings, deviceLabel, reason) => {
+        audioEngine.applyDeviceAudioProfile(settings);
+        const msg =
+          reason === 'auto'
+            ? `${deviceLabel} bağlandı · Kayıtlı ses profili otomatik yüklendi`
+            : `${deviceLabel} ses profili uygulandı`;
+        showProfileNotice(msg);
+      },
+      (deviceLabel) => {
+        audioEngine.applyHeadphoneProfile('flat');
+        showProfileNotice(`${deviceLabel} · Varsayılan (Flat) profil yüklendi`);
+      }
+    );
     deviceProfileManagerRef.current = manager;
     setDeviceProfileState(manager.getState());
     const unsubscribe = manager.subscribe((nextState) => {
@@ -573,6 +586,15 @@ export default function App() {
       }
     };
   }, []);
+
+  const activeAutoEqLabel = React.useMemo(() => {
+    const pid = parametricEqConfig.selectedProfileId;
+    if (!pid || pid === 'flat') return 'Flat';
+    if (pid === 'custom_imported') return 'AutoEQ .txt';
+    const match = AUTO_EQ_DATABASE.find((p) => p.id === pid);
+    if (match) return match.name;
+    return pid.replace(/_/g, ' ');
+  }, [parametricEqConfig.selectedProfileId]);
 
   const realAudioQuality = React.useMemo(
     () =>
@@ -1361,6 +1383,9 @@ export default function App() {
                   isAnalyzingBpm={smartDjState.isAnalyzingBpm}
                   smartDjEnabled={smartDjState.smartDjEnabled}
                   activeTempoSyncRatio={smartDjState.activeTempoSyncRatio}
+                  activeAutoEqLabel={activeAutoEqLabel}
+                  activeAutoEqEnabled={parametricEqConfig.enabled}
+                  onOpenAutoEqSheet={() => setIsAutoEqSheetOpen(true)}
                 />
               </section>
 
@@ -1626,6 +1651,45 @@ export default function App() {
         }}
         lastTrack={currentTrack}
         stoppedReason={powerSaveReason}
+      />
+
+      {/* Quick Headphone AutoEQ Bottom Sheet & Bundled Database */}
+      <QuickAutoEqSheet
+        isOpen={isAutoEqSheetOpen}
+        onClose={() => setIsAutoEqSheetOpen(false)}
+        parametricEqConfig={parametricEqConfig}
+        activeDeviceLabel={deviceProfileState.currentDeviceLabel}
+        onToggleEnabled={() => {
+          audioEngine.setParametricEqConfig({
+            ...parametricEqConfig,
+            enabled: !parametricEqConfig.enabled,
+          });
+          setParametricEqConfig({ ...audioEngine.parametricEqConfig });
+        }}
+        onSelectDatabaseProfile={(entry) => {
+          audioEngine.applyAutoEqDatabaseProfile(entry);
+          setParametricEqConfig({ ...audioEngine.parametricEqConfig });
+          deviceProfileManagerRef.current?.saveProfileForCurrentDevice(
+            audioEngine.getDeviceAudioProfileSettings()
+          );
+        }}
+        onSelectFlat={() => {
+          audioEngine.applyHeadphoneProfile('flat');
+          setParametricEqConfig({ ...audioEngine.parametricEqConfig });
+          deviceProfileManagerRef.current?.saveProfileForCurrentDevice(
+            audioEngine.getDeviceAudioProfileSettings()
+          );
+        }}
+        onImportTxt={(text) => {
+          const ok = audioEngine.importAutoEqTxt(text);
+          if (ok) {
+            setParametricEqConfig({ ...audioEngine.parametricEqConfig });
+            deviceProfileManagerRef.current?.saveProfileForCurrentDevice(
+              audioEngine.getDeviceAudioProfileSettings()
+            );
+          }
+          return ok;
+        }}
       />
 
       {/* Non-blocking Device Audio Profile Auto-Load Banner */}
