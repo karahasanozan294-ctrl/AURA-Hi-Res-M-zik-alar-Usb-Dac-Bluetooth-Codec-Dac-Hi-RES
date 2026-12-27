@@ -36,6 +36,7 @@ export interface NowPlayingCoverCardProps {
   isPlaying: boolean;
   currentTime?: number;
   duration?: number;
+  currentBpm?: number | null;
   onPlayPause: () => void;
   onNext: () => void;
   onPrevious: () => void;
@@ -67,6 +68,7 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
   isPlaying,
   currentTime,
   duration,
+  currentBpm = null,
   onPlayPause,
   onNext,
   onPrevious,
@@ -1327,6 +1329,11 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
               <p className="text-xs font-medium text-white/70 truncate mt-0.5">
                 {currentTrack?.artist || t.emptyNoMatchesHint}
                 {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
+                {currentBpm !== null && (
+                  <span className="ml-2 inline-flex rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                    {currentBpm} BPM
+                  </span>
+                )}
               </p>
             </div>
             {renderActionRow(true)}
@@ -1355,6 +1362,11 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
               <p className="text-xs sm:text-sm font-medium text-white/65 truncate mt-0.5">
                 {currentTrack?.artist || t.emptyNoMatchesHint}
                 {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
+                {currentBpm !== null && (
+                  <span className="ml-2 inline-flex rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                    {currentBpm} BPM
+                  </span>
+                )}
               </p>
             </div>
             {renderActionRow(true)}
@@ -1402,6 +1414,11 @@ export const NowPlayingCoverCard: React.FC<NowPlayingCoverCardProps> = ({
             <p className="text-xs sm:text-sm font-medium text-white/70 mt-0.5 truncate max-w-full">
               {currentTrack?.artist || t.emptyNoMatchesHint}
               {currentTrack?.album ? ` · ${currentTrack.album}` : ''}
+              {currentBpm !== null && (
+                <span className="ml-2 inline-flex rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                  {currentBpm} BPM
+                </span>
+              )}
             </p>
           </div>
 

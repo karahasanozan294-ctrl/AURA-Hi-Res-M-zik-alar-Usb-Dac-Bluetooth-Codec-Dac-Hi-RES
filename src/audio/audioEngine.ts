@@ -36,6 +36,7 @@ import { convertNativeFilePathToUrl, NativeBridge, NativePlaybackState } from '.
 import { isUsableCoverUrl } from '../utils/metadataFetcher';
 import { extractMetadataFromFile, parseLrcLyrics } from '../utils/lyricsParser';
 import { DriveAuthError, fetchDriveFileBlob, getDriveAccessTokenSync } from '../utils/googleDrive';
+import { BeatMatchDJEngine } from './beatMatchDJEngine';
 
 function getCoverSignature(url: string): string {
   if (!url) return 'none';
@@ -546,8 +547,16 @@ class AudioEngine {
       crossfadeDuration: 3.0,
       bufferAheadEnabled: true,
       gaplessEnabled: true,
+      djModeEnabled: false,
+      syncTempo: true,
+      crossfadeBars: 8,
     }
   );
+  private readonly beatMatchDJ = new BeatMatchDJEngine();
+  public currentBpm: number | null = null;
+  private trackBpmCache = new Map<string, number | null>();
+  private trackBpmJobs = new Map<string, Promise<number | null>>();
+  private tempoRestoreTimer: number | null = null;
   public isTransitioning = false;
   public nextTrack: AudioTrack | null = null;
   private isNextTrackBuffered = false;
@@ -1613,6 +1622,51 @@ class AudioEngine {
     return generated;
   }
 
+  private async detectTrackBpm(track: AudioTrack): Promise<number | null> {
+    if (this.trackBpmCache.has(track.id)) return this.trackBpmCache.get(track.id) ?? null;
+    const existingJob = this.trackBpmJobs.get(track.id);
+    if (existingJob) return existingJob;
+
+    const job = (async () => {
+      try {
+        let audioBuffer = track.buffer;
+        if (!audioBuffer && track.sourceType === 'demo' && this.ctx) {
+          audioBuffer = this.getOrCreateDemoBuffer(track.id, this.ctx);
+        }
+        if (!audioBuffer && track.file && track.file.size <= 32 * 1024 * 1024 && this.ctx) {
+          const encodedAudio = await track.file.arrayBuffer();
+          audioBuffer = await this.ctx.decodeAudioData(encodedAudio.slice(0));
+        }
+        const bpm = audioBuffer ? this.beatMatchDJ.detectBPM(audioBuffer) : null;
+        this.trackBpmCache.set(track.id, bpm);
+        if (this.currentTrack?.id === track.id && this.currentBpm !== bpm) {
+          this.currentBpm = bpm;
+          this.notify();
+        }
+        return bpm;
+      } catch (error) {
+        console.warn(`Could not detect BPM for "${track.title}":`, error);
+        this.trackBpmCache.set(track.id, null);
+        return null;
+      } finally {
+        this.trackBpmJobs.delete(track.id);
+      }
+    })();
+    this.trackBpmJobs.set(track.id, job);
+    return job;
+  }
+
+  private getCrossfadeDuration(trackDuration = this.duration): number {
+    const beatMatchedDuration =
+      this.transitionConfig.djModeEnabled && this.currentBpm
+        ? this.beatMatchDJ.getBeatMatchedFadeDuration(
+            this.currentBpm,
+            this.transitionConfig.crossfadeBars
+          )
+        : this.transitionConfig.crossfadeDuration;
+    return Math.min(beatMatchedDuration, trackDuration * 0.45);
+  }
+
   private syncNativePlaybackNotification() {
     if (!this.currentTrack) return;
     const dur = this.duration || this.currentTrack.duration || 0;
@@ -2252,7 +2306,9 @@ class AudioEngine {
   public preloadNextTrack(track: AudioTrack | null) {
     this.nextTrack = track;
     this.isNextTrackBuffered = false;
-    if (!track || !this.transitionConfig.bufferAheadEnabled) return;
+    if (!track) return;
+    void this.detectTrackBpm(track);
+    if (!this.transitionConfig.bufferAheadEnabled) return;
 
     const standbyEl = this.standbyAudioElement;
 
@@ -2431,8 +2487,8 @@ class AudioEngine {
 
     // 2. Crossfade / Gapless Trigger
     if (this.nextTrack) {
-      const fadeDuration = this.transitionConfig.crossfadeEnabled
-        ? Math.min(this.transitionConfig.crossfadeDuration, duration * 0.45)
+      const fadeDuration = this.transitionConfig.crossfadeEnabled || this.transitionConfig.djModeEnabled
+        ? this.getCrossfadeDuration(duration)
         : 0;
 
       const triggerThreshold = Math.max(0.08, fadeDuration);
@@ -2459,11 +2515,16 @@ class AudioEngine {
 
     const incomingTrack = this.nextTrack;
     const currentDur = this.duration || 10;
-    const fadeDuration = this.transitionConfig.crossfadeEnabled
-      ? Math.min(this.transitionConfig.crossfadeDuration, currentDur * 0.45)
+    const fadeDuration = this.transitionConfig.crossfadeEnabled || this.transitionConfig.djModeEnabled
+      ? this.getCrossfadeDuration(currentDur)
       : 0;
 
     const now = this.ctx.currentTime;
+    const incomingBpm = this.trackBpmCache.get(incomingTrack.id) ?? null;
+    const tempoRatio = this.transitionConfig.djModeEnabled && this.transitionConfig.syncTempo
+      ? this.beatMatchDJ.getTempoMatchRatio(this.currentBpm, incomingBpm)
+      : null;
+    let incomingBufferSource: AudioBufferSourceNode | null = null;
 
     // 1. Prepare incoming deck gain
     if (incomingGain) {
@@ -2489,6 +2550,8 @@ class AudioEngine {
       const source = this.ctx.createBufferSource();
       source.buffer = buf;
       source.loop = this.repeatMode === 'one';
+      if (tempoRatio !== null) source.playbackRate.setValueAtTime(tempoRatio, now);
+      incomingBufferSource = source;
 
       if (incomingDeckId === 'A') {
         if (this.bufferSourceA) {
@@ -2525,6 +2588,7 @@ class AudioEngine {
           incomingElement.load();
         }
         incomingElement.currentTime = 0;
+        incomingElement.playbackRate = tempoRatio ?? 1;
         try {
           if (srcUrl) {
             await incomingElement.play();
@@ -2537,15 +2601,21 @@ class AudioEngine {
 
     // 3. Automate Gains (Equal power crossfade curve)
     if (fadeDuration > 0.05) {
+      const fadeSteps = 64;
+      const fadeInCurve = new Float32Array(fadeSteps);
+      const fadeOutCurve = new Float32Array(fadeSteps);
+      for (let step = 0; step < fadeSteps; step++) {
+        const progress = step / (fadeSteps - 1);
+        fadeInCurve[step] = Math.sin(progress * Math.PI * 0.5);
+        fadeOutCurve[step] = Math.cos(progress * Math.PI * 0.5);
+      }
       if (outgoingGain) {
         outgoingGain.gain.cancelScheduledValues(now);
-        outgoingGain.gain.setValueAtTime(1.0, now);
-        outgoingGain.gain.linearRampToValueAtTime(0.0, now + fadeDuration);
+        outgoingGain.gain.setValueCurveAtTime(fadeOutCurve, now, fadeDuration);
       }
       if (incomingGain) {
         incomingGain.gain.cancelScheduledValues(now);
-        incomingGain.gain.setValueAtTime(0.0, now);
-        incomingGain.gain.linearRampToValueAtTime(1.0, now + fadeDuration);
+        incomingGain.gain.setValueCurveAtTime(fadeInCurve, now, fadeDuration);
       }
     } else {
       // Gapless instantaneous cut (0ms silence)
@@ -2556,7 +2626,20 @@ class AudioEngine {
     // 4. Switch active deck & notify
     this.activeDeck = incomingDeckId;
     this.currentTrack = incomingTrack;
+    this.currentBpm = incomingBpm;
     this.isNextTrackBuffered = false;
+    if (tempoRatio !== null) {
+      if (this.tempoRestoreTimer) clearTimeout(this.tempoRestoreTimer);
+      this.tempoRestoreTimer = window.setTimeout(() => {
+        if (this.activeDeck === incomingDeckId && incomingElement) {
+          incomingElement.playbackRate = 1;
+        }
+        if (incomingBufferSource && incomingBufferSource.playbackRate) {
+          incomingBufferSource.playbackRate.setValueAtTime(1, this.ctx?.currentTime ?? 0);
+        }
+        this.tempoRestoreTimer = null;
+      }, fadeDuration * 1000 + 2000);
+    }
 
     if (this.mediaCallbacks.onTrackTransition) {
       this.mediaCallbacks.onTrackTransition(incomingTrack);
@@ -2602,6 +2685,7 @@ class AudioEngine {
     const seq = ++this.currentSetTrackSeq;
     await this.initContext();
     if (seq !== this.currentSetTrackSeq) return;
+    void this.detectTrackBpm(track);
 
     if (this.transitionTimer) {
       clearTimeout(this.transitionTimer);
@@ -2618,6 +2702,7 @@ class AudioEngine {
 
     this.stopAllAudio();
     this.currentTrack = track;
+    this.currentBpm = this.trackBpmCache.get(track.id) ?? null;
     this.currentTime = 0;
     this.isNextTrackBuffered = false;
     this.isDirectHtmlFallback = false;
@@ -3004,6 +3089,7 @@ class AudioEngine {
     this.currentSetTrackSeq++;
     this.stopAllAudio();
     this.currentTrack = null;
+    this.currentBpm = null;
     this.nextTrack = null;
     this.currentBuffer = null;
     this.nextBuffer = null;
@@ -3026,11 +3112,17 @@ class AudioEngine {
     this.isWinNativePlaying = false;
     this.isDirectHtmlFallback = false;
     this.currentTime = 0;
+    if (this.tempoRestoreTimer) {
+      clearTimeout(this.tempoRestoreTimer);
+      this.tempoRestoreTimer = null;
+    }
     if (this.deckA) {
       this.deckA.currentTime = 0;
+      this.deckA.playbackRate = 1;
     }
     if (this.deckB) {
       this.deckB.currentTime = 0;
+      this.deckB.playbackRate = 1;
     }
     if (this.directFallbackAudio) {
       this.directFallbackAudio.currentTime = 0;
@@ -3132,7 +3224,15 @@ class AudioEngine {
   }
 
   public setTransitionConfig(updates: Partial<PlaybackTransitionConfig>) {
-    this.transitionConfig = { ...this.transitionConfig, ...updates };
+    const crossfadeBars = updates.crossfadeBars;
+    this.transitionConfig = {
+      ...this.transitionConfig,
+      ...updates,
+      crossfadeBars:
+        crossfadeBars === 4 || crossfadeBars === 8 || crossfadeBars === 16
+          ? crossfadeBars
+          : this.transitionConfig.crossfadeBars,
+    };
     saveStoredConfig(STORAGE_KEYS.TRANSITION, this.transitionConfig);
     this.configVersion++;
     this.notify();

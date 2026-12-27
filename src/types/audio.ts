@@ -187,6 +187,9 @@ export interface PlaybackTransitionConfig {
   crossfadeDuration: number; // in seconds (0 to 12s)
   bufferAheadEnabled: boolean;
   gaplessEnabled: boolean;
+  djModeEnabled: boolean;
+  syncTempo: boolean;
+  crossfadeBars: 4 | 8 | 16;
 }
 
 export type ColorMode = 'dark' | 'light';

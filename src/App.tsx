@@ -68,6 +68,7 @@ export default function App() {
 
   const [tracks, setTracks] = useState<AudioTrack[]>([]);
   const [currentTrack, setCurrentTrack] = useState<AudioTrack | null>(null);
+  const [currentBpm, setCurrentBpm] = useState<number | null>(audioEngine.currentBpm);
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(0.85);
   const [isMuted, setIsMuted] = useState(false);
@@ -358,10 +359,15 @@ export default function App() {
     // 3. AudioEngine subscriber (config, play/pause, hardware changes only — zero progress ticks)
     let lastConfigVer = -1;
     let lastIsPlaying = audioEngine.isPlaying;
+    let lastBpm = audioEngine.currentBpm;
     let lastHwSr = audioEngine.getHardwareSampleRate();
     let lastNativeSig = '';
 
     const unsubscribe = audioEngine.subscribe(() => {
+      if (audioEngine.currentBpm !== lastBpm) {
+        lastBpm = audioEngine.currentBpm;
+        setCurrentBpm(lastBpm);
+      }
       if (audioEngine.isPlaying !== lastIsPlaying) {
         lastIsPlaying = audioEngine.isPlaying;
         setIsPlaying(lastIsPlaying);
@@ -1253,6 +1259,7 @@ export default function App() {
               >
                 <NowPlayingCoverCard
                   currentTrack={currentTrack}
+                  currentBpm={currentBpm}
                   isPlaying={isPlaying}
                   onPlayPause={handlePlayPause}
                   onNext={handleNextTrack}
@@ -1438,6 +1445,7 @@ export default function App() {
         audioDiagnostics={audioEngine.getContextDiagnostics()}
         transitionConfig={transitionConfig}
         onTransitionConfigChange={(updates) => audioEngine.setTransitionConfig(updates)}
+        currentBpm={currentBpm}
         eqBands={eqBands}
         onBandChange={(idx, gain) => audioEngine.setEqualizerGain(idx, gain)}
         onApplyPreset={(id) => audioEngine.applyEqPreset(id)}

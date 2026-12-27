@@ -178,6 +178,7 @@ interface SettingsModalProps {
   onDeviceAudioAutoSwitchChange?: (enabled: boolean) => void;
   onDeleteDeviceAudioProfile?: (deviceId: string) => void;
   currentTrack?: AudioTrack | null;
+  currentBpm?: number | null;
   isPlaying?: boolean;
 }
 
@@ -250,8 +251,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDeviceAudioAutoSwitchChange,
   onDeleteDeviceAudioProfile,
   currentTrack,
+  currentBpm = null,
   isPlaying,
 }) => {
+  const beatMatchedFadeDuration =
+    currentBpm && transitionConfig.djModeEnabled
+      ? (60 / currentBpm) * transitionConfig.crossfadeBars * 4
+      : null;
   const { t, language, setLanguage, languageInfo } = useLanguage();
   const activeTrack = currentTrack !== undefined ? currentTrack : audioEngine.getCurrentTrack();
   const activeIsPlaying = isPlaying !== undefined ? isPlaying : audioEngine.isPlaying;
@@ -3422,12 +3428,95 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
+                <section className="rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-4 flex flex-col gap-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-emerald-200">Smart DJ Auto-Mix</h3>
+                    <p className="text-[11px] text-neutral-400 mt-0.5">
+                      Beat-matched dual-deck transitions with automatic tempo analysis.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {([
+                      ['djModeEnabled', 'DJ Beat-Match Crossfade'],
+                      ['syncTempo', 'Tempo Sync (±8%)'],
+                    ] as const).map(([key, label]) => {
+                      const enabled = transitionConfig[key];
+                      const isSync = key === 'syncTempo';
+                      return (
+                        <div
+                          key={key}
+                          className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 flex items-center justify-between gap-3"
+                        >
+                          <span className="text-xs font-semibold text-neutral-200">{label}</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-label={label}
+                            aria-checked={enabled}
+                            disabled={isSync && !transitionConfig.djModeEnabled}
+                            onClick={() => onTransitionConfigChange({ [key]: !enabled })}
+                            className={`relative w-11 h-6 shrink-0 rounded-full transition-colors disabled:opacity-40 ${
+                              enabled ? 'bg-emerald-500' : 'bg-neutral-700'
+                            }`}
+                          >
+                            <span
+                              className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+                                enabled ? 'translate-x-5' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-semibold text-neutral-200">
+                        Crossfade Bar Length
+                      </span>
+                      <span className="text-xs font-mono text-emerald-300">
+                        {beatMatchedFadeDuration === null
+                          ? currentBpm
+                            ? `${transitionConfig.crossfadeBars * 4} beats`
+                            : 'Waiting for BPM'
+                          : `${beatMatchedFadeDuration.toFixed(2)}s`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 mt-3">
+                      {([4, 8, 16] as const).map((bars) => (
+                        <button
+                          key={bars}
+                          type="button"
+                          aria-pressed={transitionConfig.crossfadeBars === bars}
+                          onClick={() => onTransitionConfigChange({ crossfadeBars: bars })}
+                          className={`rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
+                            transitionConfig.crossfadeBars === bars
+                              ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-200'
+                              : 'border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-neutral-200'
+                          }`}
+                        >
+                          {bars} bars
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[10px] text-neutral-500 mt-2">
+                      {currentBpm
+                        ? `At ${currentBpm} BPM: ${transitionConfig.crossfadeBars} bars × 4 beats`
+                        : 'Loads a BPM estimate when an audio buffer is available.'}
+                    </p>
+                  </div>
+                </section>
+
                 {/* Crossfade Duration Slider */}
                 <div className="p-4 rounded-xl bg-neutral-950 border border-neutral-800 flex flex-col gap-3">
                   <div className="flex justify-between items-center text-xs font-mono">
                     <span className="font-semibold text-neutral-300">{t.crossfadeDurLabel}:</span>
                     <span className="font-bold text-amber-400 text-sm">
-                      {transitionConfig.crossfadeDuration === 0
+                      {transitionConfig.djModeEnabled && beatMatchedFadeDuration !== null
+                        ? `${beatMatchedFadeDuration.toFixed(2)}s · beat-matched`
+                        : transitionConfig.crossfadeDuration === 0
                         ? '0s (Gapless)'
                         : `${transitionConfig.crossfadeDuration.toFixed(1)}s`}
                     </span>
@@ -3439,13 +3528,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     max={12}
                     step={0.5}
                     value={transitionConfig.crossfadeDuration}
+                    disabled={transitionConfig.djModeEnabled}
                     onChange={(e) =>
                       onTransitionConfigChange({
                         crossfadeDuration: Number(e.target.value),
                         crossfadeEnabled: Number(e.target.value) > 0,
                       })
                     }
-                    className="w-full accent-amber-400"
+                    className="w-full accent-amber-400 disabled:opacity-40"
                   />
 
                   <div className="grid grid-cols-5 gap-1.5 pt-1">
@@ -3458,13 +3548,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ].map((preset) => (
                       <button
                         key={preset.dur}
+                        disabled={transitionConfig.djModeEnabled}
                         onClick={() =>
                           onTransitionConfigChange({
                             crossfadeDuration: preset.dur,
                             crossfadeEnabled: preset.dur > 0,
                           })
                         }
-                        className={`py-1.5 px-2 rounded-lg text-center border transition-all ${
+                        className={`py-1.5 px-2 rounded-lg text-center border transition-all disabled:opacity-40 ${
                           transitionConfig.crossfadeDuration === preset.dur
                             ? 'bg-amber-400 text-neutral-950 border-amber-400 font-bold'
                             : 'bg-neutral-900 border-neutral-800 text-neutral-400'
