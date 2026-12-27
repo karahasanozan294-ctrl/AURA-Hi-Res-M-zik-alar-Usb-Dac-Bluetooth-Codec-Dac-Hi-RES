@@ -335,6 +335,7 @@ export default function App() {
       if (!perms.notificationsGranted || !perms.storageGranted || perms.bluetoothGranted === false) {
         NativeBridge.requestAllPermissions();
       }
+      NativeBridge.widgetBridgeReady();
     }
 
     // 3. AudioEngine subscriber (config, play/pause, hardware changes only — zero progress ticks)
@@ -913,6 +914,29 @@ export default function App() {
       cancelled = true;
     };
   }, [currentTrack?.id, currentTrack?.coverUrl]);
+
+  useEffect(() => {
+    if (!NativeBridge.isNativeApk()) return;
+    let cancelled = false;
+    const title = currentTrack?.title || 'AURA Hi RES Müzik Çalar';
+    const artist = currentTrack?.artist || 'Hi-Res Audio';
+    const rawCover = currentTrack?.coverUrl || '';
+    const coverCandidate = isUsableCoverUrl(rawCover) ? rawCover : '';
+
+    if (coverCandidate.startsWith('blob:')) {
+      NativeBridge.updateWidgetState(title, artist, isPlaying, '');
+      void NativeBridge.resolveNativeCoverUrl(coverCandidate).then((resolved) => {
+        if (cancelled) return;
+        NativeBridge.updateWidgetState(title, artist, isPlaying, resolved);
+      });
+    } else {
+      NativeBridge.updateWidgetState(title, artist, isPlaying, coverCandidate);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.coverUrl, isPlaying]);
 
   const handleAddFiles = async (fileList: FileList) => {
     const newTracks: AudioTrack[] = [];

@@ -214,7 +214,12 @@ interface AuraSubNativeInterface {
     coverUrl: string
   ): void;
   updatePlaybackPosition?(positionMs: number, durationMs: number, isPlaying: boolean): void;
-  updateWidgetState?(title: string, artist: string, isPlaying: boolean): void;
+  updateWidgetState?(
+    title: string,
+    artist: string,
+    isPlaying: boolean,
+    coverUrl?: string
+  ): void;
   widgetBridgeReady?(): void;
   hidePlaybackNotification(): void;
   nativeLoadAndPlay?(filePath: string, preferUsb: boolean, preferBluetooth: boolean, bypassMixer: boolean): boolean;
@@ -643,13 +648,78 @@ export const NativeBridge = {
     }
   },
 
-  updateWidgetState(title: string, artist: string, isPlaying: boolean): void {
+  async resolveNativeCoverUrl(rawCoverUrl?: string): Promise<string> {
+    if (typeof window === 'undefined' || !rawCoverUrl) return '';
+    const trimmed = rawCoverUrl.trim();
+    if (!trimmed || trimmed.startsWith('data:image/svg') || trimmed.startsWith('content://media/external/audio/albumart')) {
+      return '';
+    }
+    if (!trimmed.startsWith('blob:')) {
+      return trimmed;
+    }
+    const cache = (this as unknown as { _blobCoverCache?: Map<string, string> })._blobCoverCache
+      ?? ((this as unknown as { _blobCoverCache: Map<string, string> })._blobCoverCache = new Map());
+    const cached = cache.get(trimmed);
+    if (cached !== undefined) return cached;
+    try {
+      const resp = await fetch(trimmed);
+      if (!resp.ok) return '';
+      const blob = await resp.blob();
+      const bitmapUrl = URL.createObjectURL(blob);
+      const dataUrl = await new Promise<string>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxDim = 256;
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const w = Math.max(1, Math.round((img.width || maxDim) * scale));
+            const h = Math.max(1, Math.round((img.height || maxDim) * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve('');
+              return;
+            }
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', 0.86));
+          } catch {
+            resolve('');
+          } finally {
+            URL.revokeObjectURL(bitmapUrl);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(bitmapUrl);
+          resolve('');
+        };
+        img.src = bitmapUrl;
+      });
+      if (cache.size > 32) {
+        const firstKey = cache.keys().next().value;
+        if (firstKey) cache.delete(firstKey);
+      }
+      cache.set(trimmed, dataUrl);
+      return dataUrl;
+    } catch {
+      return '';
+    }
+  },
+
+  updateWidgetState(
+    title: string,
+    artist: string,
+    isPlaying: boolean,
+    coverUrl = ''
+  ): void {
     if (typeof window === 'undefined' || !window.AuraSubNative?.updateWidgetState) return;
     try {
       window.AuraSubNative.updateWidgetState(
         title || 'AURA Hi RES Müzik Çalar',
         artist || 'Hi-Res Audio',
-        isPlaying
+        isPlaying,
+        coverUrl || ''
       );
     } catch (error) {
       console.warn('Native widget state update failed:', error);

@@ -278,3 +278,15 @@ export interface ParametricEqConfig {
   preAmpDb: number;
   bands: ParametricEqBand[];
 }
+
+export interface DeviceAudioProfileSettings {
+  eqBands: number[];
+  parametricEqConfig: ParametricEqConfig;
+  subConfig: SubwooferConfig;
+  dolbyConfig: DolbyAudioConfig;
+  viperConfig: ViperConfig;
+  binauralConfig: Record<string, unknown>;
+  preAmpGainDb: number;
+  limiterEnabled: boolean;
+}
+

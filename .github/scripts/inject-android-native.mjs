@@ -38,8 +38,27 @@ if (fs.existsSync(manifestPath)) {
       '    <service android:name=".AuraPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>'
     );
   }
+  if (!manifest.includes('AuraSubWidgetProvider')) {
+    manifest = manifest.replace(
+      '</application>',
+      [
+        '        <receiver android:name=".AuraSubWidgetProvider" android:exported="true">',
+        '            <intent-filter>',
+        '                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />',
+        '            </intent-filter>',
+        '            <meta-data android:name="android.appwidget.provider" android:resource="@xml/aurasub_widget_info" />',
+        '        </receiver>',
+        '        <receiver android:name=".AuraSubWidgetCommandReceiver" android:exported="false">',
+        '            <intent-filter>',
+        '                <action android:name="app.aurasub.hiresplayer.ACTION_WIDGET_COMMAND" />',
+        '            </intent-filter>',
+        '        </receiver>',
+        '    </application>',
+      ].join('\n')
+    );
+  }
   fs.writeFileSync(manifestPath, manifest, 'utf8');
-  console.log('Updated AndroidManifest.xml with largeHeap, AuraPlaybackService, audio, storage, bluetooth & notification permissions.');
+  console.log('Updated AndroidManifest.xml with largeHeap, AuraPlaybackService, widget receivers, audio, storage, bluetooth & notification permissions.');
 }
 
 const stringsXmlPath = path.join('android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
@@ -48,8 +67,21 @@ if (fs.existsSync(stringsXmlPath)) {
   stringsXml = stringsXml
     .replace(/<string name="app_name">.*?<\/string>/g, '<string name="app_name">AURA Hi RES Müzik Çalar</string>')
     .replace(/<string name="title_activity_main">.*?<\/string>/g, '<string name="title_activity_main">AURA Hi RES Müzik Çalar</string>');
+  if (!stringsXml.includes('widget_aurasub_description')) {
+    stringsXml = stringsXml.replace(
+      '</resources>',
+      [
+        '    <string name="widget_aurasub_description">AURA Hi RES Müzik Çalar Kontrol Widget\\\'ı</string>',
+        '    <string name="widget_aurasub_cover_desc">Albüm kapağı</string>',
+        '    <string name="widget_aurasub_prev">Önceki parça</string>',
+        '    <string name="widget_aurasub_play_pause">Oynat veya duraklat</string>',
+        '    <string name="widget_aurasub_next">Sonraki parça</string>',
+        '</resources>',
+      ].join('\n')
+    );
+  }
   fs.writeFileSync(stringsXmlPath, stringsXml, 'utf8');
-  console.log('Updated Android strings.xml app_name to AURA Hi RES Müzik Çalar.');
+  console.log('Updated Android strings.xml app_name and widget labels.');
 }
 
 const valuesDir = path.join('android', 'app', 'src', 'main', 'res', 'values');
@@ -874,6 +906,8 @@ public class MainActivity extends BridgeActivity {
     private static final String ACTION_MEDIA_CLOSE = "app.aurasub.hiresplayer.ACTION_CLOSE";
 
     public static volatile MainActivity activeInstance = null;
+    public static volatile boolean widgetBridgeReady = false;
+    private static volatile String pendingWidgetCommand = null;
     public static volatile MediaSession.Token sharedSessionToken = null;
     public static volatile String sharedTitle = "AURA Hi RES Müzik Çalar";
     public static volatile String sharedArtist = "Hi-Res Audio";
@@ -897,6 +931,7 @@ public class MainActivity extends BridgeActivity {
     private volatile Bitmap cachedCoverBitmap = null;
     private final LruCache<String, Bitmap> coverBitmapCache = new LruCache<>(20);
     private final AtomicLong notifGeneration = new AtomicLong(0);
+    private final AtomicLong widgetArtGeneration = new AtomicLong(0);
     private final Object libraryFileLock = new Object();
     private final Object dspLock = new Object();
     private PowerManager.WakeLock playbackWakeLock = null;
@@ -1791,6 +1826,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activeInstance = this;
+        widgetBridgeReady = false;
         setupSystemBarInsets();
         createNotificationChannel();
         initBluetoothProfileProxy();
@@ -1801,6 +1837,7 @@ public class MainActivity extends BridgeActivity {
             ws.setAllowContentAccess(true);
             getBridge().getWebView().addJavascriptInterface(new AuraSubNativeBridge(), "AuraSubNative");
         }
+        AuraSubWidgetProvider.updateWidgetState(this, sharedTitle, sharedArtist, sharedIsPlaying, sharedArtwork, false);
     }
 
     private synchronized void updatePlaybackWakeLock(boolean active) {
@@ -1861,6 +1898,7 @@ public class MainActivity extends BridgeActivity {
         if (activeInstance == this) {
             activeInstance = null;
         }
+        widgetBridgeReady = false;
         stopNativePlayback();
         updatePlaybackWakeLock(false);
         stopForegroundPlaybackService();
@@ -1900,6 +1938,39 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private static synchronized void queueWidgetCommand(String command) {
+        pendingWidgetCommand = command;
+    }
+
+    private static synchronized String acceptWidgetCommand(String command) {
+        String cmd = pendingWidgetCommand;
+        if (cmd == null) return command;
+        if (command == null) {
+            pendingWidgetCommand = null;
+            return cmd;
+        }
+        return cmd;
+    }
+
+    public static void dispatchWidgetCommand(Context context, String command) {
+        if (!"prev".equals(command) && !"toggle".equals(command) && !"next".equals(command)) {
+            return;
+        }
+        MainActivity inst = activeInstance;
+        if (inst != null && widgetBridgeReady) {
+            inst.dispatchMediaCommandToJs(command, 0.0);
+            return;
+        }
+        queueWidgetCommand(command);
+        if (inst == null && context != null) {
+            try {
+                Intent launchIntent = new Intent(context, MainActivity.class);
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                context.startActivity(launchIntent);
+            } catch (Throwable ignored) {}
+        }
+    }
+
     public static void closeStaticAppAndStopPlayback() {
         MainActivity inst = activeInstance;
         if (inst != null) {
@@ -1913,6 +1984,9 @@ public class MainActivity extends BridgeActivity {
                 dispatchMediaCommandToJs("close", 0.0);
             } catch (Throwable ignored) {}
             sharedIsPlaying = false;
+            try {
+                AuraSubWidgetProvider.updateWidgetState(MainActivity.this, sharedTitle, sharedArtist, false, sharedArtwork, false);
+            } catch (Throwable ignored) {}
             try {
                 stopNativePlayback();
             } catch (Throwable ignored) {}
@@ -2509,6 +2583,11 @@ public class MainActivity extends BridgeActivity {
             publishMediaSessionMetadata(safeTitle, safeArtist, safeSpec, durationMs, safeCoverUrl, syncArt);
             updateMediaSessionState(positionMs, durationMs, isPlaying);
             updateForegroundPlaybackService(isPlaying, safeTitle, safeArtist, safeSpec);
+            if (!needAsyncArt) {
+                AuraSubWidgetProvider.updateWidgetState(MainActivity.this, safeTitle, safeArtist, isPlaying, syncArt, trackOrCoverChanged && safeCoverUrl.isEmpty());
+            } else {
+                AuraSubWidgetProvider.updateWidgetState(MainActivity.this, safeTitle, safeArtist, isPlaying, syncArt, false);
+            }
             if (!isNotificationGranted() || needAsyncArt) return;
             try {
                 Notification notif = buildPlaybackNotification(
@@ -2536,6 +2615,7 @@ public class MainActivity extends BridgeActivity {
                     publishMediaSessionMetadata(safeTitle, safeArtist, safeSpec, durationMs, safeCoverUrl, finalArt);
                     updateMediaSessionState(positionMs, durationMs, sharedIsPlaying);
                     updateForegroundPlaybackService(sharedIsPlaying, safeTitle, safeArtist, safeSpec);
+                    AuraSubWidgetProvider.updateWidgetState(MainActivity.this, safeTitle, safeArtist, sharedIsPlaying, finalArt, false);
                     if (!isNotificationGranted()) return;
                     Notification notif = buildPlaybackNotification(
                             MainActivity.this, safeTitle, safeArtist, safeSpec, sharedIsPlaying, finalArt, sharedSessionToken
@@ -3626,6 +3706,104 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void updateWidgetState(String title, String artist, boolean isPlaying) {
+            updateWidgetState(title, artist, isPlaying, "");
+        }
+
+        @JavascriptInterface
+        public void updateWidgetState(String title, String artist, boolean isPlaying, String coverUrl) {
+            final String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "AURA Hi RES Müzik Çalar";
+            final String safeArtist = (artist != null && !artist.trim().isEmpty()) ? artist.trim() : "Hi-Res Audio";
+            final String safeCoverUrl = sanitizeNotificationCoverUrl(coverUrl);
+            final long gen = widgetArtGeneration.incrementAndGet();
+
+            final boolean trackChanged = !safeTitle.equals(sharedTitle) || !safeArtist.equals(sharedArtist);
+            final boolean coverChanged = !safeCoverUrl.isEmpty() && !safeCoverUrl.equals(sharedCoverUrl);
+
+            sharedTitle = safeTitle;
+            sharedArtist = safeArtist;
+            sharedIsPlaying = isPlaying;
+
+            Bitmap syncArt = null;
+            if (!safeCoverUrl.isEmpty()) {
+                syncArt = coverBitmapCache.get(safeCoverUrl);
+                if ((syncArt == null || syncArt.isRecycled()) && isImmediateLocalCoverSource(safeCoverUrl)) {
+                    syncArt = resolveArtworkBitmapReal(safeCoverUrl);
+                }
+                if (syncArt != null && !syncArt.isRecycled()) {
+                    sharedArtwork = syncArt;
+                    sharedCoverUrl = safeCoverUrl;
+                } else if (trackChanged || coverChanged) {
+                    sharedArtwork = null;
+                    sharedCoverUrl = safeCoverUrl;
+                }
+            } else if (!trackChanged && sharedArtwork != null && !sharedArtwork.isRecycled()) {
+                syncArt = sharedArtwork;
+            } else if (trackChanged) {
+                sharedArtwork = null;
+                sharedCoverUrl = "";
+            }
+
+            final Bitmap immediateBitmap = (syncArt != null && !syncArt.isRecycled()) ? syncArt : null;
+            final boolean needAsync = !safeCoverUrl.isEmpty() && immediateBitmap == null;
+            final boolean clearCachedArt = trackChanged && safeCoverUrl.isEmpty() && immediateBitmap == null;
+
+            runOnUiThread(() -> {
+                if (gen != widgetArtGeneration.get()) return;
+                AuraSubWidgetProvider.updateWidgetState(
+                        MainActivity.this,
+                        safeTitle,
+                        safeArtist,
+                        isPlaying,
+                        immediateBitmap,
+                        clearCachedArt
+                );
+            });
+
+            if (!needAsync) return;
+
+            new Thread(() -> {
+                Bitmap artwork = resolveArtworkBitmapReal(safeCoverUrl);
+                if (gen != widgetArtGeneration.get()) return;
+                if (artwork != null && !artwork.isRecycled()) {
+                    sharedArtwork = artwork;
+                    sharedCoverUrl = safeCoverUrl;
+                }
+                final Bitmap finalArt = (artwork != null && !artwork.isRecycled()) ? artwork : null;
+                runOnUiThread(() -> {
+                    if (gen != widgetArtGeneration.get()) return;
+                    AuraSubWidgetProvider.updateWidgetState(
+                            MainActivity.this,
+                            safeTitle,
+                            safeArtist,
+                            sharedIsPlaying,
+                            finalArt,
+                            false
+                    );
+                });
+            }, "AuraSub-WidgetArt").start();
+        }
+
+        @JavascriptInterface
+        public void widgetBridgeReady() {
+            widgetBridgeReady = true;
+            String queued = acceptWidgetCommand(null);
+            if (queued != null) {
+                dispatchMediaCommandToJs(queued, 0.0);
+            }
+            runOnUiThread(() ->
+                    AuraSubWidgetProvider.updateWidgetState(
+                            MainActivity.this,
+                            sharedTitle,
+                            sharedArtist,
+                            sharedIsPlaying,
+                            sharedArtwork,
+                            false
+                    )
+            );
+        }
+
+        @JavascriptInterface
         public void hidePlaybackNotification() {
             updatePlaybackWakeLock(false);
             stopForegroundPlaybackService();
@@ -3633,6 +3811,14 @@ public class MainActivity extends BridgeActivity {
                 try {
                     NotificationManagerCompat.from(MainActivity.this).cancel(NOTIFICATION_ID);
                 } catch (Exception ignored) {}
+                AuraSubWidgetProvider.updateWidgetState(
+                        MainActivity.this,
+                        sharedTitle,
+                        sharedArtist,
+                        false,
+                        sharedArtwork,
+                        false
+                );
             });
         }
 
@@ -6351,4 +6537,472 @@ const javaFilePath = path.join(javaDir, 'MainActivity.java');
 fs.writeFileSync(javaFilePath, mainActivityJava, 'utf8');
 const serviceFilePath = path.join(javaDir, 'AuraPlaybackService.java');
 fs.writeFileSync(serviceFilePath, playbackServiceJava, 'utf8');
-console.log('Successfully generated native MainActivity.java & AuraPlaybackService.java at:', javaDir);
+
+const widgetCommandReceiverJava = `package app.aurasub.hiresplayer;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+
+public class AuraSubWidgetCommandReceiver extends BroadcastReceiver {
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (intent == null) return;
+        if (!AuraSubWidgetProvider.ACTION_WIDGET_COMMAND.equals(intent.getAction())) return;
+        String command = intent.getStringExtra(AuraSubWidgetProvider.EXTRA_COMMAND);
+        if (command == null || command.isEmpty()) return;
+        MainActivity.dispatchWidgetCommand(context, command);
+    }
+}
+`;
+
+const widgetProviderJava = `package app.aurasub.hiresplayer;
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.os.Build;
+import android.widget.RemoteViews;
+
+import java.io.File;
+import java.io.FileOutputStream;
+
+public class AuraSubWidgetProvider extends AppWidgetProvider {
+    public static final String ACTION_WIDGET_COMMAND = "app.aurasub.hiresplayer.ACTION_WIDGET_COMMAND";
+    public static final String EXTRA_COMMAND = "command";
+    private static final String PREFS_NAME = "aurasub_widget_prefs";
+    private static final String KEY_TITLE = "title";
+    private static final String KEY_ARTIST = "artist";
+    private static final String CACHE_FILE_NAME = "aurasub_widget_art.jpg";
+    private static final int ART_TARGET_PX = 220;
+    private static final float ART_CORNER_PX = 30f;
+
+    @Override
+    public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+        if (context == null || appWidgetManager == null || appWidgetIds == null) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String fallbackTitle = prefs.getString(KEY_TITLE, "AURA Hi RES Müzik Çalar");
+        String fallbackArtist = prefs.getString(KEY_ARTIST, "Hi-Res Audio");
+        String title = (MainActivity.sharedTitle != null && !MainActivity.sharedTitle.isEmpty())
+                ? MainActivity.sharedTitle
+                : fallbackTitle;
+        String artist = (MainActivity.sharedArtist != null && !MainActivity.sharedArtist.isEmpty())
+                ? MainActivity.sharedArtist
+                : fallbackArtist;
+        boolean isPlaying = MainActivity.activeInstance != null && MainActivity.sharedIsPlaying;
+        Bitmap art = resolveBestBitmap(context, MainActivity.sharedArtwork);
+        RemoteViews views = buildRemoteViews(context, title, artist, isPlaying, art);
+        for (int appWidgetId : appWidgetIds) {
+            appWidgetManager.updateAppWidget(appWidgetId, views);
+        }
+    }
+
+    public static void updateWidgetState(Context context, String title, String artist, boolean isPlaying) {
+        updateWidgetState(context, title, artist, isPlaying, MainActivity.sharedArtwork, false);
+    }
+
+    public static void updateWidgetState(
+            Context context,
+            String title,
+            String artist,
+            boolean isPlaying,
+            Bitmap artwork,
+            boolean clearCachedArt
+    ) {
+        if (context == null) return;
+        String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "AURA Hi RES Müzik Çalar";
+        String safeArtist = (artist != null && !artist.trim().isEmpty()) ? artist.trim() : "Hi-Res Audio";
+
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_TITLE, safeTitle)
+                    .putString(KEY_ARTIST, safeArtist)
+                    .apply();
+        } catch (Throwable ignored) {}
+
+        if (clearCachedArt) {
+            deleteCachedArtFile(context);
+        } else if (artwork != null && !artwork.isRecycled()) {
+            persistArtFileAsync(context.getApplicationContext(), artwork);
+        }
+
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        if (manager == null) return;
+        ComponentName provider = new ComponentName(context, AuraSubWidgetProvider.class);
+        int[] ids = manager.getAppWidgetIds(provider);
+        if (ids == null || ids.length == 0) return;
+
+        Bitmap resolvedArt = clearCachedArt ? null : resolveBestBitmap(context, artwork);
+        RemoteViews views = buildRemoteViews(context, safeTitle, safeArtist, isPlaying, resolvedArt);
+        for (int id : ids) {
+            manager.updateAppWidget(id, views);
+        }
+    }
+
+    private static Bitmap resolveBestBitmap(Context context, Bitmap candidate) {
+        if (candidate != null && !candidate.isRecycled()) {
+            return candidate;
+        }
+        try {
+            File f = new File(context.getFilesDir(), CACHE_FILE_NAME);
+            if (f.exists() && f.isFile() && f.length() > 0) {
+                return BitmapFactory.decodeFile(f.getAbsolutePath());
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static void deleteCachedArtFile(Context context) {
+        try {
+            File f = new File(context.getFilesDir(), CACHE_FILE_NAME);
+            if (f.exists()) {
+                f.delete();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void persistArtFileAsync(Context appCtx, Bitmap source) {
+        final Bitmap rounded = createRoundedCoverBitmap(source);
+        if (rounded == null) return;
+        new Thread(() -> {
+            File target = new File(appCtx.getFilesDir(), CACHE_FILE_NAME);
+            try (FileOutputStream fos = new FileOutputStream(target)) {
+                rounded.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+            } catch (Throwable ignored) {
+            } finally {
+                try { rounded.recycle(); } catch (Throwable ignored) {}
+            }
+        }, "AuraSub-WidgetCache").start();
+    }
+
+    private static Bitmap createRoundedCoverBitmap(Bitmap source) {
+        if (source == null || source.isRecycled() || source.getWidth() <= 0 || source.getHeight() <= 0) {
+            return null;
+        }
+        try {
+            int sw = source.getWidth();
+            int sh = source.getHeight();
+            int cropSize = Math.min(sw, sh);
+            int cropX = Math.max(0, (sw - cropSize) / 2);
+            int cropY = Math.max(0, (sh - cropSize) / 2);
+
+            Bitmap square = Bitmap.createBitmap(source, cropX, cropY, cropSize, cropSize);
+            Bitmap scaled = (cropSize == ART_TARGET_PX)
+                    ? square
+                    : Bitmap.createScaledBitmap(square, ART_TARGET_PX, ART_TARGET_PX, true);
+            if (scaled != square && square != source) {
+                square.recycle();
+            }
+
+            Bitmap output = Bitmap.createBitmap(ART_TARGET_PX, ART_TARGET_PX, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(output);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setShader(new BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+            RectF rect = new RectF(0f, 0f, ART_TARGET_PX, ART_TARGET_PX);
+            canvas.drawRoundRect(rect, ART_CORNER_PX, ART_CORNER_PX, paint);
+
+            if (scaled != source) {
+                scaled.recycle();
+            }
+            return output;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static PendingIntent buildOpenAppIntent(Context context) {
+        Intent launchIntent = new Intent(context, MainActivity.class);
+        launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        int flags = Build.VERSION.SDK_INT >= 23
+                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+        return PendingIntent.getActivity(context, 200, launchIntent, flags);
+    }
+
+    private static PendingIntent buildCommandIntent(Context context, String command, int requestCode) {
+        Intent intent = new Intent(context, AuraSubWidgetCommandReceiver.class);
+        intent.setAction(ACTION_WIDGET_COMMAND);
+        intent.putExtra(EXTRA_COMMAND, command);
+        int flags = Build.VERSION.SDK_INT >= 23
+                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+        return PendingIntent.getBroadcast(context, requestCode, intent, flags);
+    }
+
+    private static RemoteViews buildRemoteViews(
+            Context context,
+            String title,
+            String artist,
+            boolean isPlaying,
+            Bitmap artwork
+    ) {
+        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_aurasub_player);
+        views.setTextViewText(R.id.widget_track_title, title);
+        views.setTextViewText(R.id.widget_track_artist, artist);
+        views.setImageViewResource(
+                R.id.widget_btn_play_pause,
+                isPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play
+        );
+
+        Bitmap roundedArt = createRoundedCoverBitmap(artwork);
+        if (roundedArt != null) {
+            views.setImageViewBitmap(R.id.widget_album_art, roundedArt);
+        } else {
+            views.setImageViewResource(R.id.widget_album_art, R.drawable.ic_widget_cover_placeholder);
+        }
+
+        PendingIntent openAppPi = buildOpenAppIntent(context);
+        views.setOnClickPendingIntent(R.id.widget_art_container, openAppPi);
+        views.setOnClickPendingIntent(R.id.widget_info_container, openAppPi);
+
+        views.setOnClickPendingIntent(R.id.widget_btn_prev, buildCommandIntent(context, "prev", 201));
+        views.setOnClickPendingIntent(R.id.widget_btn_play_pause, buildCommandIntent(context, "toggle", 202));
+        views.setOnClickPendingIntent(R.id.widget_btn_next, buildCommandIntent(context, "next", 203));
+        return views;
+    }
+}
+`;
+
+fs.writeFileSync(path.join(javaDir, 'AuraSubWidgetCommandReceiver.java'), widgetCommandReceiverJava, 'utf8');
+fs.writeFileSync(path.join(javaDir, 'AuraSubWidgetProvider.java'), widgetProviderJava, 'utf8');
+
+const resDir = path.join('android', 'app', 'src', 'main', 'res');
+const drawableDir = path.join(resDir, 'drawable');
+const layoutDir = path.join(resDir, 'layout');
+const xmlDir = path.join(resDir, 'xml');
+fs.mkdirSync(drawableDir, { recursive: true });
+fs.mkdirSync(layoutDir, { recursive: true });
+fs.mkdirSync(xmlDir, { recursive: true });
+
+fs.writeFileSync(
+  path.join(drawableDir, 'widget_aurasub_background.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:angle="135"
+        android:startColor="#F2141821"
+        android:endColor="#F20B0D12" />
+    <corners android:radius="24dp" />
+    <stroke android:width="1dp" android:color="#2EFFFFFF" />
+</shape>
+`,
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'widget_aurasub_cover_bg.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:angle="135"
+        android:startColor="#FF231B12"
+        android:endColor="#FF12151E" />
+    <corners android:radius="14dp" />
+    <stroke android:width="1dp" android:color="#3AF59E0B" />
+</shape>
+`,
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'widget_aurasub_button.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#1AFFFFFF" />
+    <stroke android:width="1dp" android:color="#2EFFFFFF" />
+</shape>
+`,
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'widget_aurasub_play_button.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#33F59E0B" />
+    <stroke android:width="1.25dp" android:color="#AAF59E0B" />
+</shape>
+`,
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'ic_widget_cover_placeholder.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="86dp"
+    android:height="86dp"
+    android:viewportWidth="86"
+    android:viewportHeight="86">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#3AF59E0B"
+        android:strokeWidth="2"
+        android:pathData="M43,19 A24,24 0 1,0 43,67 A24,24 0 1,0 43,19 Z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M48,26 L48,47.2 C46.8,46.4 45.2,46 43.5,46 C39.4,46 36,49.1 36,53 C36,56.9 39.4,60 43.5,60 C47.6,60 51,56.9 51,53 L51,33 L58,35 L58,29 L48,26 Z" />
+</vector>
+`,
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(layoutDir, 'widget_aurasub_player.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_aurasub_background"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="12dp">
+
+    <FrameLayout
+        android:id="@+id/widget_art_container"
+        android:layout_width="86dp"
+        android:layout_height="86dp"
+        android:layout_marginEnd="12dp"
+        android:background="@drawable/widget_aurasub_cover_bg">
+
+        <ImageView
+            android:id="@+id/widget_album_art"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/widget_aurasub_cover_desc"
+            android:scaleType="centerCrop"
+            android:src="@drawable/ic_widget_cover_placeholder" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/widget_info_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_brand_tag"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:letterSpacing="0.1"
+                android:maxLines="1"
+                android:text="AURA HI-RES"
+                android:textColor="#FBBF24"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_track_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="AURA Hi RES Müzik Çalar"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_track_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Hi-Res Audio"
+                android:textColor="#B8C0CC"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/widget_btn_prev"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/widget_aurasub_button"
+                android:contentDescription="@string/widget_aurasub_prev"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@android:drawable/ic_media_previous"
+                android:tint="#F3F4F6" />
+
+            <ImageButton
+                android:id="@+id/widget_btn_play_pause"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/widget_aurasub_play_button"
+                android:contentDescription="@string/widget_aurasub_play_pause"
+                android:padding="10dp"
+                android:scaleType="centerInside"
+                android:src="@android:drawable/ic_media_play"
+                android:tint="#FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/widget_btn_next"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/widget_aurasub_button"
+                android:contentDescription="@string/widget_aurasub_next"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@android:drawable/ic_media_next"
+                android:tint="#F3F4F6" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
+`,
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(xmlDir, 'aurasub_widget_info.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="96dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:minResizeWidth="180dp"
+    android:minResizeHeight="72dp"
+    android:maxResizeWidth="520dp"
+    android:maxResizeHeight="260dp"
+    android:updatePeriodMillis="0"
+    android:initialLayout="@layout/widget_aurasub_player"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:description="@string/widget_aurasub_description" />
+`,
+  'utf8'
+);
+
+console.log('Successfully generated native MainActivity.java, AuraPlaybackService.java, and AURA Home Widget resources at:', javaDir);

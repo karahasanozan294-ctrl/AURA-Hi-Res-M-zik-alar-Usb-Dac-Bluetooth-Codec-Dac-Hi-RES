@@ -1539,14 +1539,15 @@ class AudioEngine {
 
   private syncNativePlaybackNotification() {
     if (!this.currentTrack) return;
-    const dur = this.duration || this.currentTrack.duration || 0;
-    const rawCover = this.currentTrack.coverUrl || '';
+    const trackSnapshot = this.currentTrack;
+    const dur = this.duration || trackSnapshot.duration || 0;
+    const rawCover = trackSnapshot.coverUrl || '';
     const cover = isUsableCoverUrl(rawCover) ? rawCover : '';
     const activeBits =
       this.isNativeDirectPlaying && this.nativeDirectState?.pcmBits
         ? String(this.nativeDirectState.pcmBits)
-        : this.dacConfig.bitDepth || this.currentTrack.bitDepth;
-    const key = `${this.currentTrack.id}|${this.currentTrack.title}|${this.currentTrack.artist}|${activeBits}|${this.isPlaying}|${Math.round(dur)}|${getCoverSignature(cover)}`;
+        : this.dacConfig.bitDepth || trackSnapshot.bitDepth;
+    const key = `${trackSnapshot.id}|${trackSnapshot.title}|${trackSnapshot.artist}|${activeBits}|${this.isPlaying}|${Math.round(dur)}|${getCoverSignature(cover)}`;
     if (key === this.lastNotificationStateKey) {
       const now = Date.now();
       if (this.isPlaying && now - this.lastPositionSyncMs >= 1000) {
@@ -1558,16 +1559,62 @@ class AudioEngine {
     this.lastNotificationStateKey = key;
     this.lastPositionSyncMs = Date.now();
 
-    const spec = `${this.currentTrack.format} · ${activeBits}-Bit PCM · ${(
-      this.currentTrack.sampleRate / 1000
+    const spec = `${trackSnapshot.format} · ${activeBits}-Bit PCM · ${(
+      trackSnapshot.sampleRate / 1000
     ).toFixed(1)} kHz`;
+    const isPlayingSnapshot = this.isPlaying;
+    const currentPosSnapshot = this.currentTime;
+
+    if (cover.startsWith('blob:') && NativeBridge.isNativeApk()) {
+      NativeBridge.showPlaybackNotification(
+        trackSnapshot.title,
+        trackSnapshot.artist,
+        spec,
+        isPlayingSnapshot,
+        dur,
+        currentPosSnapshot,
+        ''
+      );
+      NativeBridge.updateWidgetState(
+        trackSnapshot.title,
+        trackSnapshot.artist,
+        isPlayingSnapshot,
+        ''
+      );
+      void NativeBridge.resolveNativeCoverUrl(cover).then((dataCover) => {
+        if (!dataCover || this.currentTrack?.id !== trackSnapshot.id) return;
+        NativeBridge.showPlaybackNotification(
+          trackSnapshot.title,
+          trackSnapshot.artist,
+          spec,
+          this.isPlaying,
+          this.duration || trackSnapshot.duration || 0,
+          this.currentTime,
+          dataCover
+        );
+        NativeBridge.updateWidgetState(
+          trackSnapshot.title,
+          trackSnapshot.artist,
+          this.isPlaying,
+          dataCover
+        );
+      });
+      return;
+    }
+
     NativeBridge.showPlaybackNotification(
-      this.currentTrack.title,
-      this.currentTrack.artist,
+      trackSnapshot.title,
+      trackSnapshot.artist,
       spec,
-      this.isPlaying,
+      isPlayingSnapshot,
       dur,
-      this.currentTime,
+      currentPosSnapshot,
+      cover
+    );
+    NativeBridge.updateWidgetState(
+      trackSnapshot.title,
+      trackSnapshot.artist,
+      isPlayingSnapshot,
       cover
     );
   }
