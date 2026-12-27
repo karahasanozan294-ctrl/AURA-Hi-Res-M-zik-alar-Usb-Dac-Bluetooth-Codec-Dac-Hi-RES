@@ -100,6 +100,9 @@ export interface NativePlaybackState {
   btCodecVerified?: boolean;
   btPrivilegedBlocked?: boolean;
   isDirectBypassActive: boolean;
+  dsdActive?: boolean;
+  dsdFormatLabel?: string;
+  dsdDopLocked?: boolean;
 }
 
 export interface NativeMeterTelemetry {
@@ -108,6 +111,7 @@ export interface NativeMeterTelemetry {
   leftPeak: number;
   rightPeak: number;
   subEnergy: number;
+  limiterGrDb?: number;
   spectrum: number[];
 }
 
@@ -129,6 +133,11 @@ export interface NativeDspConfig {
   sampleRateMode?: string;
   targetSampleRate?: number;
   pipeline64Bit?: string;
+  dsdMode?: string;
+  crossfeedMode?: string;
+  ditherEnabled?: boolean;
+  noiseShapingEnabled?: boolean;
+  sincResamplerEnabled?: boolean;
   eqGains: number[];
   dolbyEnabled?: boolean;
   dolbyProfile?: string;
@@ -466,6 +475,8 @@ export function convertNativeFilePathToUrl(filePath: string): string {
 
 function detectFormatFromPathOrMime(filePath: string, mime: string): AudioFormat {
   const lower = (filePath || '').toLowerCase();
+  if (lower.endsWith('.dsf') || mime.includes('dsf')) return 'DSF';
+  if (lower.endsWith('.dff') || mime.includes('dsdiff')) return 'DFF';
   if (lower.endsWith('.flac') || mime.includes('flac')) return 'FLAC';
   if (lower.endsWith('.alac')) return 'ALAC';
   if (lower.endsWith('.wav') || mime.includes('wav')) return 'WAV';

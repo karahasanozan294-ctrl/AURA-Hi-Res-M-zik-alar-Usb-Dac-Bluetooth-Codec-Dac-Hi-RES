@@ -4,7 +4,12 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { Headphones } from 'lucide-react';
 import { audioEngine } from './audio/audioEngine';
+import {
+  DeviceAudioProfileManager,
+  DeviceAudioProfileState,
+} from './audio/deviceAudioProfileManager';
 import { createTrackFromFile } from './audio/defaultTracks';
 import { AnalogVuMeters } from './components/AnalogVuMeters';
 import { GoogleDriveModal } from './components/GoogleDriveModal';
@@ -24,6 +29,7 @@ import { StreamTelemetry } from './components/StreamTelemetry';
 import { VideoPlayerView } from './components/VideoPlayerView';
 import {
   AudioTrack,
+  BinauralAcousticConfig,
   BluetoothCodecConfig,
   ColorMode,
   DacConfig,
@@ -108,12 +114,24 @@ export default function App() {
   const [subConfig, setSubConfig] = useState<SubwooferConfig>(audioEngine.subConfig);
   const [dolbyConfig, setDolbyConfig] = useState<DolbyAudioConfig>(audioEngine.dolbyConfig);
   const [viperConfig, setViperConfig] = useState<ViperConfig>(audioEngine.viperConfig);
+  const [binauralConfig, setBinauralConfig] = useState<BinauralAcousticConfig>(audioEngine.binauralConfig);
   const [dacConfig, setDacConfig] = useState<DacConfig>(audioEngine.dacConfig);
   const [bluetoothConfig, setBluetoothConfig] = useState<BluetoothCodecConfig>(audioEngine.bluetoothConfig);
   const [transitionConfig, setTransitionConfig] = useState<PlaybackTransitionConfig>(audioEngine.transitionConfig);
   const [eqBands, setEqBands] = useState(audioEngine.eqBands);
   const [parametricEqConfig, setParametricEqConfig] = useState(audioEngine.parametricEqConfig);
   const [hardwareInfo, setHardwareInfo] = useState<AudioHardwareInfo | null>(null);
+  const deviceProfileManagerRef = React.useRef<DeviceAudioProfileManager | null>(null);
+  const [deviceProfileState, setDeviceProfileState] = useState<DeviceAudioProfileState>({
+    currentDeviceId: 'default_speaker',
+    currentDeviceLabel: 'Cihaz taranıyor...',
+    currentDeviceCategory: 'speaker',
+    isDetecting: true,
+    autoSwitchEnabled: true,
+    profiles: {},
+  });
+  const [deviceProfileNotice, setDeviceProfileNotice] = useState<string | null>(null);
+  const profileNoticeTimerRef = React.useRef<number | null>(null);
   const [nativeDirectState, setNativeDirectState] = useState<NativePlaybackState | null>(() =>
     audioEngine.getNativeDirectStatus()
   );
@@ -358,7 +376,7 @@ export default function App() {
 
       const st = audioEngine.getNativeDirectStatus();
       const nativeSig = st
-        ? `${st.active}|${st.sampleRate}|${st.pcmBits}|${st.pcmEncodingLabel}|${st.activeDriver}|${st.activeRouteKind}|${st.btCodecName}|${st.btSampleRateHz}|${st.btBitsPerSample}|${st.btCodecVerified}|${st.usbConnected}|${st.activeDeviceName}`
+        ? `${st.active}|${st.sampleRate}|${st.pcmBits}|${st.pcmEncodingLabel}|${st.activeDriver}|${st.activeRouteKind}|${st.btCodecName}|${st.btSampleRateHz}|${st.btBitsPerSample}|${st.btCodecVerified}|${st.usbConnected}|${st.activeDeviceName}|${Boolean(st.dsdActive)}|${st.dsdFormatLabel || ''}|${Boolean(st.dsdDopLocked)}|${st.usedFormatLabel || ''}|${st.outputFormatLabel || ''}`
         : 'none';
       if (nativeSig !== lastNativeSig) {
         lastNativeSig = nativeSig;
@@ -374,6 +392,7 @@ export default function App() {
         setSubConfig({ ...audioEngine.subConfig });
         setDolbyConfig({ ...audioEngine.dolbyConfig });
         setViperConfig({ ...audioEngine.viperConfig });
+        setBinauralConfig({ ...audioEngine.binauralConfig });
         setDacConfig({ ...audioEngine.dacConfig });
         setBluetoothConfig({ ...audioEngine.bluetoothConfig });
         setTransitionConfig({ ...audioEngine.transitionConfig });
@@ -460,8 +479,12 @@ export default function App() {
           }
           const hwSig = `${info.nativeSampleRateHz}|${info.activeBluetooth?.deviceName || ''}|${info.activeBluetooth?.codecName || ''}|${info.activeUsbDac?.deviceName || ''}|${info.activeWinDefaultId || ''}|${info.activeWinDefaultName || ''}|${info.activeWinBitsPerSample || 0}|${info.outputDevices?.length || 0}`;
           if (hwSig !== lastHwInfoSig) {
+            const hadPrev = lastHwInfoSig !== '';
             lastHwInfoSig = hwSig;
             setHardwareInfo(info);
+            if (hadPrev) {
+              void deviceProfileManagerRef.current?.detectActiveOutputDevice();
+            }
           }
           const nextRate = audioEngine.getHardwareSampleRate();
           setHardwareSampleRate((prev) => (prev === nextRate ? prev : nextRate));
@@ -511,6 +534,39 @@ export default function App() {
     bluetoothConfig.codec,
     isSettingsOpen,
   ]);
+
+  // Bluetooth & Audio Output Auto Profile Manager (enumerateDevices + devicechange + native hw events)
+  useEffect(() => {
+    const manager = new DeviceAudioProfileManager((settings, deviceLabel, reason) => {
+      audioEngine.applyDeviceAudioProfile(settings);
+      const msg =
+        reason === 'auto'
+          ? `${deviceLabel} bağlandı · Kayıtlı ses profili otomatik yüklendi`
+          : `${deviceLabel} ses profili uygulandı`;
+      setDeviceProfileNotice(msg);
+      if (profileNoticeTimerRef.current) {
+        window.clearTimeout(profileNoticeTimerRef.current);
+      }
+      profileNoticeTimerRef.current = window.setTimeout(() => {
+        setDeviceProfileNotice(null);
+      }, 4200);
+    });
+    deviceProfileManagerRef.current = manager;
+    setDeviceProfileState(manager.getState());
+    const unsubscribe = manager.subscribe((nextState) => {
+      setDeviceProfileState(nextState);
+    });
+    void manager.initDeviceListener();
+
+    return () => {
+      unsubscribe();
+      manager.destroy();
+      deviceProfileManagerRef.current = null;
+      if (profileNoticeTimerRef.current) {
+        window.clearTimeout(profileNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   const realAudioQuality = React.useMemo(
     () =>
@@ -1454,6 +1510,26 @@ export default function App() {
         onUpdateParametricBand={(idx, patch) => audioEngine.updateParametricBand(idx, patch)}
         onAddParametricBand={() => audioEngine.addParametricBand()}
         onRemoveParametricBand={(idx) => audioEngine.removeParametricBand(idx)}
+        binauralConfig={binauralConfig}
+        onBinauralConfigChange={(updates) => audioEngine.setBinauralConfig(updates)}
+        deviceProfileState={deviceProfileState}
+        onSaveDeviceProfile={() =>
+          deviceProfileManagerRef.current?.saveProfileForCurrentDevice(
+            audioEngine.getDeviceAudioProfileSettings()
+          )
+        }
+        onAutoSwitchDeviceProfile={(enabled) =>
+          deviceProfileManagerRef.current?.setAutoSwitchEnabled(enabled)
+        }
+        onDeleteDeviceProfile={(deviceId) =>
+          deviceProfileManagerRef.current?.deleteProfile(deviceId)
+        }
+        onApplySavedDeviceProfile={(deviceId) =>
+          deviceProfileManagerRef.current?.applyProfileById(deviceId)
+        }
+        onRefreshAudioDevices={() =>
+          void deviceProfileManagerRef.current?.detectActiveOutputDevice()
+        }
         initialTab={settingsTab}
         sleepTimerConfig={sleepTimer}
         onStartSleepTimer={handleStartSleepTimer}
@@ -1541,6 +1617,18 @@ export default function App() {
         lastTrack={currentTrack}
         stoppedReason={powerSaveReason}
       />
+
+      {/* Non-blocking Device Audio Profile Auto-Load Banner */}
+      {deviceProfileNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] sm:max-w-md px-4 py-2.5 rounded-2xl bg-[#0a1b14]/95 border border-emerald-500/45 text-emerald-100 shadow-xl shadow-emerald-950/50 backdrop-blur-md flex items-center gap-2.5 pointer-events-none animate-in fade-in duration-150"
+        >
+          <Headphones className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span className="text-xs font-semibold truncate">{deviceProfileNotice}</span>
+        </div>
+      )}
     </div>
   );
 }

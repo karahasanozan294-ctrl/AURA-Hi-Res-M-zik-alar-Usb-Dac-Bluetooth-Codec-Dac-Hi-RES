@@ -1,4 +1,4 @@
-export type AudioFormat = 'FLAC' | 'ALAC' | 'MP3' | 'MP4' | 'WAV' | 'AAC' | 'OGG';
+export type AudioFormat = 'FLAC' | 'ALAC' | 'MP3' | 'MP4' | 'WAV' | 'AAC' | 'OGG' | 'DSF' | 'DFF';
 
 export type BitDepth = '16' | '24' | '32';
 
@@ -16,6 +16,12 @@ export type SampleFormatMode = 'codec' | 'auto' | '16' | '24' | '32' | 'float32'
 export type SampleRateMode = 'follow' | 'codec' | 'auto' | 'fixed';
 
 export type Pipeline64Mode = 'auto' | 'enabled' | 'disabled';
+
+export type DsdPlaybackMode = 'auto' | 'dop' | 'dsd_to_pcm';
+
+export type CrossfeedMode = 'off' | 'light' | 'bs2b' | 'studio';
+
+export type UpsamplingTargetRate = 'original' | 88200 | 96000 | 176400 | 192000;
 
 export type TargetSampleRate = 44100 | 48000 | 88200 | 96000 | 176400 | 192000 | 384000 | 748000;
 
@@ -153,6 +159,8 @@ export interface DacConfig {
   bitDepth: BitDepth;
   targetSampleRate: TargetSampleRate;
   dither: 'none' | 'tpdf';
+  noiseShapingEnabled?: boolean;
+  upsamplingTargetRate?: UpsamplingTargetRate;
   oversamplingFactor: number; // 1x, 2x, 4x, 8x, 16x
   hardwareBypassEnabled: boolean; // Donanım mikseri bypass (Direct DAC)
   usbDacMode: boolean; // USB DAC Direct Output Mode
@@ -162,6 +170,7 @@ export interface DacConfig {
   sampleFormatMode?: SampleFormatMode;
   sampleRateMode?: SampleRateMode;
   pipeline64Bit?: Pipeline64Mode;
+  dsdPlaybackMode?: DsdPlaybackMode;
 }
 
 export interface BluetoothCodecConfig {
@@ -290,6 +299,7 @@ export type AcousticRoomPreset = 'off' | 'studio' | 'car' | 'hall';
 
 export interface BinauralAcousticConfig {
   crossfeedEnabled: boolean;
+  crossfeedMode?: CrossfeedMode;
   crossfeedLevel: number;
   roomPreset: AcousticRoomPreset;
 }

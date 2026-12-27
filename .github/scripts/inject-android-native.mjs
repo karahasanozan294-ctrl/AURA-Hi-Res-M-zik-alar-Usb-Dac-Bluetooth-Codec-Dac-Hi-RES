@@ -848,6 +848,7 @@ import android.os.Environment;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.util.LruCache;
 import android.view.View;
@@ -875,12 +876,14 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -1000,7 +1003,30 @@ public class MainActivity extends BridgeActivity {
     private volatile String nativeUsedFormatLabel = "24 bit · 48.0 kHz";
     private volatile String nativeOutputFormatLabel = "24 bit PCM · 48.0 kHz";
     private volatile boolean nativePipeline64Active = false;
+    private volatile String dspDsdMode = "auto";
+    private volatile boolean nativeDsdActive = false;
+    private volatile String nativeDsdFormatLabel = "";
+    private volatile boolean nativeDsdDopLocked = false;
     private volatile boolean trackReconfigureRequested = false;
+
+    private static final int[] DSD_BIT_REV = new int[256];
+    private static final double[] DSD_BYTE_SUM_LUT = new double[256];
+    static {
+        for (int b = 0; b < 256; b++) {
+            int rev = 0;
+            double sum = 0.0;
+            for (int bit = 0; bit < 8; bit++) {
+                if ((b & (1 << bit)) != 0) {
+                    rev |= (1 << (7 - bit));
+                    sum += 1.0;
+                } else {
+                    sum -= 1.0;
+                }
+            }
+            DSD_BIT_REV[b] = rev;
+            DSD_BYTE_SUM_LUT[b] = sum;
+        }
+    }
     private volatile String nativeActiveDeviceName = "Android AudioTrack";
     private volatile String nativeActiveDeviceType = "Sistem Çıkışı";
     private volatile boolean nativeDirectBypassActive = false;
@@ -1018,6 +1044,7 @@ public class MainActivity extends BridgeActivity {
     private volatile float meterRightPeak = 0f;
     private volatile float meterSubEnergy = 0f;
     private volatile float lastSubBranchRms = 0f;
+    private volatile float meterLimiterGrDb = 0f;
     private final float[] meterSpectrum = new float[32];
 
     // Native Real-Time DSP Engine State (64-Bit / 32-Bit Pipeline, Subwoofer, Dynamic Bass, 10-Band EQ, PreAmp, Limiter)
@@ -1064,6 +1091,10 @@ public class MainActivity extends BridgeActivity {
     private volatile double dspViperDynBassGainDb = 4.5;
     private volatile double dspViperDynBassPunch = 45.0;
     private volatile double dspViperDynBassCutoffHz = 75.0;
+    private volatile String dspCrossfeedMode = "off";
+    private volatile boolean dspDitherEnabled = true;
+    private volatile boolean dspNoiseShapingEnabled = false;
+    private volatile boolean dspSincResamplerEnabled = false;
     private final double[] dspEqGains = new double[10];
     private volatile boolean dspDirty = true;
 
@@ -1094,8 +1125,24 @@ public class MainActivity extends BridgeActivity {
     private double dspViperConvLpL = 0.0;
     private double dspViperConvLpR = 0.0;
 
-    // 4-Point Hermite Cubic Resampler Continuity State
-    private final double[] resampPrev = new double[8];
+    // Crossfeed (0.3 ms delay, 700 Hz LPF) State
+    private final Biquad dspCrossfeedLpL = new Biquad();
+    private final Biquad dspCrossfeedLpR = new Biquad();
+    private static final int CROSSFEED_RING_SIZE = 1024;
+    private static final int CROSSFEED_RING_MASK = CROSSFEED_RING_SIZE - 1;
+    private final double[] dspCrossfeedRingL = new double[CROSSFEED_RING_SIZE];
+    private final double[] dspCrossfeedRingR = new double[CROSSFEED_RING_SIZE];
+    private int dspCrossfeedRingPos = 0;
+
+    // TPDF Dithering & First-Order Noise Shaping State
+    private long dspTpdfRngState = 0x9e3779b97f4a7c15L;
+    private double dspDitherErrL = 0.0;
+    private double dspDitherErrR = 0.0;
+
+    // Sinc / Hermite Resampler Continuity State (16 history frames = 32 interleaved doubles)
+    private static final int RESAMP_HIST_FRAMES = 16;
+    private static final int RESAMP_HIST_DOUBLES = RESAMP_HIST_FRAMES * 2;
+    private final double[] resampPrev = new double[RESAMP_HIST_DOUBLES];
     private double resampPhase = 0.0;
 
     {
@@ -1229,6 +1276,14 @@ public class MainActivity extends BridgeActivity {
             java.util.Arrays.fill(dspViperConvRingL, 0.0);
             java.util.Arrays.fill(dspViperConvRingR, 0.0);
             java.util.Arrays.fill(dspViperDiffRingR, 0.0);
+            dspCrossfeedLpL.reset();
+            dspCrossfeedLpR.reset();
+            java.util.Arrays.fill(dspCrossfeedRingL, 0.0);
+            java.util.Arrays.fill(dspCrossfeedRingR, 0.0);
+            dspCrossfeedRingPos = 0;
+            dspDitherErrL = 0.0;
+            dspDitherErrR = 0.0;
+            meterLimiterGrDb = 0f;
             lastSubBranchRms = 0f;
             java.util.Arrays.fill(resampPrev, 0.0);
             resampPhase = 0.0;
@@ -1243,6 +1298,8 @@ public class MainActivity extends BridgeActivity {
             double sr = Math.max(8000.0, (double) sampleRate);
             dspSubLp1.setLowPass(sr, dspCutoffHz, dspResonanceQ);
             dspSubLp2.setLowPass(sr, dspCutoffHz, dspResonanceQ);
+            dspCrossfeedLpL.setLowPass(sr, 700.0, 0.707);
+            dspCrossfeedLpR.setLowPass(sr, 700.0, 0.707);
             if (dspDolbyEnabled) {
                 double bassNorm = Math.max(0.0, Math.min(100.0, dspDolbyBass)) / 100.0;
                 double dlgNorm = Math.max(0.0, Math.min(100.0, dspDolbyDialogue)) / 100.0;
@@ -1384,55 +1441,97 @@ public class MainActivity extends BridgeActivity {
             return inFrames;
         }
 
-        // Build contiguous extended array: 4 history frames + inFrames current frames
-        System.arraycopy(resampPrev, 0, extScratch, 0, 8);
-        System.arraycopy(inStereo, 0, extScratch, 8, inFrames * 2);
+        // Build contiguous extended array: RESAMP_HIST_FRAMES history frames + inFrames current frames
+        System.arraycopy(resampPrev, 0, extScratch, 0, RESAMP_HIST_DOUBLES);
+        System.arraycopy(inStereo, 0, extScratch, RESAMP_HIST_DOUBLES, inFrames * 2);
 
         double step = (double) inRate / (double) outRate;
         double p = resampPhase;
         int outIdx = 0;
         int maxOutFrames = (outStereo.length / 2) - 1;
+        final boolean useSinc = dspSincResamplerEnabled;
 
-        while ((int) Math.floor(p) + 2 < inFrames && outIdx < maxOutFrames) {
-            double ep = p + 4.0;
-            int i0 = (int) Math.floor(ep);
-            if (i0 < 1) {
+        if (useSinc) {
+            final int halfW = 8;
+            final double fc = step > 1.0 ? (0.45 / step) : 0.45;
+            final double twoPiOverM = (2.0 * Math.PI) / (2.0 * halfW);
+            while ((int) Math.floor(p) + halfW < inFrames && outIdx < maxOutFrames) {
+                double ep = p + RESAMP_HIST_FRAMES;
+                int i0 = (int) Math.floor(ep);
+                if (i0 < halfW - 1) {
+                    p += step;
+                    continue;
+                }
+                double accL = 0.0;
+                double accR = 0.0;
+                double wSum = 0.0;
+                for (int k = -halfW + 1; k <= halfW; k++) {
+                    int idx = i0 + k;
+                    if (idx < 0 || idx >= RESAMP_HIST_FRAMES + inFrames) continue;
+                    double x = ep - idx;
+                    double winArg = x + halfW;
+                    double sincVal;
+                    if (Math.abs(x) < 1e-7) {
+                        sincVal = 2.0 * fc;
+                    } else {
+                        double pix = Math.PI * x;
+                        sincVal = Math.sin(2.0 * fc * pix) / pix;
+                    }
+                    double w = 0.42 - 0.5 * Math.cos(twoPiOverM * winArg) + 0.08 * Math.cos(2.0 * twoPiOverM * winArg);
+                    double coeff = sincVal * w;
+                    accL += extScratch[idx * 2] * coeff;
+                    accR += extScratch[idx * 2 + 1] * coeff;
+                    wSum += coeff;
+                }
+                double invW = Math.abs(wSum) > 1e-9 ? (1.0 / wSum) : 1.0;
+                outStereo[outIdx * 2] = accL * invW;
+                outStereo[outIdx * 2 + 1] = accR * invW;
+                outIdx++;
                 p += step;
-                continue;
             }
-            double mu = ep - i0;
-            int idx0 = (i0 - 1) * 2;
-            int idx1 = i0 * 2;
-            int idx2 = (i0 + 1) * 2;
-            int idx3 = (i0 + 2) * 2;
+            resampPhase = Math.max(-halfW, p - inFrames);
+        } else {
+            while ((int) Math.floor(p) + 2 < inFrames && outIdx < maxOutFrames) {
+                double ep = p + RESAMP_HIST_FRAMES;
+                int i0 = (int) Math.floor(ep);
+                if (i0 < 1) {
+                    p += step;
+                    continue;
+                }
+                double mu = ep - i0;
+                int idx0 = (i0 - 1) * 2;
+                int idx1 = i0 * 2;
+                int idx2 = (i0 + 1) * 2;
+                int idx3 = (i0 + 2) * 2;
 
-            // Left channel 4-point Hermite / Catmull-Rom cubic interpolation
-            double y0L = extScratch[idx0];
-            double y1L = extScratch[idx1];
-            double y2L = extScratch[idx2];
-            double y3L = extScratch[idx3];
-            double c1L = 0.5 * (y2L - y0L);
-            double c2L = y0L - 2.5 * y1L + 2.0 * y2L - 0.5 * y3L;
-            double c3L = 0.5 * (y3L - y0L) + 1.5 * (y1L - y2L);
-            outStereo[outIdx * 2] = ((c3L * mu + c2L) * mu + c1L) * mu + y1L;
+                // Left channel 4-point Hermite / Catmull-Rom cubic interpolation
+                double y0L = extScratch[idx0];
+                double y1L = extScratch[idx1];
+                double y2L = extScratch[idx2];
+                double y3L = extScratch[idx3];
+                double c1L = 0.5 * (y2L - y0L);
+                double c2L = y0L - 2.5 * y1L + 2.0 * y2L - 0.5 * y3L;
+                double c3L = 0.5 * (y3L - y0L) + 1.5 * (y1L - y2L);
+                outStereo[outIdx * 2] = ((c3L * mu + c2L) * mu + c1L) * mu + y1L;
 
-            // Right channel 4-point Hermite / Catmull-Rom cubic interpolation
-            double y0R = extScratch[idx0 + 1];
-            double y1R = extScratch[idx1 + 1];
-            double y2R = extScratch[idx2 + 1];
-            double y3R = extScratch[idx3 + 1];
-            double c1R = 0.5 * (y2R - y0R);
-            double c2R = y0R - 2.5 * y1R + 2.0 * y2R - 0.5 * y3R;
-            double c3R = 0.5 * (y3R - y0R) + 1.5 * (y1R - y2R);
-            outStereo[outIdx * 2 + 1] = ((c3R * mu + c2R) * mu + c1R) * mu + y1R;
+                // Right channel 4-point Hermite / Catmull-Rom cubic interpolation
+                double y0R = extScratch[idx0 + 1];
+                double y1R = extScratch[idx1 + 1];
+                double y2R = extScratch[idx2 + 1];
+                double y3R = extScratch[idx3 + 1];
+                double c1R = 0.5 * (y2R - y0R);
+                double c2R = y0R - 2.5 * y1R + 2.0 * y2R - 0.5 * y3R;
+                double c3R = 0.5 * (y3R - y0R) + 1.5 * (y1R - y2R);
+                outStereo[outIdx * 2 + 1] = ((c3R * mu + c2R) * mu + c1R) * mu + y1R;
 
-            outIdx++;
-            p += step;
+                outIdx++;
+                p += step;
+            }
+            resampPhase = Math.max(-2.0, p - inFrames);
         }
 
-        resampPhase = Math.max(-2.0, p - inFrames);
-        int histStart = (inFrames * 2); // end of extScratch is 8 + inFrames*2, so last 4 frames start at (8 + inFrames*2) - 8 = inFrames*2
-        System.arraycopy(extScratch, histStart, resampPrev, 0, 8);
+        int histStart = inFrames * 2;
+        System.arraycopy(extScratch, histStart, resampPrev, 0, RESAMP_HIST_DOUBLES);
         return outIdx;
     }
 
@@ -1500,11 +1599,18 @@ public class MainActivity extends BridgeActivity {
         final double viperCross = 0.5 * (viperMidScale - 1.0 - viperWidth) + viperCrossfeed * 0.45;
         final int viperDiffSamples = (viperOn && dspViperDiffEnabled) ? Math.max(1, Math.min(VIPER_RING_SIZE - 4, (int) Math.round(Math.max(2.0, Math.min(20.0, dspViperDiffDelayMs)) * 0.001 * sr))) : 0;
 
+        final String cfMode = dspCrossfeedMode != null ? dspCrossfeedMode : "off";
+        final boolean cfOn = channels > 1 && !"off".equals(cfMode);
+        final double cfDirect = "studio".equals(cfMode) ? 0.85 : ("bs2b".equals(cfMode) ? 0.89 : ("light".equals(cfMode) ? 0.94 : 1.0));
+        final double cfCross = "studio".equals(cfMode) ? 0.42 : ("bs2b".equals(cfMode) ? 0.31 : ("light".equals(cfMode) ? 0.18 : 0.0));
+        final int cfDelaySamples = cfOn ? Math.max(1, Math.min(CROSSFEED_RING_SIZE - 4, (int) Math.round(0.0003 * sr))) : 0;
+
         double subSqSum = 0.0;
         double leftSq = 0.0;
         double rightSq = 0.0;
         float lPeak = 0f;
         float rPeak = 0f;
+        float frameMinGrDb = 0f;
         int meterStep = Math.max(1, frameCount / 96);
         int meterSamples = 0;
 
@@ -1660,14 +1766,34 @@ public class MainActivity extends BridgeActivity {
                 dspViperRingPos = (dspViperRingPos + 1) & VIPER_RING_MASK;
             }
 
+            if (cfOn) {
+                int cw = dspCrossfeedRingPos & CROSSFEED_RING_MASK;
+                double lpL = dspCrossfeedLpL.processL(outL);
+                double lpR = dspCrossfeedLpR.processR(outR);
+                dspCrossfeedRingL[cw] = lpL;
+                dspCrossfeedRingR[cw] = lpR;
+                int cr = (cw - cfDelaySamples) & CROSSFEED_RING_MASK;
+                double dL = dspCrossfeedRingL[cr];
+                double dR = dspCrossfeedRingR[cr];
+                dspCrossfeedRingPos = (cw + 1) & CROSSFEED_RING_MASK;
+                outL = outL * cfDirect + dR * cfCross;
+                outR = outR * cfDirect + dL * cfCross;
+            }
+
             if (limiterOn) {
                 double aL = Math.abs(outL);
                 if (aL > 0.85) {
-                    outL = Math.signum(outL) * (0.85 + 0.14 * Math.tanh((aL - 0.85) / 0.15));
+                    double limitedL = 0.85 + 0.14 * Math.tanh((aL - 0.85) / 0.15);
+                    double grL = 20.0 * Math.log10(Math.max(1e-6, limitedL) / aL);
+                    if (grL < frameMinGrDb) frameMinGrDb = (float) Math.max(-24.0, grL);
+                    outL = Math.signum(outL) * limitedL;
                 }
                 double aR = Math.abs(outR);
                 if (aR > 0.85) {
-                    outR = Math.signum(outR) * (0.85 + 0.14 * Math.tanh((aR - 0.85) / 0.15));
+                    double limitedR = 0.85 + 0.14 * Math.tanh((aR - 0.85) / 0.15);
+                    double grR = 20.0 * Math.log10(Math.max(1e-6, limitedR) / aR);
+                    if (grR < frameMinGrDb) frameMinGrDb = (float) Math.max(-24.0, grR);
+                    outR = Math.signum(outR) * limitedR;
                 }
             }
 
@@ -1694,6 +1820,14 @@ public class MainActivity extends BridgeActivity {
         }
 
         lastSubBranchRms = subOn ? (float) Math.min(1.2, Math.sqrt(subSqSum / frameCount)) : 0f;
+        if (!limiterOn) {
+            meterLimiterGrDb = 0f;
+        } else if (frameMinGrDb < meterLimiterGrDb) {
+            meterLimiterGrDb = frameMinGrDb;
+        } else {
+            meterLimiterGrDb = meterLimiterGrDb * 0.72f + frameMinGrDb * 0.28f;
+            if (Math.abs(meterLimiterGrDb) < 0.05f) meterLimiterGrDb = 0f;
+        }
         if (meterSamples > 0) {
             float lRms = (float) Math.sqrt(leftSq / meterSamples);
             float rRms = (float) Math.sqrt(rightSq / meterSamples);
@@ -1715,6 +1849,23 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private double nextTpdfUnit() {
+        long x = dspTpdfRngState;
+        x ^= x >>> 12;
+        x ^= x << 25;
+        x ^= x >>> 27;
+        dspTpdfRngState = x;
+        long r1 = (x * 0x2545F4914F6CDD1DL) >>> 40;
+        x ^= x >>> 12;
+        x ^= x << 25;
+        x ^= x >>> 27;
+        dspTpdfRngState = x;
+        long r2 = (x * 0x2545F4914F6CDD1DL) >>> 40;
+        double u1 = r1 * (1.0 / 16777216.0);
+        double u2 = r2 * (1.0 / 16777216.0);
+        return (u1 + u2) - 1.0;
+    }
+
     private int encodeStereoDoubleToTarget(
             double[] stereo,
             int frameCount,
@@ -1728,6 +1879,9 @@ public class MainActivity extends BridgeActivity {
         int outCh = Math.max(1, Math.min(2, channels));
         ByteBuffer bb = ByteBuffer.wrap(dstBytes).order(ByteOrder.LITTLE_ENDIAN);
         int byteOff = 0;
+        final boolean ditherOn = dspDitherEnabled;
+        final boolean shapeOn = ditherOn && dspNoiseShapingEnabled;
+        final double errCoeff = shapeOn ? 0.62 : 0.0;
 
         if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
             for (int f = 0; f < frameCount; f++) {
@@ -1749,7 +1903,12 @@ public class MainActivity extends BridgeActivity {
                     double v = Math.max(-0.9999, Math.min(0.9999, stereo[f * 2 + c] * softwareVol));
                     int q;
                     if (isQ8_24) {
-                        int q24 = (int) Math.max(-8388608L, Math.min(8388607L, Math.round(v * 8388607.0)));
+                        double prevErr = c == 0 ? dspDitherErrL : dspDitherErrR;
+                        double shaped = v - errCoeff * prevErr;
+                        double d = ditherOn ? (nextTpdfUnit() / 8388607.0) : 0.0;
+                        int q24 = (int) Math.max(-8388608L, Math.min(8388607L, Math.round((shaped + d) * 8388607.0)));
+                        double newErr = (q24 / 8388607.0) - shaped;
+                        if (c == 0) dspDitherErrL = shapeOn ? newErr : 0.0; else dspDitherErrR = shapeOn ? newErr : 0.0;
                         q = q24 << 8;
                     } else {
                         q = (int) Math.max(-2147483648L, Math.min(2147483647L, Math.round(v * 2147483647.0)));
@@ -1763,7 +1922,12 @@ public class MainActivity extends BridgeActivity {
             for (int f = 0; f < frameCount; f++) {
                 for (int c = 0; c < outCh; c++) {
                     double v = Math.max(-0.9999, Math.min(0.9999, stereo[f * 2 + c] * softwareVol));
-                    int q24 = (int) Math.max(-8388608L, Math.min(8388607L, Math.round(v * 8388607.0)));
+                    double prevErr = c == 0 ? dspDitherErrL : dspDitherErrR;
+                    double shaped = v - errCoeff * prevErr;
+                    double d = ditherOn ? (nextTpdfUnit() / 8388607.0) : 0.0;
+                    int q24 = (int) Math.max(-8388608L, Math.min(8388607L, Math.round((shaped + d) * 8388607.0)));
+                    double newErr = (q24 / 8388607.0) - shaped;
+                    if (c == 0) dspDitherErrL = shapeOn ? newErr : 0.0; else dspDitherErrR = shapeOn ? newErr : 0.0;
                     dstBytes[byteOff++] = (byte) (q24 & 0xFF);
                     dstBytes[byteOff++] = (byte) ((q24 >> 8) & 0xFF);
                     dstBytes[byteOff++] = (byte) ((q24 >> 16) & 0xFF);
@@ -1774,7 +1938,12 @@ public class MainActivity extends BridgeActivity {
             for (int f = 0; f < frameCount; f++) {
                 for (int c = 0; c < outCh; c++) {
                     double v = Math.max(-0.9999, Math.min(0.9999, stereo[f * 2 + c] * softwareVol));
-                    short s = (short) Math.max(-32768, Math.min(32767, Math.round(v * 32767.0)));
+                    double prevErr = c == 0 ? dspDitherErrL : dspDitherErrR;
+                    double shaped = v - errCoeff * prevErr;
+                    double d = ditherOn ? (nextTpdfUnit() / 32767.0) : 0.0;
+                    short s = (short) Math.max(-32768, Math.min(32767, Math.round((shaped + d) * 32767.0)));
+                    double newErr = (s / 32767.0) - shaped;
+                    if (c == 0) dspDitherErrL = shapeOn ? newErr : 0.0; else dspDitherErrR = shapeOn ? newErr : 0.0;
                     bb.putShort(byteOff, s);
                     byteOff += 2;
                 }
@@ -3008,6 +3177,9 @@ public class MainActivity extends BridgeActivity {
         nativeActive = false;
         nativePlaying = false;
         nativePaused = false;
+        nativeDsdActive = false;
+        nativeDsdDopLocked = false;
+        nativeDsdFormatLabel = "";
         abandonNativeAudioFocus();
         resetMeters();
     }
@@ -3018,6 +3190,7 @@ public class MainActivity extends BridgeActivity {
         meterLeftPeak = 0f;
         meterRightPeak = 0f;
         meterSubEnergy = 0f;
+        meterLimiterGrDb = 0f;
         for (int i = 0; i < meterSpectrum.length; i++) {
             meterSpectrum[i] = 0f;
         }
@@ -4076,6 +4249,665 @@ public class MainActivity extends BridgeActivity {
             return false;
         }
 
+        private boolean hasDsdExtension(String s) {
+            if (s == null || s.isEmpty()) return false;
+            String lower = s.toLowerCase(Locale.ROOT);
+            return lower.endsWith(".dsf") || lower.endsWith(".dff")
+                    || lower.contains(".dsf?") || lower.contains(".dff?");
+        }
+
+        private boolean isDsdSource(String filePath, String contentUri) {
+            if (hasDsdExtension(filePath) || hasDsdExtension(contentUri)) return true;
+            String resolvedUri = (contentUri != null && !contentUri.isEmpty()) ? contentUri : resolveContentUriForPath(filePath);
+            if (!resolvedUri.isEmpty()) {
+                try (Cursor c = getContentResolver().query(Uri.parse(resolvedUri), new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (c != null && c.moveToFirst()) {
+                        String disp = c.getString(0);
+                        if (hasDsdExtension(disp)) return true;
+                    }
+                } catch (Exception ignored) {}
+            }
+            return false;
+        }
+
+        private boolean isUsbAudioConnected() {
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am != null && Build.VERSION.SDK_INT >= 23) {
+                    for (AudioDeviceInfo dev : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                        if (isUsbAudioType(dev.getType())) return true;
+                    }
+                }
+            } catch (Exception ignored) {}
+            return false;
+        }
+
+        private boolean shouldUseDoP(boolean preferUsb, boolean bypassMixer) {
+            String mode = dspDsdMode != null ? dspDsdMode : "auto";
+            if ("dop".equals(mode)) return true;
+            if ("dsd_to_pcm".equals(mode)) return false;
+            return bypassMixer || preferUsb || isUsbAudioConnected();
+        }
+
+        private String formatDsdRateMultiplier(int dsdRateHz) {
+            if (dsdRateHz >= 11289600) return "DSD256";
+            if (dsdRateHz >= 5644800) return "DSD128";
+            return "DSD64";
+        }
+
+        private final class DsdStreamSource implements AutoCloseable {
+            RandomAccessFile raf;
+            AssetFileDescriptor afd;
+            FileInputStream fis;
+            FileChannel channel;
+            File tempCacheFile;
+            long baseOffset = 0L;
+            long streamLength = 0L;
+
+            void open(String filePath, String contentUri) throws Exception {
+                if (filePath != null && !filePath.isEmpty()) {
+                    File f = new File(filePath);
+                    if (f.exists() && f.isFile() && f.canRead()) {
+                        raf = new RandomAccessFile(f, "r");
+                        streamLength = raf.length();
+                        return;
+                    }
+                }
+                String resolvedUri = (contentUri != null && !contentUri.isEmpty()) ? contentUri : resolveContentUriForPath(filePath);
+                if (!resolvedUri.isEmpty()) {
+                    Uri u = Uri.parse(resolvedUri);
+                    try {
+                        afd = getContentResolver().openAssetFileDescriptor(u, "r");
+                        if (afd != null) {
+                            fis = new FileInputStream(afd.getFileDescriptor());
+                            channel = fis.getChannel();
+                            baseOffset = Math.max(0L, afd.getStartOffset());
+                            long decl = afd.getDeclaredLength();
+                            streamLength = decl > 0 ? decl : Math.max(0L, channel.size() - baseOffset);
+                            if (streamLength > 0) {
+                                channel.position(baseOffset);
+                                return;
+                            }
+                        }
+                    } catch (Exception ignored) {
+                        closeStreamsOnly();
+                    }
+
+                    // Fallback: copy non-seekable content stream into private cache file
+                    File cacheTmp = new File(getCacheDir(), "aurasub_dsd_stream.bin");
+                    try (InputStream is = getContentResolver().openInputStream(u);
+                         FileOutputStream fos = new FileOutputStream(cacheTmp)) {
+                        if (is == null) throw new Exception("Unable to open DSD InputStream");
+                        byte[] copyBuf = new byte[65536];
+                        int n;
+                        while ((n = is.read(copyBuf)) > 0) {
+                            fos.write(copyBuf, 0, n);
+                        }
+                    }
+                    tempCacheFile = cacheTmp;
+                    raf = new RandomAccessFile(cacheTmp, "r");
+                    streamLength = raf.length();
+                    return;
+                }
+                throw new Exception("DSD source unavailable");
+            }
+
+            int readAt(long pos, byte[] dst, int off, int len) throws Exception {
+                if (pos < 0 || pos >= streamLength || len <= 0) return -1;
+                int toRead = (int) Math.min((long) len, streamLength - pos);
+                if (raf != null) {
+                    raf.seek(pos);
+                    int total = 0;
+                    while (total < toRead) {
+                        int r = raf.read(dst, off + total, toRead - total);
+                        if (r <= 0) break;
+                        total += r;
+                    }
+                    return total > 0 ? total : -1;
+                }
+                if (channel != null) {
+                    channel.position(baseOffset + pos);
+                    ByteBuffer bb = ByteBuffer.wrap(dst, off, toRead);
+                    int total = 0;
+                    while (total < toRead) {
+                        int r = channel.read(bb);
+                        if (r <= 0) break;
+                        total += r;
+                    }
+                    return total > 0 ? total : -1;
+                }
+                return -1;
+            }
+
+            private void closeStreamsOnly() {
+                if (channel != null) { try { channel.close(); } catch (Exception ignored) {} channel = null; }
+                if (fis != null) { try { fis.close(); } catch (Exception ignored) {} fis = null; }
+                if (afd != null) { try { afd.close(); } catch (Exception ignored) {} afd = null; }
+                if (raf != null) { try { raf.close(); } catch (Exception ignored) {} raf = null; }
+            }
+
+            @Override
+            public void close() {
+                closeStreamsOnly();
+                if (tempCacheFile != null) {
+                    try { tempCacheFile.delete(); } catch (Exception ignored) {}
+                    tempCacheFile = null;
+                }
+            }
+        }
+
+        private long readU32LE(byte[] b, int o) {
+            return ((long) (b[o] & 0xFF))
+                    | (((long) (b[o + 1] & 0xFF)) << 8)
+                    | (((long) (b[o + 2] & 0xFF)) << 16)
+                    | (((long) (b[o + 3] & 0xFF)) << 24);
+        }
+
+        private long readU64LE(byte[] b, int o) {
+            long lo = readU32LE(b, o);
+            long hi = readU32LE(b, o + 4);
+            return lo | (hi << 32);
+        }
+
+        private int readU16BE(byte[] b, int o) {
+            return ((b[o] & 0xFF) << 8) | (b[o + 1] & 0xFF);
+        }
+
+        private long readU32BE(byte[] b, int o) {
+            return (((long) (b[o] & 0xFF)) << 24)
+                    | (((long) (b[o + 1] & 0xFF)) << 16)
+                    | (((long) (b[o + 2] & 0xFF)) << 8)
+                    | ((long) (b[o + 3] & 0xFF));
+        }
+
+        private long readU64BE(byte[] b, int o) {
+            long hi = readU32BE(b, o);
+            long lo = readU32BE(b, o + 4);
+            return (hi << 32) | lo;
+        }
+
+        private void playNativeDsdStream(
+                long mySession,
+                String filePath,
+                String contentUri,
+                boolean preferUsb,
+                boolean preferBluetooth,
+                boolean bypassMixer,
+                CountDownLatch startupLatch,
+                boolean[] startedOk
+        ) {
+            AudioTrack track = null;
+            boolean audioFramesOutput = false;
+            try (DsdStreamSource src = new DsdStreamSource()) {
+                src.open(filePath, contentUri);
+                if (src.streamLength < 92) {
+                    throw new Exception("DSD file header too short");
+                }
+                byte[] hdr = new byte[128];
+                if (src.readAt(0L, hdr, 0, Math.min(128, (int) src.streamLength)) < 44) {
+                    throw new Exception("Unable to read DSD header");
+                }
+
+                boolean isDsf = false;
+                int channels = 2;
+                int dsdRateHz = 2822400;
+                long sampleCountPerChannel = 0L;
+                int blockSizePerChannel = 4096;
+                long dataOffset = 0L;
+                long dataByteLength = 0L;
+
+                String magic = new String(hdr, 0, 4, StandardCharsets.US_ASCII);
+                if ("DSD ".equals(magic)) {
+                    isDsf = true;
+                    long dsdChunkSize = readU64LE(hdr, 4);
+                    int fmtOff = (int) Math.max(28L, Math.min(64L, dsdChunkSize));
+                    byte[] fmtBuf = new byte[64];
+                    src.readAt(fmtOff, fmtBuf, 0, 52);
+                    if (!"fmt ".equals(new String(fmtBuf, 0, 4, StandardCharsets.US_ASCII))) {
+                        throw new Exception("Invalid DSF fmt chunk");
+                    }
+                    long fmtSize = readU64LE(fmtBuf, 4);
+                    channels = Math.max(1, Math.min(2, (int) readU32LE(fmtBuf, 24)));
+                    dsdRateHz = (int) Math.max(2822400L, readU32LE(fmtBuf, 28));
+                    sampleCountPerChannel = Math.max(0L, readU64LE(fmtBuf, 36));
+                    blockSizePerChannel = Math.max(1, (int) readU32LE(fmtBuf, 44));
+
+                    long dataChunkOff = fmtOff + Math.max(52L, fmtSize);
+                    byte[] dataHdr = new byte[16];
+                    if (src.readAt(dataChunkOff, dataHdr, 0, 12) < 12 ||
+                            !"data".equals(new String(dataHdr, 0, 4, StandardCharsets.US_ASCII))) {
+                        throw new Exception("Invalid DSF data chunk");
+                    }
+                    long dataChunkSize = readU64LE(dataHdr, 4);
+                    dataOffset = dataChunkOff + 12L;
+                    dataByteLength = Math.max(0L, Math.min(dataChunkSize - 12L, src.streamLength - dataOffset));
+                } else if ("FRM8".equals(magic)) {
+                    isDsf = false;
+                    long cursor = 12L;
+                    byte[] ck = new byte[16];
+                    while (cursor + 12L <= src.streamLength) {
+                        if (src.readAt(cursor, ck, 0, 12) < 12) break;
+                        String ckId = new String(ck, 0, 4, StandardCharsets.US_ASCII);
+                        long ckSize = readU64BE(ck, 4);
+                        long payloadStart = cursor + 12L;
+                        if ("PROP".equals(ckId)) {
+                            long subCursor = payloadStart + 4L; // skip "SND "
+                            long propEnd = Math.min(src.streamLength, payloadStart + ckSize);
+                            while (subCursor + 12L <= propEnd) {
+                                if (src.readAt(subCursor, ck, 0, 12) < 12) break;
+                                String subId = new String(ck, 0, 4, StandardCharsets.US_ASCII);
+                                long subSize = readU64BE(ck, 4);
+                                long subPayload = subCursor + 12L;
+                                if ("FS  ".equals(subId) && subSize >= 4L) {
+                                    byte[] fsb = new byte[4];
+                                    if (src.readAt(subPayload, fsb, 0, 4) == 4) {
+                                        dsdRateHz = (int) Math.max(2822400L, readU32BE(fsb, 0));
+                                    }
+                                } else if ("CHNL".equals(subId) && subSize >= 2L) {
+                                    byte[] chb = new byte[2];
+                                    if (src.readAt(subPayload, chb, 0, 2) == 2) {
+                                        channels = Math.max(1, Math.min(2, readU16BE(chb, 0)));
+                                    }
+                                }
+                                subCursor = subPayload + subSize + ((subSize & 1L) != 0L ? 1L : 0L);
+                            }
+                        } else if ("DSD ".equals(ckId)) {
+                            dataOffset = payloadStart;
+                            dataByteLength = Math.max(0L, Math.min(ckSize, src.streamLength - payloadStart));
+                            break;
+                        }
+                        cursor = payloadStart + ckSize + ((ckSize & 1L) != 0L ? 1L : 0L);
+                    }
+                    if (dataOffset <= 0L || dataByteLength <= 0L) {
+                        throw new Exception("DSDIFF DSD data chunk not found");
+                    }
+                    sampleCountPerChannel = (dataByteLength / Math.max(1, channels)) * 8L;
+                } else {
+                    throw new Exception("Unsupported DSD container");
+                }
+
+                long totalLogicalBytesPerCh = Math.max(0L, Math.min(
+                        dataByteLength / Math.max(1, channels),
+                        sampleCountPerChannel > 0 ? ((sampleCountPerChannel + 7L) / 8L) : (dataByteLength / Math.max(1, channels))
+                ));
+                if (totalLogicalBytesPerCh <= 0L) {
+                    throw new Exception("Empty DSD audio stream");
+                }
+
+                nativeChannels = channels;
+                nativeSourceSampleRate = dsdRateHz;
+                nativeDurationSec = (double) (totalLogicalBytesPerCh * 8L) / (double) Math.max(1, dsdRateHz);
+                String dsdMultLabel = formatDsdRateMultiplier(dsdRateHz);
+
+                int trackChannelMask = channels == 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
+                AudioAttributes trackAttrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+
+                boolean trackReady = false;
+                boolean useDoP = false;
+                int openedRate = 176400;
+                int trackPcmEncoding = 21;
+                boolean isQ8_24Mode = false;
+                AudioDeviceInfo trackPrefDev = null;
+
+                long logicalByteCursor = 0L;
+                int dopMarkerToggle = 0; // 0 -> 0x05, 1 -> 0xFA
+                double dsdAccumCursor = 0.0;
+                double lpL1 = 0.0, lpL2 = 0.0, lpR1 = 0.0, lpR2 = 0.0;
+                final double gainPlus6Db = Math.pow(10.0, 6.0 / 20.0);
+
+                final int CHUNK_BYTES_PER_CH = 4096; // even number for clean 2-byte DoP pairs
+                byte[] dsfCh0 = new byte[CHUNK_BYTES_PER_CH];
+                byte[] dsfCh1 = new byte[CHUNK_BYTES_PER_CH];
+                byte[] dffBlock = new byte[CHUNK_BYTES_PER_CH * 2];
+                byte[] dopOutBytes = new byte[CHUNK_BYTES_PER_CH * 8];
+                float[] dopOutFloats = new float[CHUNK_BYTES_PER_CH * 2];
+                double[] pcmDoubleBuf = new double[32768];
+                byte[] pcmOutBytes = new byte[131072];
+                float[] pcmOutFloats = new float[32768];
+
+                while (!stopRequested && mySession == playbackSessionSeq && logicalByteCursor < totalLogicalBytesPerCh) {
+                    if (nativePaused) {
+                        if (track != null && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                            try { track.pause(); } catch (Exception ignored) {}
+                        }
+                        try { Thread.sleep(25); } catch (InterruptedException ignored) { break; }
+                        continue;
+                    }
+
+                    if (trackReconfigureRequested && trackReady) {
+                        trackReconfigureRequested = false;
+                        if (track != null) {
+                            try { track.pause(); track.flush(); track.stop(); track.release(); } catch (Exception ignored) {}
+                            track = null;
+                            currentAudioTrack = null;
+                        }
+                        trackReady = false;
+                    }
+
+                    if (!trackReady) {
+                        useDoP = shouldUseDoP(preferUsb, bypassMixer);
+                        nativeDsdActive = true;
+                        nativeDsdDopLocked = useDoP;
+
+                        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                        trackPrefDev = selectPreferredAudioDevice(am, preferUsb, preferBluetooth);
+                        AudioDeviceInfo displayDev = trackPrefDev != null ? trackPrefDev : detectActiveOutputDeviceForDisplay(am);
+
+                        int[] rateCandidates;
+                        int[] encCandidates;
+                        boolean wantHiRes = true;
+
+                        if (useDoP) {
+                            int dopRate = Math.max(176400, dsdRateHz / 16);
+                            rateCandidates = dopRate > 176400 ? new int[]{dopRate, 176400, 96000, 48000} : new int[]{176400, 96000, 48000};
+                            encCandidates = Build.VERSION.SDK_INT >= 31
+                                    ? new int[]{21, 22, AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT}
+                                    : (Build.VERSION.SDK_INT >= 21
+                                        ? new int[]{AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT}
+                                        : new int[]{AudioFormat.ENCODING_PCM_16BIT});
+                        } else {
+                            int reqRate = 176400;
+                            if ("fixed".equals(dspSampleRateMode) && dspTargetSampleRate > 0) {
+                                reqRate = Math.max(44100, Math.min(384000, dspTargetSampleRate));
+                            }
+                            rateCandidates = reqRate == 176400
+                                    ? new int[]{176400, 96000, 48000}
+                                    : new int[]{reqRate, 176400, 96000, 48000};
+                            String fmtMode = dspSampleFormatMode != null ? dspSampleFormatMode : "auto";
+                            isQ8_24Mode = "32_8_24".equals(fmtMode);
+                            encCandidates = Build.VERSION.SDK_INT >= 31
+                                    ? ("float32".equals(fmtMode)
+                                        ? new int[]{AudioFormat.ENCODING_PCM_FLOAT, 22, 21, AudioFormat.ENCODING_PCM_16BIT}
+                                        : ("32".equals(fmtMode) || isQ8_24Mode
+                                            ? new int[]{22, AudioFormat.ENCODING_PCM_FLOAT, 21, AudioFormat.ENCODING_PCM_16BIT}
+                                            : new int[]{21, AudioFormat.ENCODING_PCM_FLOAT, 22, AudioFormat.ENCODING_PCM_16BIT}))
+                                    : (Build.VERSION.SDK_INT >= 21
+                                        ? new int[]{AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT}
+                                        : new int[]{AudioFormat.ENCODING_PCM_16BIT});
+                        }
+
+                        track = null;
+                        dsdLoopTrack:
+                        for (int candSr : rateCandidates) {
+                            for (int candEnc : encCandidates) {
+                                AudioTrack cand = createAudioTrackForEncoding(trackAttrs, candSr, channels, trackChannelMask, candEnc, wantHiRes);
+                                if (cand != null) {
+                                    track = cand;
+                                    openedRate = candSr;
+                                    trackPcmEncoding = candEnc;
+                                    break dsdLoopTrack;
+                                }
+                            }
+                        }
+                        if (track == null) {
+                            throw new Exception("Unable to initialize AudioTrack for DSD stream");
+                        }
+
+                        currentAudioTrack = track;
+                        activeOutputDriverKind = "audiotrack";
+                        nativeActiveDriver = useDoP ? "DoP AudioTrack (Bit-Perfect)" : "DSD-to-PCM 64-Bit";
+                        try {
+                            if (trackPrefDev != null && Build.VERSION.SDK_INT >= 23) {
+                                track.setPreferredDevice(trackPrefDev);
+                            }
+                        } catch (Exception ignored) {}
+                        track.setVolume(useDoP ? 1.0f : nativeVolume);
+                        track.play();
+
+                        nativeSampleRate = openedRate;
+                        nativePcmBits = trackPcmEncoding == 21 ? 24 : (trackPcmEncoding == 22 || trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT ? 32 : 16);
+                        if (useDoP) {
+                            nativePipeline64Active = false;
+                            nativeSelectedFormatLabel = "DoP (Bit-Perfect)";
+                            nativePcmEncodingLabel = "DoP 24-Bit · " + formatRateTag(openedRate) + " (0x05/0xFA)";
+                            nativeUsedFormatLabel = "24 bit · " + formatRateTag(openedRate) + " (DoP 0x05/0xFA)";
+                            nativeOutputFormatLabel = "DoP 24-Bit · " + formatRateTag(openedRate) + " (0x05/0xFA)";
+                            nativeDsdFormatLabel = dsdMultLabel + " · DoP 24-Bit / " + formatRateTag(openedRate) + " (0x05/0xFA)";
+                        } else {
+                            nativePipeline64Active = !"disabled".equals(dspPipeline64Mode);
+                            nativeSelectedFormatLabel = "DSD-to-PCM (+6 dB)";
+                            nativePcmEncodingLabel = "DSD-to-PCM 64-Bit (+6 dB)";
+                            nativeUsedFormatLabel = "64 bit DSP · " + formatRateTag(openedRate) + " (+6 dB)";
+                            nativeOutputFormatLabel = formatBitsLabelFromAndroidEnc(trackPcmEncoding, isQ8_24Mode)
+                                    + " · " + formatRateTag(openedRate) + " (DSD-to-PCM +6 dB)";
+                            nativeDsdFormatLabel = dsdMultLabel + " · DSD-to-PCM 64-Bit (+6 dB)";
+                        }
+
+                        try {
+                            if (displayDev != null && Build.VERSION.SDK_INT >= 23) {
+                                CharSequence pname = displayDev.getProductName();
+                                nativeActiveDeviceName = pname != null && pname.length() > 0 ? pname.toString() : mapDeviceType(displayDev.getType());
+                                nativeActiveDeviceType = mapDeviceType(displayDev.getType());
+                            } else {
+                                nativeActiveDeviceName = nativeActiveDriver;
+                                nativeActiveDeviceType = "Hi-Res DSD";
+                            }
+                        } catch (Exception ignored) {}
+
+                        dsdAccumCursor = (double) logicalByteCursor;
+                        trackReady = true;
+                    }
+
+                    if (track != null && track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
+                        try { track.play(); } catch (Exception ignored) {}
+                    }
+
+                    double seekTarget = pendingSeekSec;
+                    if (seekTarget >= 0) {
+                        pendingSeekSec = -1.0;
+                        long targetByte = (long) Math.floor((seekTarget * dsdRateHz) / 8.0);
+                        targetByte = Math.max(0L, Math.min(totalLogicalBytesPerCh - 2L, (targetByte / 2L) * 2L));
+                        logicalByteCursor = targetByte;
+                        dsdAccumCursor = (double) targetByte;
+                        lpL1 = 0.0; lpL2 = 0.0; lpR1 = 0.0; lpR2 = 0.0;
+                        if (track != null) {
+                            try { track.flush(); } catch (Exception ignored) {}
+                        }
+                        resetAllDspFilters();
+                        nativeCurrentTimeSec = seekTarget;
+                    }
+
+                    long remainingBytes = totalLogicalBytesPerCh - logicalByteCursor;
+                    int spanBytes = (int) Math.min((long) CHUNK_BYTES_PER_CH, remainingBytes);
+                    if (spanBytes < 2) break;
+                    spanBytes = (spanBytes / 2) * 2;
+
+                    if (isDsf) {
+                        int blk = Math.max(1, blockSizePerChannel);
+                        int chStride = blk * channels;
+                        int filled = 0;
+                        while (filled < spanBytes) {
+                            long absLogical = logicalByteCursor + filled;
+                            long blockIdx = absLogical / blk;
+                            int inBlk = (int) (absLogical - blockIdx * blk);
+                            int piece = Math.min(spanBytes - filled, blk - inBlk);
+                            long baseBlockOffset = dataOffset + blockIdx * chStride;
+                            int r0 = src.readAt(baseBlockOffset + inBlk, dsfCh0, filled, piece);
+                            if (r0 <= 0) break;
+                            if (channels > 1) {
+                                src.readAt(baseBlockOffset + blk + inBlk, dsfCh1, filled, r0);
+                            } else {
+                                System.arraycopy(dsfCh0, filled, dsfCh1, filled, r0);
+                            }
+                            filled += r0;
+                        }
+                        spanBytes = (filled / 2) * 2;
+                    } else {
+                        int totalRead = src.readAt(dataOffset + logicalByteCursor * channels, dffBlock, 0, spanBytes * channels);
+                        if (totalRead <= 0) break;
+                        spanBytes = ((totalRead / Math.max(1, channels)) / 2) * 2;
+                        for (int i = 0; i < spanBytes; i++) {
+                            if (channels > 1) {
+                                dsfCh0[i] = dffBlock[i * 2];
+                                dsfCh1[i] = dffBlock[i * 2 + 1];
+                            } else {
+                                dsfCh0[i] = dffBlock[i];
+                                dsfCh1[i] = dffBlock[i];
+                            }
+                        }
+                    }
+
+                    if (spanBytes < 2) break;
+
+                    int written = 0;
+                    if (useDoP) {
+                        // DoP (Bit-Perfect): 2 DSD bytes per channel -> 1 24-bit frame prefixed with alternating 0x05 / 0xFA marker
+                        int dopFrames = spanBytes / 2;
+                        int totalNeededBytes = dopFrames * channels * 4 + 32;
+                        if (dopOutBytes.length < totalNeededBytes) dopOutBytes = new byte[totalNeededBytes];
+                        if (dopOutFloats.length < dopFrames * channels) dopOutFloats = new float[dopFrames * channels];
+
+                        int bytePos = 0;
+                        int floatPos = 0;
+                        for (int f = 0; f < dopFrames; f++) {
+                            int bIdx = f * 2;
+                            int marker = (dopMarkerToggle == 0) ? 0x05 : 0xFA;
+                            dopMarkerToggle ^= 1;
+
+                            for (int c = 0; c < channels; c++) {
+                                byte[] chSrc = (c == 0) ? dsfCh0 : dsfCh1;
+                                int raw0 = chSrc[bIdx] & 0xFF;
+                                int raw1 = chSrc[bIdx + 1] & 0xFF;
+                                int hi = isDsf ? DSD_BIT_REV[raw0] : raw0;
+                                int lo = isDsf ? DSD_BIT_REV[raw1] : raw1;
+
+                                if (trackPcmEncoding == 21) {
+                                    dopOutBytes[bytePos++] = (byte) lo;
+                                    dopOutBytes[bytePos++] = (byte) hi;
+                                    dopOutBytes[bytePos++] = (byte) marker;
+                                } else if (trackPcmEncoding == 22) {
+                                    dopOutBytes[bytePos++] = 0;
+                                    dopOutBytes[bytePos++] = (byte) lo;
+                                    dopOutBytes[bytePos++] = (byte) hi;
+                                    dopOutBytes[bytePos++] = (byte) marker;
+                                } else if (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                                    int word24 = (marker << 16) | (hi << 8) | lo;
+                                    int s32 = (word24 << 8);
+                                    dopOutFloats[floatPos++] = (float) (s32 / 2147483648.0);
+                                } else {
+                                    dopOutBytes[bytePos++] = (byte) lo;
+                                    dopOutBytes[bytePos++] = (byte) hi;
+                                }
+                            }
+                        }
+
+                        if (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT && Build.VERSION.SDK_INT >= 21) {
+                            written = track.write(dopOutFloats, 0, floatPos, AudioTrack.WRITE_BLOCKING);
+                        } else {
+                            written = track.write(dopOutBytes, 0, bytePos);
+                        }
+                        meterLeftRms = 0.25f;
+                        meterRightRms = 0.25f;
+                        meterLeftPeak = 0.35f;
+                        meterRightPeak = 0.35f;
+                        meterSubEnergy = 0.1f;
+                    } else {
+                        // DSD-to-PCM: 64-bit IEEE 754 +6 dB conversion -> full 64-bit DSP pipeline
+                        double dsdBytesPerPcmSample = Math.max(1.0, (double) dsdRateHz / (double) Math.max(44100, openedRate * 8));
+                        int estOutFrames = (int) Math.ceil((double) spanBytes / dsdBytesPerPcmSample) + 8;
+                        if (pcmDoubleBuf.length < estOutFrames * 2) pcmDoubleBuf = new double[estOutFrames * 2];
+
+                        double lpCutoff = Math.min(openedRate * 0.42, 32000.0);
+                        double alpha = 1.0 - Math.exp((-2.0 * Math.PI * lpCutoff) / Math.max(44100.0, (double) openedRate));
+
+                        int outFrames = 0;
+                        double localCursor = 0.0;
+                        while ((int) Math.floor(localCursor) < spanBytes && outFrames < estOutFrames) {
+                            int startB = (int) Math.floor(localCursor);
+                            double nextC = localCursor + dsdBytesPerPcmSample;
+                            int endB = Math.min(spanBytes, Math.max(startB + 1, (int) Math.floor(nextC)));
+                            double accL = 0.0;
+                            double accR = 0.0;
+                            int cnt = 0;
+                            for (int bi = startB; bi < endB; bi++) {
+                                accL += DSD_BYTE_SUM_LUT[dsfCh0[bi] & 0xFF];
+                                accR += channels > 1 ? DSD_BYTE_SUM_LUT[dsfCh1[bi] & 0xFF] : DSD_BYTE_SUM_LUT[dsfCh0[bi] & 0xFF];
+                                cnt += 8;
+                            }
+                            double rawL = cnt > 0 ? (accL / cnt) * gainPlus6Db : 0.0;
+                            double rawR = cnt > 0 ? (accR / cnt) * gainPlus6Db : 0.0;
+
+                            lpL1 += alpha * (rawL - lpL1);
+                            lpL2 += alpha * (lpL1 - lpL2);
+                            lpR1 += alpha * (rawR - lpR1);
+                            lpR2 += alpha * (lpR1 - lpR2);
+
+                            pcmDoubleBuf[outFrames * 2] = Math.max(-0.999, Math.min(0.999, lpL2));
+                            pcmDoubleBuf[outFrames * 2 + 1] = Math.max(-0.999, Math.min(0.999, lpR2));
+                            outFrames++;
+                            localCursor = nextC;
+                        }
+
+                        if (outFrames > 0) {
+                            processStereoDoubleDsp(pcmDoubleBuf, outFrames, channels, openedRate);
+                            int needB = outFrames * channels * 4 + 64;
+                            if (pcmOutBytes.length < needB) pcmOutBytes = new byte[needB];
+                            if (pcmOutFloats.length < outFrames * channels) pcmOutFloats = new float[outFrames * channels];
+                            int encSize = encodeStereoDoubleToTarget(
+                                    pcmDoubleBuf,
+                                    outFrames,
+                                    channels,
+                                    trackPcmEncoding,
+                                    isQ8_24Mode,
+                                    1.0,
+                                    pcmOutBytes,
+                                    trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT ? pcmOutFloats : null
+                            );
+                            if (trackPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT && Build.VERSION.SDK_INT >= 21) {
+                                written = track.write(pcmOutFloats, 0, outFrames * channels, AudioTrack.WRITE_BLOCKING);
+                            } else {
+                                written = track.write(pcmOutBytes, 0, encSize);
+                            }
+                        }
+                    }
+
+                    if (written < 0) {
+                        if (!audioFramesOutput) {
+                            throw new Exception("DSD AudioTrack initial write failed: " + written);
+                        }
+                        break;
+                    }
+                    if (!audioFramesOutput && written > 0) {
+                        audioFramesOutput = true;
+                        startedOk[0] = true;
+                        startupLatch.countDown();
+                    }
+
+                    logicalByteCursor += spanBytes;
+                    nativeCurrentTimeSec = (double) (logicalByteCursor * 8L) / (double) Math.max(1, dsdRateHz);
+                }
+
+                if (!stopRequested && mySession == playbackSessionSeq && logicalByteCursor >= totalLogicalBytesPerCh) {
+                    nativeEnded = true;
+                }
+            } catch (Throwable dsdEx) {
+                if (mySession == playbackSessionSeq && !audioFramesOutput) {
+                    nativeActive = false;
+                    nativePlaying = false;
+                }
+            } finally {
+                startupLatch.countDown();
+                if (mySession == playbackSessionSeq) {
+                    currentAudioTrack = null;
+                }
+                if (track != null) {
+                    try { track.stop(); track.release(); } catch (Exception ignored) {}
+                }
+                if (mySession == playbackSessionSeq) {
+                    nativePlaying = false;
+                    nativeDsdActive = false;
+                    nativeDsdDopLocked = false;
+                    if (stopRequested || !audioFramesOutput) {
+                        nativeActive = false;
+                    }
+                    resetMeters();
+                }
+            }
+        }
+
         @JavascriptInterface
         public boolean nativeLoadAndPlay(String filePath, boolean preferUsb, boolean preferBluetooth, boolean bypassMixer) {
             return nativeLoadAndPlayWithUri(filePath, "", preferUsb, preferBluetooth, bypassMixer);
@@ -4115,6 +4947,14 @@ public class MainActivity extends BridgeActivity {
             requestNativeAudioFocus();
 
             Thread worker = new Thread(() -> {
+                if (isDsdSource(filePath, contentUri)) {
+                    playNativeDsdStream(mySession, filePath, contentUri, preferUsb, preferBluetooth, bypassMixer, startupLatch, startedOk);
+                    return;
+                }
+                nativeDsdActive = false;
+                nativeDsdDopLocked = false;
+                nativeDsdFormatLabel = "";
+
                 MediaExtractor extractor = null;
                 MediaCodec codec = null;
                 AudioTrack track = null;
@@ -4186,7 +5026,7 @@ public class MainActivity extends BridgeActivity {
                     boolean outputDone = false;
                     byte[] tempBuf = new byte[65536];
                     double[] inDoubleBuf = new double[65536];
-                    double[] extDoubleScratch = new double[65544];
+                    double[] extDoubleScratch = new double[65568];
                     double[] outDoubleBuf = new double[131072];
                     byte[] dspWorkBuf = new byte[524288];
                     float[] floatWriteBuf = new float[131072];
@@ -4556,8 +5396,8 @@ public class MainActivity extends BridgeActivity {
                                 if (inDoubleBuf.length < approxInFrames * 2) {
                                     inDoubleBuf = new double[approxInFrames * 2];
                                 }
-                                if (extDoubleScratch.length < (approxInFrames + 8) * 2) {
-                                    extDoubleScratch = new double[(approxInFrames + 8) * 2];
+                                if (extDoubleScratch.length < (approxInFrames + RESAMP_HIST_FRAMES + 4) * 2) {
+                                    extDoubleScratch = new double[(approxInFrames + RESAMP_HIST_FRAMES + 4) * 2];
                                 }
 
                                 int inFrames = decodeBytesToStereoDouble(tempBuf, info.size, codecPcmEncoding, ch, inDoubleBuf);
@@ -4970,6 +5810,14 @@ public class MainActivity extends BridgeActivity {
                     dspPipeline64Mode = reqP64;
                 }
 
+                String reqDsdMode = cfg.optString("dsdMode", dspDsdMode);
+                if (reqDsdMode != null && !reqDsdMode.isEmpty() && !reqDsdMode.equals(dspDsdMode)) {
+                    dspDsdMode = reqDsdMode;
+                    if (nativeDsdActive) {
+                        trackReconfigureRequested = true;
+                    }
+                }
+
                 JSONArray eqArr = cfg.optJSONArray("eqGains");
                 if (eqArr != null) {
                     for (int i = 0; i < 10 && i < eqArr.length(); i++) {
@@ -5015,6 +5863,12 @@ public class MainActivity extends BridgeActivity {
                 dspViperDynBassGainDb = cfg.optDouble("viperDynamicBassGainDb", 4.5);
                 dspViperDynBassPunch = cfg.optDouble("viperDynamicBassPunch", 45.0);
                 dspViperDynBassCutoffHz = cfg.optDouble("viperDynamicBassCutoffHz", 75.0);
+
+                String reqCfMode = cfg.optString("crossfeedMode", dspCrossfeedMode);
+                if (reqCfMode != null && !reqCfMode.isEmpty()) dspCrossfeedMode = reqCfMode;
+                dspDitherEnabled = cfg.optBoolean("ditherEnabled", dspDitherEnabled);
+                dspNoiseShapingEnabled = cfg.optBoolean("noiseShapingEnabled", dspNoiseShapingEnabled);
+                dspSincResamplerEnabled = cfg.optBoolean("sincResamplerEnabled", dspSincResamplerEnabled);
 
                 dspDirty = true;
                 syncFallbackAudioEffects();
@@ -5159,6 +6013,9 @@ public class MainActivity extends BridgeActivity {
                 obj.put("btCodecVerified", liveBtCodecVerified);
                 obj.put("btPrivilegedBlocked", liveBtPrivilegedBlocked);
                 obj.put("isDirectBypassActive", nativeDirectBypassActive);
+                obj.put("dsdActive", nativeDsdActive);
+                obj.put("dsdFormatLabel", nativeDsdFormatLabel);
+                obj.put("dsdDopLocked", nativeDsdDopLocked);
             } catch (Exception ignored) {}
             return obj.toString();
         }
@@ -5172,6 +6029,7 @@ public class MainActivity extends BridgeActivity {
                 obj.put("leftPeak", meterLeftPeak);
                 obj.put("rightPeak", meterRightPeak);
                 obj.put("subEnergy", meterSubEnergy);
+                obj.put("limiterGrDb", meterLimiterGrDb);
                 JSONArray arr = new JSONArray();
                 for (float v : meterSpectrum) {
                     arr.put(v);

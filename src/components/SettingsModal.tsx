@@ -1,7 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { ParametricEqPanel } from './ParametricEqPanel';
-import { ParametricEqBand, ParametricEqConfig } from '../types/audio';
+import { DeviceAudioProfilesPanel } from './DeviceAudioProfilesPanel';
+import type { DeviceAudioProfileState } from '../audio/deviceAudioProfileManager';
+import {
+  AcousticRoomPreset,
+  BinauralAcousticConfig,
+  CrossfeedMode,
+  ParametricEqBand,
+  ParametricEqConfig,
+  UpsamplingTargetRate,
+} from '../types/audio';
+import { CROSSFEED_PRESETS, UPSAMPLING_OPTIONS } from '../audio/dspProcessors';
 
 import {
   X,
@@ -46,6 +56,7 @@ import {
   Info,
   Shield,
   Volume2,
+  Lock,
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES } from '../i18n/translations';
@@ -59,6 +70,7 @@ import {
   DesignSkinId,
   DolbyAudioConfig,
   DolbyAudioProfile,
+  DsdPlaybackMode,
   EqualizerBand,
   Pipeline64Mode,
   PlaybackTransitionConfig,
@@ -167,6 +179,14 @@ interface SettingsModalProps {
   onUpdateParametricBand?: (index: number, patch: Partial<ParametricEqBand>) => void;
   onAddParametricBand?: () => void;
   onRemoveParametricBand?: (index: number) => void;
+  binauralConfig?: BinauralAcousticConfig;
+  onBinauralConfigChange?: (updates: Partial<BinauralAcousticConfig>) => void;
+  deviceProfileState?: DeviceAudioProfileState;
+  onSaveDeviceProfile?: () => void;
+  onAutoSwitchDeviceProfile?: (enabled: boolean) => void;
+  onDeleteDeviceProfile?: (deviceId: string) => void;
+  onApplySavedDeviceProfile?: (deviceId: string) => void;
+  onRefreshAudioDevices?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -231,6 +251,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateParametricBand,
   onAddParametricBand,
   onRemoveParametricBand,
+  binauralConfig = audioEngine.binauralConfig,
+  onBinauralConfigChange = (updates) => audioEngine.setBinauralConfig(updates),
+  deviceProfileState,
+  onSaveDeviceProfile,
+  onAutoSwitchDeviceProfile,
+  onDeleteDeviceProfile,
+  onApplySavedDeviceProfile,
+  onRefreshAudioDevices,
 }) => {
   const { t, language, setLanguage, languageInfo } = useLanguage();
   const settingsFileInputRef = React.useRef<HTMLInputElement>(null);
@@ -239,6 +267,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [selectedDurationMins, setSelectedDurationMins] = useState<number>(() => {
     return sleepTimerConfig?.durationMinutes || 30;
   });
+  const [, setDsdLiveTick] = useState(0);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return audioEngine.subscribe(() => {
+      setDsdLiveTick((v) => (v + 1) % 1000000);
+    });
+  }, [isOpen]);
+
+  const dsdStatus = audioEngine.getDsdStatus();
 
   // Audio Hardware & Android Permissions state
   const [hardwareInfo, setHardwareInfo] = useState<AudioHardwareInfo | null>(null);
@@ -290,6 +328,124 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setSelectedDurationMins(sleepTimerConfig.durationMinutes);
     }
   }, [sleepTimerConfig?.durationMinutes]);
+
+  const [limiterGrDb, setLimiterGrDb] = useState(0);
+  const [limiterPeakGrDb, setLimiterPeakGrDb] = useState(0);
+
+  useEffect(() => {
+    if (!isOpen || (activeTab !== 'output' && activeTab !== 'subwoofer' && activeTab !== 'dynamicbass')) {
+      return;
+    }
+    let lastPeak = 0;
+    const sample = () => {
+      const gr = Math.min(0, audioEngine.getLimiterReductionDb() || 0);
+      setLimiterGrDb(gr);
+      if (gr < lastPeak) {
+        lastPeak = gr;
+      } else {
+        lastPeak = lastPeak * 0.92 + gr * 0.08;
+        if (Math.abs(lastPeak) < 0.05) lastPeak = 0;
+      }
+      setLimiterPeakGrDb(lastPeak);
+    };
+    sample();
+    const timer = window.setInterval(sample, 90);
+    return () => window.clearInterval(timer);
+  }, [isOpen, activeTab]);
+
+  const activeCrossfeedMode: CrossfeedMode =
+    binauralConfig.crossfeedMode || (binauralConfig.crossfeedEnabled ? 'bs2b' : 'off');
+  const activeUpsamplingRate: UpsamplingTargetRate =
+    dacConfig.upsamplingTargetRate !== undefined ? dacConfig.upsamplingTargetRate : 'original';
+  const tpdfEnabled = dacConfig.dither === 'tpdf';
+  const noiseShapingEnabled = Boolean(dacConfig.noiseShapingEnabled);
+
+  const renderAntiClippingStrip = (compact = false) => {
+    const grAbs = Math.min(18, Math.abs(limiterGrDb));
+    const peakAbs = Math.min(18, Math.abs(limiterPeakGrDb));
+    const barPct = Math.min(100, (grAbs / 18) * 100);
+    const peakPct = Math.min(100, (peakAbs / 18) * 100);
+    const isProtecting = limiterEnabled && !dsdStatus.effectsLockedByDoP && grAbs >= 0.1;
+
+    return (
+      <div
+        className={`bg-[#17171a] rounded-2xl border border-amber-500/30 flex flex-col gap-3 ${
+          compact ? 'p-3.5' : 'p-4 sm:p-5'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Otomatik Anti-Clipping Limiter</span>
+            </h3>
+            <p className="text-[11px] text-neutral-400 mt-0.5">
+              Subwoofer &amp; Dinamik Bas kazancı arttığında 0 dBFS üstü kırpılmayı yumuşakça sınırlar
+            </p>
+          </div>
+          {onLimiterToggle && (
+            <button
+              type="button"
+              disabled={dsdStatus.effectsLockedByDoP}
+              onClick={onLimiterToggle}
+              className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                limiterEnabled && !dsdStatus.effectsLockedByDoP
+                  ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950 shadow-md shadow-amber-500/20'
+                  : 'bg-neutral-900 text-neutral-300 border border-neutral-800 hover:border-amber-500/40'
+              }`}
+            >
+              {dsdStatus.effectsLockedByDoP ? 'DoP Kilitli' : limiterEnabled ? 'Aktif' : 'Kapalı'}
+            </button>
+          )}
+        </div>
+
+        <div className="bg-neutral-950/90 border border-neutral-800/90 rounded-xl p-3 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2 text-xs font-mono">
+            <span className="text-neutral-400 flex items-center gap-1.5">
+              <Activity className={`w-3.5 h-3.5 ${isProtecting ? 'text-orange-400' : 'text-amber-400/70'}`} />
+              <span>Canlı Kazanç Düşüşü (GR)</span>
+            </span>
+            <div className="flex items-center gap-3 tabular-nums">
+              <span className="text-[11px] text-neutral-500">
+                Tepe:{' '}
+                <strong className={peakAbs >= 0.1 ? 'text-orange-400' : 'text-neutral-300'}>
+                  {peakAbs >= 0.1 ? `-${peakAbs.toFixed(1)}` : '0.0'} dB
+                </strong>
+              </span>
+              <span
+                className={`text-sm font-bold ${
+                  grAbs >= 6 ? 'text-red-400' : grAbs >= 0.1 ? 'text-amber-400' : 'text-neutral-200'
+                }`}
+              >
+                {grAbs >= 0.1 ? `-${grAbs.toFixed(1)}` : '0.0'} dB
+              </span>
+            </div>
+          </div>
+
+          <div className="relative h-3 w-full rounded-full bg-neutral-900 border border-neutral-800 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-red-500 transition-[width] duration-75"
+              style={{ width: `${limiterEnabled && !dsdStatus.effectsLockedByDoP ? barPct : 0}%` }}
+            />
+            {limiterEnabled && !dsdStatus.effectsLockedByDoP && peakPct > 1 && (
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-amber-200/90"
+                style={{ left: `${peakPct}%` }}
+              />
+            )}
+          </div>
+
+          <div className="flex items-center justify-between text-[10px] font-mono text-neutral-500 tabular-nums">
+            <span>0 dB</span>
+            <span>-3 dB</span>
+            <span>-6 dB</span>
+            <span>-12 dB</span>
+            <span>-18 dB</span>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   const formatRemainingTime = (totalSeconds: number) => {
     if (totalSeconds <= 0) return '00:00';
@@ -509,7 +665,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <input
               ref={settingsFileInputRef}
               type="file"
-              accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,audio/*,video/mp4"
+              accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,.dsf,.dff,audio/*,video/mp4"
               multiple
               onChange={(e) => {
                 if (e.target.files && e.target.files.length > 0 && onAddFiles) {
@@ -759,7 +915,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* ========================================================= */}
           {activeTab === 'subwoofer' && (
             <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {dsdStatus.effectsLockedByDoP && (
+                <div className="bg-amber-500/10 border border-amber-500/35 rounded-2xl p-3.5 flex items-center gap-3 text-xs text-amber-200">
+                  <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-bold text-amber-300">
+                      DoP (Bit-Perfect) Aktif · Subwoofer ve Bas İşleme Kilitlendi
+                    </span>
+                    <span className="text-[11px] text-amber-200/80">
+                      {dsdStatus.container || 'DSD'} ({dsdStatus.dsdMultiplierLabel || 'DSD64'}) 0x05/0xFA DoP akışı baypas modunda çalıştığı için efektler otomatik kilitlenip devre dışı bırakıldı.
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Master Power Card */}
+              <div className={`flex flex-col gap-5 ${dsdStatus.effectsLockedByDoP ? 'opacity-50 pointer-events-none select-none' : ''}`}>
               <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-[#f2efeb]/15 flex items-center justify-between gap-4">
                 <div>
                   <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
@@ -771,14 +942,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </p>
                 </div>
                 <button
+                  disabled={dsdStatus.effectsLockedByDoP}
                   onClick={() => onSubConfigChange({ enabled: !subConfig.enabled })}
                   className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                    subConfig.enabled
+                    subConfig.enabled && !dsdStatus.effectsLockedByDoP
                       ? 'bg-amber-400 text-neutral-950 shadow-md shadow-amber-500/20'
                       : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
                   }`}
                 >
-                  {subConfig.enabled ? t.subStatusOn : t.subStatusOff}
+                  {dsdStatus.effectsLockedByDoP ? 'DoP Kilitli' : subConfig.enabled ? t.subStatusOn : t.subStatusOff}
                 </button>
               </div>
 
@@ -896,6 +1068,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </div>
+              {renderAntiClippingStrip(true)}
+              </div>
             </div>
           )}
 
@@ -904,7 +1078,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* ========================================================= */}
           {activeTab === 'dynamicbass' && (
             <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {dsdStatus.effectsLockedByDoP && (
+                <div className="bg-amber-500/10 border border-amber-500/35 rounded-2xl p-3.5 flex items-center gap-3 text-xs text-amber-200">
+                  <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-bold text-amber-300">
+                      DoP (Bit-Perfect) Aktif · Dinamik Bas Kilitlendi ve Baypas Edildi
+                    </span>
+                    <span className="text-[11px] text-amber-200/80">
+                      {dsdStatus.container || 'DSD'} ({dsdStatus.dsdMultiplierLabel || 'DSD64'}) 0x05/0xFA DoP akışı bit-perfect gönderilirken Dinamik Bas otomatik kilitlenir.
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Dynamic Bass Power Card */}
+              <div className={`flex flex-col gap-5 ${dsdStatus.effectsLockedByDoP ? 'opacity-50 pointer-events-none select-none' : ''}`}>
               <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-purple-500/30 flex items-center justify-between gap-4">
                 <div>
                   <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
@@ -916,14 +1105,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </p>
                 </div>
                 <button
+                  disabled={dsdStatus.effectsLockedByDoP}
                   onClick={() => onSubConfigChange({ dynamicBassEnabled: !subConfig.dynamicBassEnabled })}
                   className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                    subConfig.dynamicBassEnabled
+                    subConfig.dynamicBassEnabled && !dsdStatus.effectsLockedByDoP
                       ? 'bg-purple-500 text-neutral-950 shadow-md shadow-purple-500/20'
                       : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
                   }`}
                 >
-                  {subConfig.dynamicBassEnabled ? t.dynBassOn : t.dynBassOff}
+                  {dsdStatus.effectsLockedByDoP ? 'DoP Kilitli' : subConfig.dynamicBassEnabled ? t.dynBassOn : t.dynBassOff}
                 </button>
               </div>
 
@@ -1029,6 +1219,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ))}
                 </div>
               </div>
+              {renderAntiClippingStrip(true)}
+              </div>
             </div>
           )}
 
@@ -1037,7 +1229,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* ========================================================= */}
           {activeTab === 'dolby' && (
             <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {dsdStatus.effectsLockedByDoP && (
+                <div className="bg-amber-500/10 border border-amber-500/35 rounded-2xl p-3.5 flex items-center gap-3 text-xs text-amber-200">
+                  <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-bold text-amber-300">
+                      DoP (Bit-Perfect) Aktif · Dolby Audio Kilitlendi ve Baypas Edildi
+                    </span>
+                    <span className="text-[11px] text-amber-200/80">
+                      {dsdStatus.container || 'DSD'} ({dsdStatus.dsdMultiplierLabel || 'DSD64'}) 0x05/0xFA DoP akışını bozmamak için Dolby Audio otomatik kilitlenip devre dışı bırakıldı.
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Dolby Audio Master Power Card */}
+              <div className={`flex flex-col gap-5 ${dsdStatus.effectsLockedByDoP ? 'opacity-50 pointer-events-none select-none' : ''}`}>
               <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-sky-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="min-w-0">
                   <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
@@ -1051,17 +1258,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    disabled={dsdStatus.effectsLockedByDoP}
                     onClick={() => onDolbyConfigChange({ enabled: !dolbyConfig.enabled })}
                     className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                      dolbyConfig.enabled
+                      dolbyConfig.enabled && !dsdStatus.effectsLockedByDoP
                         ? 'bg-sky-400 text-neutral-950 shadow-md shadow-sky-500/20'
                         : 'bg-neutral-800 text-neutral-300 border border-neutral-700 hover:text-white'
                     }`}
                   >
-                    {dolbyConfig.enabled ? t.dolbyOn : t.dolbyOff}
+                    {dsdStatus.effectsLockedByDoP ? 'DoP Kilitli' : dolbyConfig.enabled ? t.dolbyOn : t.dolbyOff}
                   </button>
                   <button
                     type="button"
+                    disabled={dsdStatus.effectsLockedByDoP}
                     onClick={onResetDolby}
                     className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 border border-neutral-700 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                     title={t.resetLabel}
@@ -1265,6 +1474,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               </div>
+              </div>
             </div>
           )}
 
@@ -1273,7 +1483,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* ========================================================= */}
           {activeTab === 'viper' && (
             <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+              {dsdStatus.effectsLockedByDoP && (
+                <div className="bg-amber-500/10 border border-amber-500/35 rounded-2xl p-3.5 flex items-center gap-3 text-xs text-amber-200">
+                  <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-bold text-amber-300">
+                      DoP (Bit-Perfect) Aktif · ViPER4Android FX Kilitlendi ve Baypas Edildi
+                    </span>
+                    <span className="text-[11px] text-amber-200/80">
+                      {dsdStatus.container || 'DSD'} ({dsdStatus.dsdMultiplierLabel || 'DSD64'}) 0x05/0xFA DoP paketleri doğrudan 24-bit / 176.4 kHz akışına gönderilirken ViPER4Android FX otomatik kilitlenir.
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* ViPER Master Power Header */}
+              <div className={`flex flex-col gap-5 ${dsdStatus.effectsLockedByDoP ? 'opacity-50 pointer-events-none select-none' : ''}`}>
               <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="min-w-0">
                   <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
@@ -1287,17 +1512,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    disabled={dsdStatus.effectsLockedByDoP}
                     onClick={() => onViperConfigChange({ enabled: !viperConfig.enabled })}
                     className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                      viperConfig.enabled
+                      viperConfig.enabled && !dsdStatus.effectsLockedByDoP
                         ? 'bg-emerald-400 text-neutral-950 shadow-md shadow-emerald-500/20'
                         : 'bg-neutral-800 text-neutral-300 border border-neutral-700 hover:text-white'
                     }`}
                   >
-                    {viperConfig.enabled ? t.viperOn : t.viperOff}
+                    {dsdStatus.effectsLockedByDoP ? 'DoP Kilitli' : viperConfig.enabled ? t.viperOn : t.viperOff}
                   </button>
                   <button
                     type="button"
+                    disabled={dsdStatus.effectsLockedByDoP}
                     onClick={onResetViper}
                     className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 border border-neutral-700 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                     title={t.resetLabel}
@@ -1937,6 +2164,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               </div>
+              </div>
             </div>
           )}
 
@@ -2087,6 +2315,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ? nativeDirect.pipeline64Active !== false
                 : currentPipeline64 !== 'disabled';
 
+            const isDsdPlayingNow = dsdStatus.isDsdTrack || Boolean(nativeDirect?.dsdActive);
+            const livePcmStreamLine = isDsdPlayingNow
+              ? nativeDirect?.active && nativeDirect?.dsdFormatLabel
+                ? `${t.activeLabel} (${nativeDirect.dsdFormatLabel})`
+                : dsdStatus.resolvedMode === 'dop'
+                  ? `${t.activeLabel} (${dsdStatus.container || 'DSD'} ${dsdStatus.dsdMultiplierLabel || 'DSD64'} · DoP 24-Bit / 176.4 kHz · 0x05/0xFA · DSP Kilitli)`
+                  : `${t.activeLabel} (${dsdStatus.container || 'DSD'} ${dsdStatus.dsdMultiplierLabel || 'DSD64'} · DSD-to-PCM 64-Bit (+6 dB) · 176.4 kHz)`
+              : nativeDirect?.active
+                ? `${t.activeLabel} (${outputFmtLabel})`
+                : `${t.readyLabel} (${outputFmtLabel})`;
+
             return (
               <div className="flex flex-col gap-5 animate-in fade-in duration-150">
                 {/* 1. OUTPUT DRIVER */}
@@ -2159,10 +2398,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                       <div className="flex flex-col">
                         <span className="text-[11px] text-neutral-400">{t.pcmStreamUsedLabel}</span>
-                        <span className="text-xs font-mono font-semibold text-emerald-400">
-                          {nativeDirect?.active
-                            ? `${t.activeLabel} (${outputFmtLabel})`
-                            : `${t.readyLabel} (${outputFmtLabel})`}
+                        <span
+                          className={`text-xs font-mono font-semibold ${
+                            dsdStatus.effectsLockedByDoP ? 'text-amber-300' : 'text-emerald-400'
+                          }`}
+                        >
+                          {livePcmStreamLine}
                         </span>
                       </div>
                     </div>
@@ -2452,6 +2693,322 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {isPipeline64On ? t.pipeline64OnLabel : t.pipeline64OffLabel}
                     </span>
                   </div>
+                </div>
+
+                {/* 5. DSD ÇALMA MOTORU (DoP & DSD-to-PCM) */}
+                {(() => {
+                  const currentDsdMode: DsdPlaybackMode = dacConfig.dsdPlaybackMode || 'auto';
+                  const dsdModeOptions: Array<{
+                    id: DsdPlaybackMode;
+                    label: string;
+                    sub: string;
+                  }> = [
+                    { id: 'auto', label: 'Otomatik', sub: 'USB DAC -> DoP · Dahili -> PCM' },
+                    { id: 'dop', label: 'DoP (Bit-Perfect)', sub: '0x05/0xFA · 24-Bit / 176.4 kHz' },
+                    { id: 'dsd_to_pcm', label: 'DSD-to-PCM', sub: '64-Bit IEEE 754 · +6 dB · EQ' },
+                  ];
+                  const isDopResolved = dsdStatus.resolvedMode === 'dop';
+                  const dsdStatusBadge = isDsdPlayingNow
+                    ? isDopResolved
+                      ? `${dsdStatus.container || 'DSD'} · DoP 0x05/0xFA`
+                      : `${dsdStatus.container || 'DSD'} · 64-Bit PCM (+6 dB)`
+                    : currentDsdMode === 'dop'
+                      ? 'DoP Hazır'
+                      : currentDsdMode === 'dsd_to_pcm'
+                        ? 'DSD-to-PCM Hazır'
+                        : 'Otomatik (DSF/DFF)';
+
+                  return (
+                    <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-emerald-500/30 flex flex-col gap-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                            <Disc3 className="w-4 h-4 text-emerald-400 shrink-0" />
+                            <span>DSD Çalma Motoru (DoP &amp; DSD-to-PCM)</span>
+                          </h3>
+                          <p className="text-[11px] text-neutral-400 mt-0.5">
+                            Doğrudan .dsf ve .dff (DSD64 / DSD128) akış işleme modu
+                          </p>
+                        </div>
+                        <span
+                          className={`text-[10px] font-mono px-2.5 py-1 rounded-lg font-bold border shrink-0 ${
+                            dsdStatus.effectsLockedByDoP
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                              : isDsdPlayingNow
+                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                : 'bg-neutral-900 text-neutral-300 border-neutral-800'
+                          }`}
+                        >
+                          {dsdStatusBadge}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {dsdModeOptions.map((opt) => {
+                          const isSelected = currentDsdMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onDacConfigChange({ dsdPlaybackMode: opt.id })}
+                              className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-0.5 ${
+                                isSelected
+                                  ? opt.id === 'dop'
+                                    ? 'bg-amber-500 text-neutral-950 border-amber-400 shadow-md shadow-amber-500/20'
+                                    : 'bg-emerald-500 text-neutral-950 border-emerald-400 shadow-md shadow-emerald-500/20'
+                                  : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-neutral-700'
+                              }`}
+                            >
+                              <span className="text-xs font-bold">{opt.label}</span>
+                              <span
+                                className={`text-[10px] font-mono ${
+                                  isSelected ? 'text-neutral-900/80 font-semibold' : 'text-neutral-500'
+                                }`}
+                              >
+                                {opt.sub}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Active DSP / DoP Behaviour Details */}
+                      <div
+                        className={`rounded-xl border p-3 text-[11px] leading-relaxed flex items-start gap-2.5 ${
+                          isDopResolved
+                            ? 'bg-amber-500/10 border-amber-500/25 text-amber-200/90'
+                            : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200/90'
+                        }`}
+                      >
+                        {isDopResolved ? (
+                          <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <Zap className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                        )}
+                        <div>
+                          {isDopResolved ? (
+                            <>
+                              <span className="font-bold text-amber-300">DoP (Bit-Perfect) Akış Kuralı: </span>
+                              <span>
+                                .dsf/.dff oynatılırken ViPER4Android FX, Dolby Audio ve Dinamik Bas efektleri otomatik kilitlenip baypas edilir; 1-bit DSD verisi 0x05/0xFA işaretçileriyle paketlenerek 24-bit / 176.4 kHz AudioTrack akışına gönderilir.
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="font-bold text-emerald-300">DSD-to-PCM 64-Bit DSP Akış Kuralı: </span>
+                              <span>
+                                .dsf/.dff sesi mevcut 64-bit IEEE 754 DSP hattından geçirilip +6 dB kazanç telafisiyle PCM&apos;e dönüştürülür ve tüm EQ, Subwoofer, ViPER ile Dolby efektlerinin çalışmasına izin verilir.
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Live Synchronized PCM Stream Status */}
+                      <div className="bg-neutral-950/90 rounded-xl border border-neutral-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <span className="text-neutral-400 font-medium flex items-center gap-1.5">
+                          <Activity className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>{t.pcmStreamUsedLabel}</span>
+                        </span>
+                        <span
+                          className={`font-mono font-bold tabular-nums ${
+                            dsdStatus.effectsLockedByDoP ? 'text-amber-300' : 'text-emerald-400'
+                          }`}
+                        >
+                          {livePcmStreamLine}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* ========================================================= */}
+                {/* 4 PROFESYONEL DSP MODÜLÜ (Koyu Kart + Sarı/Turuncu Vurgu) */}
+                {/* ========================================================= */}
+                <div
+                  className={`flex flex-col gap-3.5 ${
+                    dsdStatus.effectsLockedByDoP ? 'opacity-55 pointer-events-none select-none' : ''
+                  }`}
+                >
+                  {/* 1. Crossfeed (Kulaklık Sahne Genişletici) */}
+                  <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-amber-500/30 flex flex-col gap-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                          <Headphones className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span>Crossfeed (Kulaklık Sahne Genişletici)</span>
+                        </h3>
+                        <p className="text-[11px] text-neutral-400 mt-0.5">
+                          0.3 ms gecikmeli ve 700 Hz alçak geçiren filtreli L/R çapraz besleme
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-mono font-bold text-amber-400 tabular-nums shrink-0">
+                        {CROSSFEED_PRESETS[activeCrossfeedMode].label}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(['off', 'light', 'bs2b', 'studio'] as CrossfeedMode[]).map((modeId) => {
+                        const preset = CROSSFEED_PRESETS[modeId];
+                        const isSelected = activeCrossfeedMode === modeId;
+                        return (
+                          <button
+                            key={modeId}
+                            type="button"
+                            disabled={dsdStatus.effectsLockedByDoP}
+                            onClick={() =>
+                              onBinauralConfigChange({
+                                crossfeedMode: modeId,
+                                crossfeedEnabled: modeId !== 'off',
+                                crossfeedLevel: preset.levelPercent,
+                              })
+                            }
+                            className={`min-h-[44px] p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-0.5 ${
+                              isSelected
+                                ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950 border-amber-300 shadow-md shadow-amber-500/20'
+                                : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-amber-500/40'
+                            }`}
+                          >
+                            <span className="text-xs font-bold">{preset.label}</span>
+                            <span
+                              className={`text-[10px] font-mono ${
+                                isSelected ? 'text-neutral-950/75 font-semibold' : 'text-neutral-500'
+                              }`}
+                            >
+                              {modeId === 'off' ? 'Baypas' : `${preset.cutoffHz} Hz · ${preset.delayMs} ms`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Upsampling / Resampler (64-Bit Sinc) */}
+                  <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-amber-500/30 flex flex-col gap-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                          <Waves className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span>Upsampling / Resampler (64-Bit Sinc)</span>
+                        </h3>
+                        <p className="text-[11px] text-neutral-400 mt-0.5">
+                          64-Bit IEEE 754 hattında Blackman pencereli Sinc interpolasyonlu örnekleme yükseltici
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-mono font-bold text-orange-400 tabular-nums shrink-0">
+                        {activeUpsamplingRate === 'original'
+                          ? 'Orijinal'
+                          : `${(activeUpsamplingRate / 1000).toFixed(activeUpsamplingRate % 1000 === 0 ? 0 : 1)} kHz`}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {UPSAMPLING_OPTIONS.map((opt) => {
+                        const isSelected = activeUpsamplingRate === opt.value;
+                        return (
+                          <button
+                            key={String(opt.value)}
+                            type="button"
+                            disabled={dsdStatus.effectsLockedByDoP}
+                            onClick={() => onDacConfigChange({ upsamplingTargetRate: opt.value })}
+                            className={`min-h-[44px] p-2.5 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
+                              isSelected
+                                ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950 border-amber-300 shadow-md shadow-amber-500/20'
+                                : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-amber-500/40'
+                            }`}
+                          >
+                            <span className="text-xs font-bold font-mono tabular-nums">{opt.label}</span>
+                            <span
+                              className={`text-[10px] ${
+                                isSelected ? 'text-neutral-950/75 font-semibold' : 'text-neutral-500'
+                              }`}
+                            >
+                              {opt.sublabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 3. TPDF Dithering & Gürültü Şekillendirme */}
+                  <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-amber-500/30 flex flex-col gap-3.5">
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-bold text-[#f2efeb] uppercase tracking-wider flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span>TPDF Dithering &amp; Gürültü Şekillendirme</span>
+                      </h3>
+                      <p className="text-[11px] text-neutral-400 mt-0.5">
+                        64-Bit kayan noktalı sesi 24-Bit / 16-Bit çıkışa düşürürken kuantalama bozulmasını önler
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={dsdStatus.effectsLockedByDoP}
+                        onClick={() =>
+                          onDacConfigChange({
+                            dither: tpdfEnabled ? 'none' : 'tpdf',
+                            ...(tpdfEnabled ? { noiseShapingEnabled: false } : {}),
+                          })
+                        }
+                        className={`min-h-[48px] p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                          tpdfEnabled
+                            ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                            : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-amber-500/35'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold">TPDF Dither</div>
+                          <div className="text-[10px] text-neutral-400">Üçgen olasılık yoğunluklu dither</div>
+                        </div>
+                        <span
+                          className={`text-[11px] font-mono font-bold px-2.5 py-1 rounded-lg shrink-0 ${
+                            tpdfEnabled
+                              ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950'
+                              : 'bg-neutral-900 text-neutral-400 border border-neutral-800'
+                          }`}
+                        >
+                          {tpdfEnabled ? 'AÇIK' : 'KAPALI'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={dsdStatus.effectsLockedByDoP || !tpdfEnabled}
+                        onClick={() =>
+                          onDacConfigChange({ noiseShapingEnabled: !noiseShapingEnabled })
+                        }
+                        className={`min-h-[48px] p-3.5 rounded-xl border text-left transition-all flex items-center justify-between gap-3 ${
+                          !tpdfEnabled
+                            ? 'bg-neutral-950/60 border-neutral-800/70 text-neutral-500 cursor-not-allowed'
+                            : noiseShapingEnabled
+                              ? 'bg-orange-500/15 border-orange-400/50 text-orange-200 cursor-pointer'
+                              : 'bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-orange-500/35 cursor-pointer'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold">Gürültü Şekillendirme</div>
+                          <div className="text-[10px] text-neutral-400">
+                            1. derece hata geri besleme (Error Feedback)
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[11px] font-mono font-bold px-2.5 py-1 rounded-lg shrink-0 ${
+                            tpdfEnabled && noiseShapingEnabled
+                              ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950'
+                              : 'bg-neutral-900 text-neutral-400 border border-neutral-800'
+                          }`}
+                        >
+                          {tpdfEnabled && noiseShapingEnabled ? 'AÇIK' : 'KAPALI'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 4. Otomatik Anti-Clipping Limiter + Live GR dB Meter */}
+                  {renderAntiClippingStrip(false)}
                 </div>
 
                 {/* Audio Output Routing Selector */}
@@ -2794,6 +3351,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })()}
 
+              {/* Cihaza Özel Ses Profilleri (Bluetooth / Araç Kiti / USB / Kablolu) */}
+              {deviceProfileState &&
+                onSaveDeviceProfile &&
+                onAutoSwitchDeviceProfile &&
+                onDeleteDeviceProfile && (
+                  <DeviceAudioProfilesPanel
+                    state={deviceProfileState}
+                    onSave={onSaveDeviceProfile}
+                    onAutoSwitchChange={onAutoSwitchDeviceProfile}
+                    onDelete={onDeleteDeviceProfile}
+                    onApplyProfile={onApplySavedDeviceProfile}
+                    onRefreshDevices={() => {
+                      onRefreshAudioDevices?.();
+                      void refreshHardwareAndPermissions();
+                    }}
+                  />
+                )}
+
               {/* Permissions & Quick Actions Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Notification Permission Card */}
@@ -2866,7 +3441,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <input
                     ref={settingsFileInputRef}
                     type="file"
-                    accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,audio/*,video/mp4"
+                    accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,.dsf,.dff,audio/*,video/mp4"
                     multiple
                     onChange={(e) => {
                       if (e.target.files && e.target.files.length > 0 && onAddFiles) {
@@ -3209,6 +3784,99 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onRemoveBand={(idx) => onRemoveParametricBand && onRemoveParametricBand(idx)}
                 />
               </div>
+
+              {/* Oda Akustiği & Binaural Crossfeed */}
+              <div className="bg-[#17171a] p-4 sm:p-5 rounded-2xl border border-amber-500/25 flex flex-col gap-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-neutral-100">
+                      Oda Akustiği &amp; Crossfeed (Kulaklık Sahne Genişletici)
+                    </h3>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      0.3 ms gecikme · 700 Hz alçak geçiren filtre · cihaz profiliyle kaydedilir
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-mono font-bold text-amber-400 shrink-0">
+                    {CROSSFEED_PRESETS[activeCrossfeedMode].label}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(['off', 'light', 'bs2b', 'studio'] as CrossfeedMode[]).map((modeId) => {
+                    const preset = CROSSFEED_PRESETS[modeId];
+                    const active = activeCrossfeedMode === modeId;
+                    return (
+                      <button
+                        key={modeId}
+                        type="button"
+                        onClick={() =>
+                          onBinauralConfigChange({
+                            crossfeedMode: modeId,
+                            crossfeedEnabled: modeId !== 'off',
+                            crossfeedLevel: preset.levelPercent,
+                          })
+                        }
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-0.5 ${
+                          active
+                            ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950 border-amber-300 shadow-sm shadow-amber-500/20'
+                            : 'bg-neutral-900 border-neutral-800 text-neutral-300 hover:border-amber-500/40'
+                        }`}
+                      >
+                        <span className="text-xs font-bold">{preset.label}</span>
+                        <span
+                          className={`text-[10px] font-mono ${
+                            active ? 'text-neutral-950/75 font-semibold' : 'text-neutral-500'
+                          }`}
+                        >
+                          {modeId === 'off' ? 'Baypas' : `${preset.cutoffHz} Hz · ${preset.delayMs} ms`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      { id: 'off', label: 'Doğal (Kapalı)' },
+                      { id: 'studio', label: 'Stüdyo Odası' },
+                      { id: 'car', label: 'Araç İçi Kabin' },
+                      { id: 'hall', label: 'Konser Salonu' },
+                    ] as Array<{ id: AcousticRoomPreset; label: string }>
+                  ).map((preset) => {
+                    const active = binauralConfig.roomPreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onBinauralConfigChange({ roomPreset: preset.id })}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                          active
+                            ? 'bg-emerald-500 text-neutral-950 border-emerald-400'
+                            : 'bg-neutral-900 border-neutral-800 text-neutral-300 hover:border-emerald-500/40'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Cihaza Özel Ses Profilleri */}
+              {deviceProfileState &&
+                onSaveDeviceProfile &&
+                onAutoSwitchDeviceProfile &&
+                onDeleteDeviceProfile && (
+                  <DeviceAudioProfilesPanel
+                    state={deviceProfileState}
+                    onSave={onSaveDeviceProfile}
+                    onAutoSwitchChange={onAutoSwitchDeviceProfile}
+                    onDelete={onDeleteDeviceProfile}
+                    onApplyProfile={onApplySavedDeviceProfile}
+                    onRefreshDevices={onRefreshAudioDevices}
+                  />
+                )}
             </div>
           )}
 

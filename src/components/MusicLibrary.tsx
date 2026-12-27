@@ -620,7 +620,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = React.memo(({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,audio/*,video/mp4"
+        accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,.dsf,.dff,audio/*,video/mp4"
         multiple
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {

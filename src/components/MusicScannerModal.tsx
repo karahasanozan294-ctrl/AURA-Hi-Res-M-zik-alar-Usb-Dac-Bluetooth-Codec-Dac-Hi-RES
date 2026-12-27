@@ -1003,7 +1003,7 @@ export const MusicScannerModal: React.FC<MusicScannerModalProps> = ({
             <input
               ref={multiFileInputRef}
               type="file"
-              accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,.opus,.lrc,.txt,audio/*,video/mp4"
+              accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,.opus,.dsf,.dff,.lrc,.txt,audio/*,video/mp4"
               multiple
               onChange={handleFolderInputChange}
               className="hidden"

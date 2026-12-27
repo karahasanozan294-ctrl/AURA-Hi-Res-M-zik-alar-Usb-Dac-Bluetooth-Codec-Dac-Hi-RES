@@ -6,6 +6,8 @@ export const DEFAULT_DEMO_TRACKS: AudioTrack[] = [];
 export function detectAudioFormat(fileName: string, mimeType: string): AudioFormat {
   const ext = fileName.split('.').pop()?.toLowerCase() || '';
 
+  if (ext === 'dsf' || mimeType.includes('dsf')) return 'DSF';
+  if (ext === 'dff' || mimeType.includes('dsdiff')) return 'DFF';
   if (ext === 'flac' || mimeType.includes('flac')) return 'FLAC';
   if (ext === 'alac') return 'ALAC';
   if (ext === 'm4a') {
@@ -29,7 +31,11 @@ export async function createTrackFromFile(file: File): Promise<AudioTrack> {
   let defaultBitDepth: '16' | '24' | '32' = '16';
   let defaultBitrate = 320;
 
-  if (format === 'FLAC') {
+  if (format === 'DSF' || format === 'DFF') {
+    defaultSampleRate = 2822400;
+    defaultBitDepth = '24';
+    defaultBitrate = 5645;
+  } else if (format === 'FLAC') {
     defaultSampleRate = 96000;
     defaultBitDepth = '24';
     defaultBitrate = 3100;
@@ -60,7 +66,13 @@ export async function createTrackFromFile(file: File): Promise<AudioTrack> {
     generateProceduralCoverArt(
       title,
       artist,
-      format === 'FLAC' ? '#06b6d4' : format === 'WAV' ? '#f59e0b' : '#a855f7'
+      format === 'DSF' || format === 'DFF'
+        ? '#10b981'
+        : format === 'FLAC'
+          ? '#06b6d4'
+          : format === 'WAV'
+            ? '#f59e0b'
+            : '#a855f7'
     );
 
   const syncedLyrics = embeddedLyrics ? parseLrcLyrics(embeddedLyrics) : undefined;

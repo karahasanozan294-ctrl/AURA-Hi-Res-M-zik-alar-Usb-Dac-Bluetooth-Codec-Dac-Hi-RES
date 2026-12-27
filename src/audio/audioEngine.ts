@@ -1,9 +1,13 @@
 import {
+  AcousticRoomPreset,
   AudioTrack,
+  BinauralAcousticConfig,
   BitDepth,
   BluetoothCodec,
   BluetoothCodecConfig,
+  CrossfeedMode,
   DacConfig,
+  DeviceAudioProfileSettings,
   DolbyAudioConfig,
   DolbyAudioProfile,
   DynamicBassAnalysis,
@@ -16,6 +20,7 @@ import {
   PlaybackTransitionConfig,
   SubwooferConfig,
   TargetSampleRate,
+  UpsamplingTargetRate,
   UsbDacDevice,
   ViperBassMode,
   ViperClarityMode,
@@ -23,6 +28,7 @@ import {
   ViperConvolverPreset,
   ViperProfile,
 } from '../types/audio';
+import { resolveCrossfeedParams } from './dspProcessors';
 import {
   generateAcousticBassTrack,
   generateCyberpunkSynthTrack,
@@ -38,6 +44,13 @@ import {
   detectTrackBpm,
   getCachedTrackBpm,
 } from './bpmAnalyzer';
+import {
+  decodeDsdBufferToPcm64,
+  formatDsdMultiplierLabel,
+  isDsdTrack,
+  parseDsdHeader,
+  resolveEffectiveDsdMode,
+} from './dsdDecoder';
 
 function getCoverSignature(url: string): string {
   if (!url) return 'none';
@@ -365,6 +378,7 @@ const STORAGE_KEYS = {
   SUBWOOFER: 'aurasub_sub_config',
   DOLBY: 'aurasub_dolby_config',
   VIPER: 'aurasub_viper_config',
+  BINAURAL: 'aurasub_binaural_config',
   DAC: 'aurasub_dac_config',
   BLUETOOTH: 'aurasub_bluetooth_config',
   TRANSITION: 'aurasub_transition_config',
@@ -489,6 +503,24 @@ class AudioEngine {
   private activeViperConvolverPreset: ViperConvolverPreset | '' = '';
   private activeViperConvolverSr = 0;
 
+  // Binaural Crossfeed & Oda Akustiği (Room Acoustics) Nodes
+  private binauralSplitter: ChannelSplitterNode | null = null;
+  private binauralMerger: ChannelMergerNode | null = null;
+  private binauralDirectL: GainNode | null = null;
+  private binauralDirectR: GainNode | null = null;
+  private binauralCrossRtoL: GainNode | null = null;
+  private binauralCrossLtoR: GainNode | null = null;
+  private binauralCrossFilterL: BiquadFilterNode | null = null;
+  private binauralCrossFilterR: BiquadFilterNode | null = null;
+  private binauralDelayRtoL: DelayNode | null = null;
+  private binauralDelayLtoR: DelayNode | null = null;
+  private binauralDryGain: GainNode | null = null;
+  private binauralRoomConvolver: ConvolverNode | null = null;
+  private binauralWetGain: GainNode | null = null;
+  private binauralRoomSum: GainNode | null = null;
+  private activeBinauralRoomPreset: AcousticRoomPreset | '' = '';
+  private activeBinauralRoomSr = 0;
+
   private limiterNode: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
 
@@ -610,13 +642,38 @@ class AudioEngine {
     }
   );
 
+  // Binaural Crossfeed & Oda Akustiği Configuration (Persisted)
+  public binauralConfig: BinauralAcousticConfig = (() => {
+    const loaded = loadStoredConfig<BinauralAcousticConfig>(STORAGE_KEYS.BINAURAL, {
+      crossfeedEnabled: false,
+      crossfeedMode: 'off',
+      crossfeedLevel: 31,
+      roomPreset: 'off',
+    });
+    const resolvedMode: CrossfeedMode =
+      loaded.crossfeedMode ||
+      (loaded.crossfeedEnabled
+        ? loaded.crossfeedLevel >= 38
+          ? 'studio'
+          : loaded.crossfeedLevel >= 25
+            ? 'bs2b'
+            : 'light'
+        : 'off');
+    return {
+      ...loaded,
+      crossfeedMode: resolvedMode,
+      crossfeedEnabled: resolvedMode !== 'off',
+    };
+  })();
+
   // High-Resolution DAC Configuration (Persisted)
-  public dacConfig: DacConfig = loadStoredConfig<DacConfig>(
-    STORAGE_KEYS.DAC,
-    {
+  public dacConfig: DacConfig = (() => {
+    const loaded = loadStoredConfig<DacConfig>(STORAGE_KEYS.DAC, {
       bitDepth: '24',
       targetSampleRate: 96000,
       dither: 'tpdf',
+      noiseShapingEnabled: false,
+      upsamplingTargetRate: 'original',
       oversamplingFactor: 2,
       hardwareBypassEnabled: false,
       usbDacMode: false,
@@ -625,6 +682,7 @@ class AudioEngine {
       sampleFormatMode: 'auto',
       sampleRateMode: 'follow',
       pipeline64Bit: 'disabled',
+      dsdPlaybackMode: 'auto',
       selectedUsbDac: {
         id: 'usb-dac-reference',
         name: 'USB Audio Class 2.0 DAC (Direct Asynchronous)',
@@ -637,8 +695,18 @@ class AudioEngine {
         dsdSupport: true,
         clockJitterPicoSec: 0.8,
       },
-    }
-  );
+    });
+    return {
+      ...loaded,
+      noiseShapingEnabled: Boolean(loaded.noiseShapingEnabled),
+      upsamplingTargetRate: loaded.upsamplingTargetRate ?? 'original',
+    };
+  })();
+  public dsdStreamInfo: {
+    container: 'DSF' | 'DFF';
+    dsdSampleRateHz: number;
+    dsdMultiplierLabel: string;
+  } | null = null;
 
   // Bluetooth Codec & Hardware Bypass Configuration (Persisted)
   public bluetoothConfig: BluetoothCodecConfig = loadStoredConfig<BluetoothCodecConfig>(
@@ -1997,6 +2065,60 @@ class AudioEngine {
 
     this.viperMerger.connect(this.viperOutGain);
 
+    // 6f. Binaural Crossfeed & Oda Akustiği (Room Acoustics) Stage
+    this.binauralSplitter = this.ctx.createChannelSplitter(2);
+    this.binauralMerger = this.ctx.createChannelMerger(2);
+    this.binauralDirectL = this.ctx.createGain();
+    this.binauralDirectR = this.ctx.createGain();
+    this.binauralCrossRtoL = this.ctx.createGain();
+    this.binauralCrossLtoR = this.ctx.createGain();
+
+    this.binauralCrossFilterL = this.ctx.createBiquadFilter();
+    this.binauralCrossFilterL.type = 'lowpass';
+    this.binauralCrossFilterL.frequency.value = 700;
+    this.binauralCrossFilterL.Q.value = 0.707;
+
+    this.binauralCrossFilterR = this.ctx.createBiquadFilter();
+    this.binauralCrossFilterR.type = 'lowpass';
+    this.binauralCrossFilterR.frequency.value = 700;
+    this.binauralCrossFilterR.Q.value = 0.707;
+
+    this.binauralDelayRtoL = this.ctx.createDelay(0.02);
+    this.binauralDelayRtoL.delayTime.value = 0.0003;
+    this.binauralDelayLtoR = this.ctx.createDelay(0.02);
+    this.binauralDelayLtoR.delayTime.value = 0.0003;
+
+    this.binauralDryGain = this.ctx.createGain();
+    this.binauralRoomConvolver = this.ctx.createConvolver();
+    this.binauralRoomConvolver.normalize = true;
+    this.binauralWetGain = this.ctx.createGain();
+    this.binauralRoomSum = this.ctx.createGain();
+    this.binauralRoomSum.gain.value = 1.0;
+
+    this.viperOutGain.connect(this.binauralSplitter);
+
+    this.binauralSplitter.connect(this.binauralDirectL, 0);
+    this.binauralDirectL.connect(this.binauralMerger, 0, 0);
+    this.binauralSplitter.connect(this.binauralDirectR, 1);
+    this.binauralDirectR.connect(this.binauralMerger, 0, 1);
+
+    this.binauralSplitter.connect(this.binauralCrossFilterL, 1);
+    this.binauralCrossFilterL.connect(this.binauralDelayRtoL);
+    this.binauralDelayRtoL.connect(this.binauralCrossRtoL);
+    this.binauralCrossRtoL.connect(this.binauralMerger, 0, 0);
+
+    this.binauralSplitter.connect(this.binauralCrossFilterR, 0);
+    this.binauralCrossFilterR.connect(this.binauralDelayLtoR);
+    this.binauralDelayLtoR.connect(this.binauralCrossLtoR);
+    this.binauralCrossLtoR.connect(this.binauralMerger, 0, 1);
+
+    this.binauralMerger.connect(this.binauralDryGain);
+    this.binauralDryGain.connect(this.binauralRoomSum);
+
+    this.binauralMerger.connect(this.binauralRoomConvolver);
+    this.binauralRoomConvolver.connect(this.binauralWetGain);
+    this.binauralWetGain.connect(this.binauralRoomSum);
+
     // 7. Master Brickwall Limiter
     this.limiterNode = this.ctx.createDynamicsCompressor();
     this.limiterNode.threshold.value = this.limiterEnabled ? -0.4 : 0;
@@ -2009,10 +2131,11 @@ class AudioEngine {
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = this.isMuted ? 0 : Math.pow(this.volume, 2);
 
-    this.viperOutGain.connect(this.limiterNode);
+    this.binauralRoomSum.connect(this.limiterNode);
     this.limiterNode.connect(this.masterGain);
     this.applyDolbyDspToNodes(true);
     this.applyViperDspToNodes(true);
+    this.applyBinauralDspToNodes(true);
 
     // 9. Stereo Splitter & Analysers
     this.splitterNode = this.ctx.createChannelSplitter(2);
@@ -2058,34 +2181,76 @@ class AudioEngine {
     this.subWaveShaper.curve = curve;
   }
 
+  public getDsdStatus() {
+    const isDsd = isDsdTrack(this.currentTrack);
+    const configuredMode = this.dacConfig.dsdPlaybackMode || 'auto';
+    const usbOrBypass =
+      Boolean(this.dacConfig.usbDacMode) ||
+      Boolean(this.dacConfig.hardwareBypassEnabled) ||
+      Boolean(this.nativeDirectState?.usbConnected);
+    const resolvedMode = resolveEffectiveDsdMode(configuredMode, usbOrBypass);
+    const effectsLockedByDoP =
+      (isDsd && resolvedMode === 'dop') || Boolean(this.nativeDirectState?.dsdDopLocked);
+    const container: 'DSF' | 'DFF' | null = this.dsdStreamInfo?.container
+      ? this.dsdStreamInfo.container
+      : isDsd
+        ? this.currentTrack?.format === 'DFF' || /\.dff(\b|$|\?)/i.test(this.currentTrack?.nativePath || '')
+          ? 'DFF'
+          : 'DSF'
+        : null;
+    const dsdRateHz = this.dsdStreamInfo?.dsdSampleRateHz || (isDsd ? this.currentTrack?.sampleRate || 2822400 : 0);
+    const dsdMultiplierLabel = isDsd
+      ? this.dsdStreamInfo?.dsdMultiplierLabel || formatDsdMultiplierLabel(dsdRateHz)
+      : '';
+
+    return {
+      isDsdTrack: isDsd,
+      configuredMode,
+      resolvedMode,
+      effectsLockedByDoP,
+      container,
+      dsdRateHz,
+      dsdMultiplierLabel,
+    };
+  }
+
   public syncNativeDspConfig() {
+    const dsdStatus = this.getDsdStatus();
+    const dopLocked = dsdStatus.effectsLockedByDoP;
     NativeBridge.nativeSetDspConfig({
-      subEnabled: this.subConfig.enabled,
+      subEnabled: dopLocked ? false : this.subConfig.enabled,
       subGainDb: this.subConfig.gainDb,
       cutoffHz: this.subConfig.cutoffHz,
       resonanceQ: this.subConfig.resonanceQ,
       phaseInvert: this.subConfig.phaseInvert,
-      dynamicBassEnabled: this.subConfig.dynamicBassEnabled,
+      dynamicBassEnabled: dopLocked ? false : this.subConfig.dynamicBassEnabled,
       dynamicBassLevel: this.subConfig.dynamicBassLevel,
       dynamicBassPunch: this.subConfig.dynamicBassPunch,
       dynamicThresholdDb: this.subConfig.dynamicThresholdDb,
-      preAmpDb: this.preAmpGainDb,
-      limiterEnabled: this.limiterEnabled,
+      preAmpDb: dopLocked ? 0 : this.preAmpGainDb,
+      limiterEnabled: dopLocked ? false : this.limiterEnabled,
       targetBitDepth: Number(this.dacConfig.bitDepth) || 24,
       outputDriver: this.dacConfig.outputDriver || 'audiotrack',
       sampleFormatMode: this.dacConfig.sampleFormatMode || 'auto',
       sampleRateMode: this.dacConfig.sampleRateMode || 'follow',
       targetSampleRate: this.dacConfig.targetSampleRate,
       pipeline64Bit: this.dacConfig.pipeline64Bit || 'disabled',
-      eqGains: this.eqBands.map((b) => b.gain),
-      dolbyEnabled: this.dolbyConfig.enabled,
+      dsdMode: this.dacConfig.dsdPlaybackMode || 'auto',
+      crossfeedMode: dopLocked
+        ? 'off'
+        : this.binauralConfig.crossfeedMode || (this.binauralConfig.crossfeedEnabled ? 'bs2b' : 'off'),
+      ditherEnabled: dopLocked ? false : this.dacConfig.dither === 'tpdf',
+      noiseShapingEnabled: dopLocked ? false : Boolean(this.dacConfig.noiseShapingEnabled),
+      sincResamplerEnabled: !dopLocked && this.dacConfig.upsamplingTargetRate !== 'original',
+      eqGains: dopLocked ? this.eqBands.map(() => 0) : this.eqBands.map((b) => b.gain),
+      dolbyEnabled: dopLocked ? false : this.dolbyConfig.enabled,
       dolbyProfile: this.dolbyConfig.profile,
       dolbySurroundVirtualizer: this.dolbyConfig.surroundVirtualizer,
       dolbyDialogueEnhancer: this.dolbyConfig.dialogueEnhancer,
       dolbyBassEnhancer: this.dolbyConfig.bassEnhancer,
-      dolbyVolumeLeveler: this.dolbyConfig.volumeLeveler,
-      dolbyIntelligentEq: this.dolbyConfig.intelligentEq,
-      viperEnabled: this.viperConfig.enabled,
+      dolbyVolumeLeveler: dopLocked ? false : this.dolbyConfig.volumeLeveler,
+      dolbyIntelligentEq: dopLocked ? false : this.dolbyConfig.intelligentEq,
+      viperEnabled: dopLocked ? false : this.viperConfig.enabled,
       viperProfile: this.viperConfig.profile,
       viperConvolverEnabled: this.viperConfig.convolverEnabled,
       viperConvolverPreset: this.viperConfig.convolverPreset,
@@ -2700,6 +2865,7 @@ class AudioEngine {
     this.currentTime = 0;
     this.isNextTrackBuffered = false;
     this.isDirectHtmlFallback = false;
+    this.dsdStreamInfo = null;
 
     const activeEl = this.activeAudioElement;
     const activeGain = this.activeGainNode;
@@ -2707,6 +2873,8 @@ class AudioEngine {
 
     if (activeGain && this.ctx) activeGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
     if (standbyGain && this.ctx) standbyGain.gain.setValueAtTime(0.0, this.ctx.currentTime);
+
+    const trackIsDsd = isDsdTrack(track);
 
     if (track.sourceType === 'demo') {
       this.isNativeDirectPlaying = false;
@@ -2733,6 +2901,69 @@ class AudioEngine {
       this.isNativeDirectPlaying = true;
       this.nativeLoadedTrackId = '';
       this.duration = track.duration || 0;
+      if (trackIsDsd) {
+        const container: 'DSF' | 'DFF' =
+          track.format === 'DFF' || /\.dff(\b|$|\?)/i.test(track.nativePath || '') ? 'DFF' : 'DSF';
+        const dsdRate = track.sampleRate && track.sampleRate >= 2822400 ? track.sampleRate : 2822400;
+        this.dsdStreamInfo = {
+          container,
+          dsdSampleRateHz: dsdRate,
+          dsdMultiplierLabel: formatDsdMultiplierLabel(dsdRate),
+        };
+      }
+    } else if (trackIsDsd) {
+      // Browser / Desktop Web Audio DSD (.dsf / .dff) 64-bit IEEE 754 +6 dB decoder
+      this.isNativeDirectPlaying = false;
+      this.isBufferPlaying = false;
+      this.currentBuffer = null;
+      let resolvedUrl =
+        (NativeBridge.isWindowsExe() && track.nativePath
+          ? convertNativeFilePathToUrl(track.nativePath)
+          : '') ||
+        convertNativeFilePathToUrl(track.objectUrl || '') ||
+        track.objectUrl ||
+        '';
+      if (!resolvedUrl && track.file) {
+        resolvedUrl = URL.createObjectURL(track.file);
+        track.objectUrl = resolvedUrl;
+      }
+      try {
+        const rawBuf = track.file
+          ? await track.file.arrayBuffer()
+          : resolvedUrl
+            ? await (await fetch(resolvedUrl)).arrayBuffer()
+            : null;
+        if (seq !== this.currentSetTrackSeq) return;
+        if (rawBuf && this.ctx) {
+          const rawBytes = new Uint8Array(rawBuf);
+          const headerInfo = parseDsdHeader(rawBytes);
+          const decoded = decodeDsdBufferToPcm64(
+            rawBytes,
+            Math.min(192000, this.ctx.sampleRate || 48000)
+          );
+          if (decoded && decoded.left.length > 0) {
+            const buf = this.ctx.createBuffer(2, decoded.left.length, decoded.sampleRate);
+            buf.copyToChannel(new Float32Array(decoded.left), 0);
+            buf.copyToChannel(new Float32Array(decoded.right), 1);
+            this.currentBuffer = buf;
+            this.isBufferPlaying = true;
+            this.duration = buf.duration;
+            this.dsdStreamInfo = {
+              container: decoded.info.container,
+              dsdSampleRateHz: decoded.info.dsdSampleRateHz,
+              dsdMultiplierLabel: decoded.info.dsdMultiplierLabel,
+            };
+          } else if (headerInfo) {
+            this.dsdStreamInfo = {
+              container: headerInfo.container,
+              dsdSampleRateHz: headerInfo.dsdSampleRateHz,
+              dsdMultiplierLabel: headerInfo.dsdMultiplierLabel,
+            };
+          }
+        }
+      } catch (err) {
+        console.warn('Web Audio DSD decode failed:', err);
+      }
     } else {
       this.isNativeDirectPlaying = false;
       this.isBufferPlaying = false;
@@ -2761,6 +2992,10 @@ class AudioEngine {
         activeEl.load();
       }
     }
+
+    this.applyDsdBypassStateToNodes();
+    this.syncNativeDspConfig();
+    this.configVersion++;
 
     this.currentTrackBpm = track.bpm || getCachedTrackBpm(track.id);
     this.activeTempoSyncRatio = null;
@@ -3229,57 +3464,82 @@ class AudioEngine {
     this.notify();
   }
 
-  public setSubwooferConfig(updates: Partial<SubwooferConfig>) {
-    this.subConfig = { ...this.subConfig, ...updates };
-    saveStoredConfig(STORAGE_KEYS.SUBWOOFER, this.subConfig);
+  private applySubwooferDspToNodes() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const dopLocked = this.getDsdStatus().effectsLockedByDoP;
+    const subOn = !dopLocked && this.subConfig.enabled;
+    const dynOn = !dopLocked && this.subConfig.dynamicBassEnabled;
 
-    if (this.ctx) {
-      const t = this.ctx.currentTime;
-
-      if (this.mainBranchGain) {
-        this.mainBranchGain.gain.setTargetAtTime(this.subConfig.enabled ? 0.78 : 1.0, t, 0.02);
-      }
-
-      // Cutoff
-      if (this.subFilter1 && this.subFilter2) {
-        this.subFilter1.frequency.setTargetAtTime(this.subConfig.cutoffHz, t, 0.02);
-        this.subFilter2.frequency.setTargetAtTime(this.subConfig.cutoffHz, t, 0.02);
-        this.subFilter1.Q.setTargetAtTime(this.subConfig.resonanceQ, t, 0.02);
-        this.subFilter2.Q.setTargetAtTime(this.subConfig.resonanceQ, t, 0.02);
-      }
-
-      // Pre-Shaper Drive
-      if (this.subPreDriveGain) {
-        const punchFactor = this.subConfig.dynamicBassEnabled ? this.subConfig.dynamicBassPunch / 100 : 0;
-        this.subPreDriveGain.gain.setTargetAtTime(1.0 + punchFactor * 3.5, t, 0.02);
-      }
-
-      // Gain & Phase
-      if (this.subGain) {
-        const factor = this.subConfig.enabled
-          ? Math.pow(10, this.subConfig.gainDb / 20) * (this.subConfig.phaseInvert ? -1 : 1)
-          : 0;
-        this.subGain.gain.setTargetAtTime(factor, t, 0.02);
-      }
-
-      // Dynamic Bass Level Gain (0 to +18 dB)
-      if (this.subDynamicLevelGain) {
-        const dynamicLevelDb = this.subConfig.dynamicBassEnabled ? this.subConfig.dynamicBassLevel : 0;
-        this.subDynamicLevelGain.gain.setTargetAtTime(Math.pow(10, dynamicLevelDb / 20), t, 0.02);
-      }
-
-      // Dynamic Compression
-      if (this.subCompressor) {
-        this.subCompressor.threshold.setTargetAtTime(this.subConfig.dynamicThresholdDb, t, 0.02);
-        const punchFactor = this.subConfig.dynamicBassEnabled ? this.subConfig.dynamicBassPunch / 100 : 0;
-        const dynamicRatio = 1.8 + punchFactor * 2.2;
-        this.subCompressor.ratio.setTargetAtTime(dynamicRatio, t, 0.02);
-      }
-
-      // WaveShaper
-      this.updateWaveShaperCurve();
+    if (this.mainBranchGain) {
+      this.mainBranchGain.gain.setTargetAtTime(subOn ? 0.78 : 1.0, t, 0.02);
     }
 
+    if (this.subFilter1 && this.subFilter2) {
+      this.subFilter1.frequency.setTargetAtTime(this.subConfig.cutoffHz, t, 0.02);
+      this.subFilter2.frequency.setTargetAtTime(this.subConfig.cutoffHz, t, 0.02);
+      this.subFilter1.Q.setTargetAtTime(this.subConfig.resonanceQ, t, 0.02);
+      this.subFilter2.Q.setTargetAtTime(this.subConfig.resonanceQ, t, 0.02);
+    }
+
+    if (this.subPreDriveGain) {
+      const punchFactor = dynOn ? this.subConfig.dynamicBassPunch / 100 : 0;
+      this.subPreDriveGain.gain.setTargetAtTime(1.0 + punchFactor * 3.5, t, 0.02);
+    }
+
+    if (this.subGain) {
+      const factor = subOn
+        ? Math.pow(10, this.subConfig.gainDb / 20) * (this.subConfig.phaseInvert ? -1 : 1)
+        : 0;
+      this.subGain.gain.setTargetAtTime(factor, t, 0.02);
+    }
+
+    if (this.subDynamicLevelGain) {
+      const dynamicLevelDb = dynOn ? this.subConfig.dynamicBassLevel : 0;
+      this.subDynamicLevelGain.gain.setTargetAtTime(Math.pow(10, dynamicLevelDb / 20), t, 0.02);
+    }
+
+    if (this.subCompressor) {
+      this.subCompressor.threshold.setTargetAtTime(this.subConfig.dynamicThresholdDb, t, 0.02);
+      const punchFactor = dynOn ? this.subConfig.dynamicBassPunch / 100 : 0;
+      const dynamicRatio = 1.8 + punchFactor * 2.2;
+      this.subCompressor.ratio.setTargetAtTime(dynamicRatio, t, 0.02);
+    }
+
+    this.updateWaveShaperCurve();
+  }
+
+  private applyDsdBypassStateToNodes() {
+    if (this.ctx) {
+      const dopLocked = this.getDsdStatus().effectsLockedByDoP;
+      const t = this.ctx.currentTime;
+      this.eqFilters.forEach((filter, idx) => {
+        const gain = dopLocked ? 0 : (this.eqBands[idx]?.gain ?? 0);
+        filter.gain.setTargetAtTime(gain, t, 0.02);
+      });
+      if (this.preAmpGain) {
+        const pre = dopLocked ? 1.0 : Math.pow(10, this.preAmpGainDb / 20);
+        this.preAmpGain.gain.setTargetAtTime(pre, t, 0.02);
+      }
+    }
+    this.applySubwooferDspToNodes();
+    this.applyDolbyDspToNodes(false);
+    this.applyViperDspToNodes(false);
+    this.applyBinauralDspToNodes(false);
+    if (this.limiterNode && this.ctx) {
+      const limOn = !this.getDsdStatus().effectsLockedByDoP && this.limiterEnabled;
+      this.limiterNode.threshold.setTargetAtTime(limOn ? -0.4 : 0, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public setSubwooferConfig(updates: Partial<SubwooferConfig>) {
+    if (this.getDsdStatus().effectsLockedByDoP) {
+      this.notify();
+      return;
+    }
+    this.subConfig = { ...this.subConfig, ...updates };
+    saveStoredConfig(STORAGE_KEYS.SUBWOOFER, this.subConfig);
+    this.applySubwooferDspToNodes();
     this.configVersion++;
     this.syncNativeDspConfig();
     this.notify();
@@ -3346,12 +3606,16 @@ class AudioEngine {
       }
     };
 
-    const { bassDb, dialogueDb, airDb } = this.getDolbyAcousticGains();
+    const dopLocked = this.getDsdStatus().effectsLockedByDoP;
+    const dolbyActive = !dopLocked && this.dolbyConfig.enabled;
+    const { bassDb, dialogueDb, airDb } = dolbyActive
+      ? this.getDolbyAcousticGains()
+      : { bassDb: 0, dialogueDb: 0, airDb: 0 };
     setParam(this.dolbyBassShelf?.gain, bassDb);
     setParam(this.dolbyDialoguePeak?.gain, dialogueDb);
     setParam(this.dolbyAirShelf?.gain, airDb);
 
-    const surroundNorm = this.dolbyConfig.enabled
+    const surroundNorm = dolbyActive
       ? Math.max(0, Math.min(100, this.dolbyConfig.surroundVirtualizer)) / 100
       : 0;
     const width = surroundNorm * 0.42;
@@ -3364,7 +3628,7 @@ class AudioEngine {
     setParam(this.dolbySpatialWetL?.gain, wet);
     setParam(this.dolbySpatialWetR?.gain, -wet);
 
-    const levelerActive = this.dolbyConfig.enabled && this.dolbyConfig.volumeLeveler;
+    const levelerActive = dolbyActive && this.dolbyConfig.volumeLeveler;
     setParam(this.dolbyLeveler?.threshold, levelerActive ? -21 : 0);
     setParam(this.dolbyLeveler?.knee, levelerActive ? 16 : 0);
     setParam(this.dolbyLeveler?.ratio, levelerActive ? 3.2 : 1);
@@ -3374,6 +3638,10 @@ class AudioEngine {
   }
 
   public setDolbyConfig(updates: Partial<DolbyAudioConfig>) {
+    if (this.getDsdStatus().effectsLockedByDoP) {
+      this.notify();
+      return;
+    }
     const isTuningSliders =
       updates.surroundVirtualizer !== undefined ||
       updates.dialogueEnhancer !== undefined ||
@@ -3549,7 +3817,7 @@ class AudioEngine {
       }
     };
 
-    const on = this.viperConfig.enabled;
+    const on = !this.getDsdStatus().effectsLockedByDoP && this.viperConfig.enabled;
 
     // 1. VIPER Bass (Natural / Pure / Subwoofer)
     const bassOn = on && this.viperConfig.viperBassEnabled;
@@ -3665,6 +3933,10 @@ class AudioEngine {
   }
 
   public setViperConfig(updates: Partial<ViperConfig>) {
+    if (this.getDsdStatus().effectsLockedByDoP) {
+      this.notify();
+      return;
+    }
     const isTuningModules =
       updates.convolverEnabled !== undefined ||
       updates.convolverPreset !== undefined ||
@@ -3740,6 +4012,17 @@ class AudioEngine {
       this.dacConfig.sampleFormatMode = updates.bitDepth;
     }
 
+    if (updates.upsamplingTargetRate !== undefined) {
+      const upsRate: UpsamplingTargetRate = updates.upsamplingTargetRate;
+      if (upsRate === 'original') {
+        this.dacConfig.sampleRateMode = 'follow';
+      } else {
+        this.dacConfig.sampleRateMode = 'fixed';
+        this.dacConfig.targetSampleRate = upsRate;
+        this.dacConfig.pipeline64Bit = 'enabled';
+      }
+    }
+
     if (this.dacConfig.targetSampleRate === 748000) {
       this.dacConfig.oversamplingFactor = 16;
     } else if (this.dacConfig.targetSampleRate === 384000) {
@@ -3753,6 +4036,13 @@ class AudioEngine {
     }
 
     saveStoredConfig(STORAGE_KEYS.DAC, this.dacConfig);
+    if (
+      updates.dsdPlaybackMode !== undefined ||
+      updates.usbDacMode !== undefined ||
+      updates.hardwareBypassEnabled !== undefined
+    ) {
+      this.applyDsdBypassStateToNodes();
+    }
     this.configVersion++;
     this.syncNativeDspConfig();
     if (
@@ -3762,7 +4052,11 @@ class AudioEngine {
         updates.sampleFormatMode ||
         updates.sampleRateMode ||
         updates.targetSampleRate ||
-        updates.pipeline64Bit)
+        updates.upsamplingTargetRate ||
+        updates.pipeline64Bit ||
+        updates.dsdPlaybackMode ||
+        updates.dither ||
+        updates.noiseShapingEnabled !== undefined)
     ) {
       setTimeout(() => {
         const st = NativeBridge.nativeGetPlaybackState();
@@ -3904,8 +4198,16 @@ class AudioEngine {
   }
 
   public getLimiterReductionDb(): number {
-    if (!this.limiterNode || !this.limiterEnabled) return 0;
-    return this.limiterNode.reduction;
+    if (!this.limiterEnabled || this.getDsdStatus().effectsLockedByDoP) return 0;
+    if (this.isNativeDirectPlaying) {
+      const m = this.getCachedNativeMeterTelemetry();
+      if (m && typeof m.limiterGrDb === 'number' && Number.isFinite(m.limiterGrDb)) {
+        return Math.min(0, m.limiterGrDb);
+      }
+      return 0;
+    }
+    if (!this.limiterNode) return 0;
+    return Math.min(0, this.limiterNode.reduction || 0);
   }
 
   public getHardwareSampleRate(): number {
@@ -4235,6 +4537,261 @@ class AudioEngine {
       bands: updatedBands,
     };
     this.setParametricEqConfig(newConfig);
+  }
+
+  private ensureBinauralConvolverBuffer() {
+    if (!this.ctx || !this.binauralRoomConvolver) return;
+    const preset = this.binauralConfig.roomPreset;
+    if (preset === 'off') return;
+    const sr = this.ctx.sampleRate || 48000;
+    if (this.activeBinauralRoomPreset === preset && this.activeBinauralRoomSr === sr) {
+      return;
+    }
+
+    const durationSec = preset === 'studio' ? 0.22 : preset === 'car' ? 0.28 : 1.15;
+    const length = Math.max(256, Math.floor(sr * durationSec));
+    const ir = this.ctx.createBuffer(2, length, sr);
+    const left = ir.getChannelData(0);
+    const right = ir.getChannelData(1);
+
+    let seed = preset === 'studio' ? 1147 : preset === 'car' ? 3319 : 7901;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return (seed / 0xffffffff) * 2 - 1;
+    };
+
+    const decayRate = preset === 'studio' ? 16 : preset === 'car' ? 12 : 4.2;
+    for (let i = 0; i < length; i++) {
+      const t = i / sr;
+      const env = Math.exp(-t * decayRate);
+      let earlyL = 0;
+      let earlyR = 0;
+
+      if (preset === 'car') {
+        if (i === Math.floor(0.0025 * sr)) earlyL += 0.65;
+        if (i === Math.floor(0.0038 * sr)) earlyR += 0.58;
+        if (i === Math.floor(0.0075 * sr)) {
+          earlyL += 0.35;
+          earlyR += 0.38;
+        }
+      } else if (preset === 'studio') {
+        if (i === Math.floor(0.004 * sr)) earlyL += 0.45;
+        if (i === Math.floor(0.005 * sr)) earlyR += 0.45;
+      } else {
+        if (i === Math.floor(0.014 * sr)) earlyL += 0.55;
+        if (i === Math.floor(0.019 * sr)) earlyR += 0.52;
+        if (i === Math.floor(0.032 * sr)) {
+          earlyL += 0.32;
+          earlyR += 0.3;
+        }
+      }
+
+      const noiseScale = preset === 'studio' ? 0.14 : preset === 'car' ? 0.2 : 0.34;
+      left[i] = Math.max(-1, Math.min(1, earlyL + rand() * env * noiseScale));
+      right[i] = Math.max(-1, Math.min(1, earlyR + rand() * env * noiseScale));
+    }
+
+    this.binauralRoomConvolver.buffer = ir;
+    this.activeBinauralRoomPreset = preset;
+    this.activeBinauralRoomSr = sr;
+  }
+
+  private applyBinauralDspToNodes(immediate = false) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const tau = immediate ? 0.001 : 0.025;
+    const dopLocked = this.getDsdStatus().effectsLockedByDoP;
+
+    const mode: CrossfeedMode = dopLocked
+      ? 'off'
+      : this.binauralConfig.crossfeedMode ||
+        (this.binauralConfig.crossfeedEnabled ? 'bs2b' : 'off');
+    const preset = resolveCrossfeedParams(mode);
+
+    this.binauralCrossFilterL?.frequency.setTargetAtTime(preset.cutoffHz, t, tau);
+    this.binauralCrossFilterR?.frequency.setTargetAtTime(preset.cutoffHz, t, tau);
+    this.binauralDelayRtoL?.delayTime.setTargetAtTime(preset.delayMs / 1000, t, tau);
+    this.binauralDelayLtoR?.delayTime.setTargetAtTime(preset.delayMs / 1000, t, tau);
+
+    const customActive = mode !== 'off' && this.binauralConfig.crossfeedLevel > 0;
+    const crossGain =
+      mode === 'off'
+        ? 0
+        : this.binauralConfig.crossfeedMode
+          ? preset.crossGain
+          : customActive
+            ? Math.max(0, Math.min(1, this.binauralConfig.crossfeedLevel / 100)) * 0.42
+            : preset.crossGain;
+    const directGain = mode === 'off' ? 1.0 : preset.directGain;
+
+    this.binauralDirectL?.gain.setTargetAtTime(directGain, t, tau);
+    this.binauralDirectR?.gain.setTargetAtTime(directGain, t, tau);
+    this.binauralCrossRtoL?.gain.setTargetAtTime(crossGain, t, tau);
+    this.binauralCrossLtoR?.gain.setTargetAtTime(crossGain, t, tau);
+
+    const room = dopLocked ? 'off' : this.binauralConfig.roomPreset;
+    if (room === 'off') {
+      this.binauralDryGain?.gain.setTargetAtTime(1.0, t, tau);
+      this.binauralWetGain?.gain.setTargetAtTime(0.0, t, tau);
+    } else {
+      this.ensureBinauralConvolverBuffer();
+      const wet = room === 'studio' ? 0.18 : room === 'car' ? 0.24 : 0.34;
+      this.binauralDryGain?.gain.setTargetAtTime(1.0 - wet * 0.25, t, tau);
+      this.binauralWetGain?.gain.setTargetAtTime(wet, t, tau);
+    }
+  }
+
+  public setBinauralConfig(updates: Partial<BinauralAcousticConfig>) {
+    const next: BinauralAcousticConfig = {
+      ...this.binauralConfig,
+      ...updates,
+    };
+    if (updates.crossfeedMode !== undefined) {
+      const preset = resolveCrossfeedParams(updates.crossfeedMode);
+      next.crossfeedEnabled = updates.crossfeedMode !== 'off';
+      next.crossfeedLevel = preset.levelPercent;
+    } else if (updates.crossfeedEnabled !== undefined && !updates.crossfeedEnabled) {
+      next.crossfeedMode = 'off';
+    } else if (updates.crossfeedEnabled && (!next.crossfeedMode || next.crossfeedMode === 'off')) {
+      next.crossfeedMode = 'bs2b';
+      next.crossfeedLevel = resolveCrossfeedParams('bs2b').levelPercent;
+    }
+    this.binauralConfig = next;
+    saveStoredConfig(STORAGE_KEYS.BINAURAL, this.binauralConfig);
+    this.applyBinauralDspToNodes(false);
+    this.configVersion++;
+    this.syncNativeDspConfig();
+    this.notify();
+  }
+
+  public getDeviceAudioProfileSettings(): DeviceAudioProfileSettings {
+    return {
+      eqBands: this.eqBands.map((band) => ({ ...band })),
+      parametricEqConfig: {
+        ...this.parametricEqConfig,
+        bands: this.parametricEqConfig.bands.map((band) => ({ ...band })),
+      },
+      preAmpGainDb: this.preAmpGainDb,
+      subConfig: { ...this.subConfig },
+      dolbyConfig: { ...this.dolbyConfig },
+      viperConfig: { ...this.viperConfig },
+      binauralConfig: { ...this.binauralConfig },
+      limiterEnabled: this.limiterEnabled,
+    };
+  }
+
+  public applyDeviceAudioProfile(settings: DeviceAudioProfileSettings) {
+    // 1. 10-Band Equalizer
+    if (Array.isArray(settings.eqBands)) {
+      this.eqBands = this.eqBands.map((existing, idx) => {
+        const incoming = settings.eqBands[idx];
+        const nextGain =
+          incoming && typeof incoming.gain === 'number' && Number.isFinite(incoming.gain)
+            ? Math.max(-12, Math.min(12, incoming.gain))
+            : existing.gain;
+        const filter = this.eqFilters[idx];
+        if (filter && this.ctx) {
+          filter.gain.setTargetAtTime(nextGain, this.ctx.currentTime, 0.02);
+        }
+        return { ...existing, gain: nextGain };
+      });
+      saveStoredConfig(STORAGE_KEYS.EQ, this.eqBands);
+    }
+
+    // 2. Parametric EQ & AutoEQ Profile
+    if (settings.parametricEqConfig) {
+      this.parametricEqConfig = {
+        ...settings.parametricEqConfig,
+        bands: Array.isArray(settings.parametricEqConfig.bands)
+          ? settings.parametricEqConfig.bands.map((band) => ({ ...band }))
+          : [],
+      };
+      saveStoredConfig(STORAGE_KEYS.PEQ, this.parametricEqConfig);
+    }
+
+    // 3. PreAmp & Limiter
+    if (typeof settings.preAmpGainDb === 'number' && Number.isFinite(settings.preAmpGainDb)) {
+      this.preAmpGainDb = settings.preAmpGainDb;
+      saveStoredConfig(STORAGE_KEYS.PREAMP, this.preAmpGainDb);
+      if (this.preAmpGain && this.ctx) {
+        this.preAmpGain.gain.setTargetAtTime(
+          Math.pow(10, this.preAmpGainDb / 20),
+          this.ctx.currentTime,
+          0.02
+        );
+      }
+    }
+
+    if (typeof settings.limiterEnabled === 'boolean') {
+      this.limiterEnabled = settings.limiterEnabled;
+      saveStoredConfig(STORAGE_KEYS.LIMITER, this.limiterEnabled);
+      if (this.limiterNode && this.ctx) {
+        this.limiterNode.threshold.setTargetAtTime(
+          this.limiterEnabled ? -0.4 : 0,
+          this.ctx.currentTime,
+          0.02
+        );
+      }
+    }
+
+    // 4. Subwoofer & Dynamic Bass
+    if (settings.subConfig) {
+      this.subConfig = { ...this.subConfig, ...settings.subConfig };
+      saveStoredConfig(STORAGE_KEYS.SUBWOOFER, this.subConfig);
+      if (this.ctx) {
+        const t = this.ctx.currentTime;
+        this.mainBranchGain?.gain.setTargetAtTime(this.subConfig.enabled ? 0.78 : 1.0, t, 0.02);
+        this.subFilter1?.frequency.setTargetAtTime(this.subConfig.cutoffHz, t, 0.02);
+        this.subFilter2?.frequency.setTargetAtTime(this.subConfig.cutoffHz, t, 0.02);
+        this.subFilter1?.Q.setTargetAtTime(this.subConfig.resonanceQ, t, 0.02);
+        this.subFilter2?.Q.setTargetAtTime(this.subConfig.resonanceQ, t, 0.02);
+        const punchFactor = this.subConfig.dynamicBassEnabled ? this.subConfig.dynamicBassPunch / 100 : 0;
+        this.subPreDriveGain?.gain.setTargetAtTime(1.0 + punchFactor * 3.5, t, 0.02);
+        this.subDynamicLevelGain?.gain.setTargetAtTime(
+          Math.pow(10, (this.subConfig.dynamicBassEnabled ? this.subConfig.dynamicBassLevel : 0) / 20),
+          t,
+          0.02
+        );
+        this.subGain?.gain.setTargetAtTime(
+          this.subConfig.enabled
+            ? Math.pow(10, this.subConfig.gainDb / 20) * (this.subConfig.phaseInvert ? -1 : 1)
+            : 0,
+          t,
+          0.02
+        );
+        this.updateWaveShaperCurve();
+      }
+    }
+
+    // 5. Dolby Audio
+    if (settings.dolbyConfig) {
+      this.dolbyConfig = { ...this.dolbyConfig, ...settings.dolbyConfig };
+      saveStoredConfig(STORAGE_KEYS.DOLBY, this.dolbyConfig);
+      this.applyDolbyDspToNodes(false);
+    }
+
+    // 6. ViPER4Android FX
+    if (settings.viperConfig) {
+      this.viperConfig = { ...this.viperConfig, ...settings.viperConfig };
+      saveStoredConfig(STORAGE_KEYS.VIPER, this.viperConfig);
+      this.applyViperDspToNodes(false);
+    }
+
+    // 7. Oda Akustiği & Binaural Crossfeed
+    if (settings.binauralConfig) {
+      this.binauralConfig = { ...this.binauralConfig, ...settings.binauralConfig };
+      saveStoredConfig(STORAGE_KEYS.BINAURAL, this.binauralConfig);
+      this.applyBinauralDspToNodes(false);
+    }
+
+    // Rebuild audio graph once if PEQ filter topology changed while AudioContext is initialized
+    if (this.ctx) {
+      this.buildAudioGraph();
+    }
+
+    this.configVersion++;
+    this.syncNativeDspConfig();
+    this.notify();
   }
 }
 

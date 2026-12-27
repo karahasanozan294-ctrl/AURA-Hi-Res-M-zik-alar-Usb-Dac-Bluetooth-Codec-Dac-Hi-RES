@@ -112,7 +112,7 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,audio/*,video/mp4"
+            accept=".flac,.alac,.mp3,.mp4,.wav,.m4a,.aac,.ogg,.dsf,.dff,audio/*,video/mp4"
             multiple
             onChange={(e) => {
               if (e.target.files) onAddFiles(e.target.files);
